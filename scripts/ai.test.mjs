@@ -1,0 +1,140 @@
+import RAPIER from '@dimforge/rapier3d-compat'
+import { DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from '../src/ai.js'
+import { TRACK_HALF, TRACK_LENGTH, addBridgeCollider, addGroundCollider, gridPose, groundGrid } from '../src/track.js'
+import { createTruckBody, createVehicle } from '../src/vehicle.js'
+
+// Headless race: the three AI drivers plus a stand-in for the player, driven by the
+// same AI but slower and flagged as the player so the others have to respect it.
+const DT = 1 / 60
+const CORNERS = [
+  { x: 1, y: 0.56385, z: 1.45, radius: 0.564, front: true },
+  { x: -1, y: 0.56385, z: 1.45, radius: 0.564, front: true },
+  { x: 1, y: 0.56385, z: -1.55, radius: 0.564, front: false },
+  { x: -1, y: 0.56385, z: -1.55, radius: 0.564, front: false },
+]
+const solo = process.argv.includes('--solo')
+const trace = process.argv.includes('--trace')
+const traceAll = process.argv.includes('--all')
+const seed = Number(process.argv.find((a) => a.startsWith('--seed='))?.slice(7) ?? 1)
+
+function rng(s) {
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0
+    return s / 4294967296
+  }
+}
+
+await RAPIER.init()
+const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+world.timestep = DT
+const { positions, indices } = groundGrid()
+addGroundCollider(world, RAPIER, positions, indices)
+addBridgeCollider(world, RAPIER)
+
+const random = rng(seed)
+const specs = solo ? [DRIVERS[0]] : [...DRIVERS, { name: 'Player', pace: 0.9, nitroChance: 0.5, bias: 0, isPlayer: true }]
+const racers = specs.map((spec, i) => {
+  const body = createTruckBody(world)
+  const vehicle = createVehicle(world, body, CORNERS)
+  const racer = createRacer(world, body, vehicle, spec, random)
+  startRacer(racer, gridPose(solo ? 0 : [0, 1, 2, 3][i]))
+  racer.stats = { laps: [], lapStart: 0, minUp: 1, maxLean: 0, offRoad: 0, nitro: 0, top: 0, reasons: [], playerHits: 0, rivalHits: 0 }
+  return racer
+})
+world.propagateModifiedBodyPositionsToColliders()
+
+const snapshot = (r) => ({ ...r.me, isPlayer: !!r.spec.isPlayer, progress: r.progress.value })
+function touching(a, b) {
+  for (let i = 0; i < a.numColliders(); i++) {
+    for (let j = 0; j < b.numColliders(); j++) {
+      let hit = false
+      world.contactPair(a.collider(i), b.collider(j), (manifold) => {
+        if (manifold.numContacts() > 0) hit = true
+      })
+      if (hit) return true
+    }
+  }
+  return false
+}
+// Same start as the game: idle on the grid behind the menu, re-grid, then the 3 s countdown.
+const MENU = 3
+const GO = MENU + 3
+const slots = solo ? [0] : [0, 1, 2, 3]
+let t = 0
+let hitCooldown = new Map()
+let regridded = false
+let startChecked = false
+let badStart = false
+while (t < GO + 300) {
+  const phase = t < MENU ? 'menu' : t < GO ? 'countdown' : 'racing'
+  if (phase === 'countdown' && !regridded) {
+    racers.forEach((r, i) => startRacer(r, gridPose(slots[i])))
+    world.propagateModifiedBodyPositionsToColliders()
+    regridded = true
+  }
+  if (phase === 'racing' && racers[0].goProgress === undefined) racers.forEach((r) => { r.goProgress = r.progress.value })
+  if (!startChecked && t >= GO + 3) {
+    startChecked = true
+    for (const r of racers) {
+      const gained = r.progress.value - r.goProgress
+      if (gained < 15) {
+        badStart = true
+        console.log(`BAD START ${r.spec.name}: ${gained.toFixed(1)} m in the three seconds after GO`)
+      }
+    }
+  }
+  const raceTime = Math.max(0, t - GO)
+  const views = racers.map(snapshot)
+  racers.forEach((r, i) => driveRacer(r, DT, views.filter((_, j) => j !== i), phase))
+  world.step()
+  racers.forEach((r, i) => {
+    const before = Math.floor(r.progress.value / TRACK_LENGTH)
+    const reason = settleRacer(r, DT, views.filter((_, j) => j !== i), phase, raceTime)
+    const st = r.stats
+    if (reason) st.reasons.push(`${reason}@${r.me.s.toFixed(0)}`)
+    if (reason && trace) console.log(`  RESPAWN ${r.spec.name} t ${raceTime.toFixed(1)} ${reason}`)
+    const lap = Math.floor(r.progress.value / TRACK_LENGTH)
+    if (lap > before && lap >= 1 && st.laps.length < 3) {
+      st.laps.push(raceTime - st.lapStart)
+      st.lapStart = raceTime
+    }
+    if (phase !== 'racing' || r.finished) return
+    st.minUp = Math.min(st.minUp, r.me.up.y)
+    st.maxLean = Math.max(st.maxLean, Math.abs(r.me.left.y))
+    if (r.me.dist > TRACK_HALF) st.offRoad += DT
+    if (trace && Math.round(t * 60) % 15 === 0 && (traceAll || Math.abs(r.me.left.y) > 0.3 || r.me.dist > TRACK_HALF || r.me.grounded < 3)) {
+      console.log(`  ${r.spec.name} t ${raceTime.toFixed(1)} s ${r.me.s.toFixed(0)} lat ${r.me.lat.toFixed(1)} v ${(r.me.speed * 3.6).toFixed(0)} lean ${r.me.left.y.toFixed(2)} up ${r.me.up.y.toFixed(2)} wheels ${r.me.grounded} steer ${r.input.steer.toFixed(2)} thr ${r.input.throttle.toFixed(2)} brk ${r.input.brake.toFixed(2)} danger ${r.danger.toFixed(2)}`)
+    }
+    if (r.input.nitro > 0) st.nitro += DT
+    st.top = Math.max(st.top, r.me.speed * 3.6)
+    if (r.spec.isPlayer) return
+    for (const o of racers) {
+      if (o === r || (!o.spec.isPlayer && racers.indexOf(o) < racers.indexOf(r))) continue
+      const key = `${r.spec.name}-${o.spec.name}`
+      if (hitCooldown.get(key) > t || !touching(r.body, o.body)) continue
+      if (o.spec.isPlayer) st.playerHits++
+      else st.rivalHits++
+      hitCooldown.set(key, t + 1)
+      if (trace) console.log(`  CONTACT ${key} t ${raceTime.toFixed(1)} s ${r.me.s.toFixed(0)} lat ${r.me.lat.toFixed(1)} vs ${o.me.lat.toFixed(1)} v ${r.me.vAlong.toFixed(1)} vs ${o.me.vAlong.toFixed(1)}`)
+    }
+  })
+  t += DT
+  if (racers.every((r) => r.progress.value >= RACE_DISTANCE)) break
+}
+
+const order = [...racers].sort((a, b) => (a.finishTime ?? 1e9) - (b.finishTime ?? 1e9) || b.progress.value - a.progress.value)
+let failed = false
+for (const r of order) {
+  const s = r.stats
+  const laps = s.laps.map((x) => x.toFixed(1)).join(' / ')
+  console.log(
+    `${r.spec.name.padEnd(7)} finish ${r.finishTime?.toFixed(1) ?? 'DNF'}  laps ${laps}  top ${s.top.toFixed(0)} km/h  `
+    + `minUp ${s.minUp.toFixed(2)}  maxLean ${s.maxLean.toFixed(2)}  offRoad ${s.offRoad.toFixed(1)}s  nitro ${s.nitro.toFixed(1)}s  `
+    + `respawns ${r.respawns}${s.reasons.length ? ` (${s.reasons.join(', ')})` : ''}${r.spec.isPlayer ? '' : `  playerHits ${s.playerHits}  rivalHits ${s.rivalHits}`}`,
+  )
+  if (!r.finished) failed = true
+}
+if (failed || badStart) {
+  console.error('not every racer finished')
+  process.exit(1)
+}

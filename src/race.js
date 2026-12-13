@@ -1,0 +1,152 @@
+const BEST_KEY = 'madcup-best-lap'
+const EPS = 1e-8
+
+function cross(ax, az, bx, bz) {
+  return ax * bz - az * bx
+}
+
+function readBestLap() {
+  try {
+    const raw = localStorage.getItem(BEST_KEY)
+    if (raw == null || String(raw).trim() === '') return null
+    const value = Number(raw)
+    if (!Number.isFinite(value) || value < 0) return null
+    return value
+  } catch {
+    return null
+  }
+}
+
+function miss() {
+  return { advanced: false, finished: false, lapDone: false }
+}
+
+export function formatTime(seconds) {
+  if (seconds == null || !Number.isFinite(seconds)) return '—'
+  const sign = seconds < 0 ? '-' : ''
+  const total = Math.round(Math.abs(seconds) * 100)
+  const minutes = Math.floor(total / 6000)
+  const rem = total % 6000
+  const secs = Math.floor(rem / 100)
+  const hundredths = rem % 100
+  return `${sign}${minutes}:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`
+}
+
+// Inclusive 2D segment test. Endpoints count; collinear overlap does not.
+// Direction is the movement dotted with the gate forward.
+export function crossedGate(px, pz, x, z, gate) {
+  const rx = x - px
+  const rz = z - pz
+  if (Math.hypot(rx, rz) < 0.02) return false
+  const sx = gate.bx - gate.ax
+  const sz = gate.bz - gate.az
+  const denom = cross(rx, rz, sx, sz)
+  if (Math.abs(denom) <= EPS) return false
+  const qpx = gate.ax - px
+  const qpz = gate.az - pz
+  const t = cross(qpx, qpz, sx, sz) / denom
+  const u = cross(qpx, qpz, rx, rz) / denom
+  if (t < -EPS || t > 1 + EPS || u < -EPS || u > 1 + EPS) return false
+  return rx * gate.fx + rz * gate.fz > 0
+}
+
+export function createRace() {
+  return {
+    phase: 'menu',
+    countdown: 0,
+    lap: 1,
+    nextGate: 1,
+    lastGate: 0,
+    raceTime: 0,
+    lapTime: 0,
+    lastLapTime: null,
+    bestLap: readBestLap(),
+    improved: false,
+    gateLock: 0,
+  }
+}
+
+export function begin(state) {
+  if (state.phase !== 'menu' && state.phase !== 'finished') return
+  state.phase = 'countdown'
+  // Extra beat up front for the broadcast heli, then the usual 3-2-1 lights.
+  state.countdown = 5
+  state.lap = 1
+  state.nextGate = 1
+  state.lastGate = 0
+  state.raceTime = 0
+  state.lapTime = 0
+  state.lastLapTime = null
+  state.improved = false
+  state.gateLock = 0
+}
+
+export function tick(state, dt) {
+  if (state.phase === 'countdown') {
+    state.countdown -= dt
+    if (state.countdown <= 0) {
+      state.phase = 'racing'
+      state.raceTime = 0
+      state.lapTime = 0
+    }
+    return
+  }
+  if (state.phase !== 'racing') return
+  state.raceTime += dt
+  state.lapTime += dt
+  if (state.gateLock > 0) state.gateLock -= dt
+}
+
+// Start lights: one red per second on 3-2-1, then green for the first second of racing.
+// GO appears on the same step the trucks are released, never before.
+export function countdownLabel(state) {
+  if (state.phase === 'countdown') {
+    const n = Math.ceil(state.countdown)
+    if (n > 3) return ''
+    return String(Math.max(1, n))
+  }
+  if (state.phase === 'racing' && state.raceTime < GO_HOLD) return 'GO'
+  return ''
+}
+
+export function startLights(state) {
+  if (state.phase === 'countdown') {
+    const n = Math.ceil(state.countdown)
+    if (n > 3) return null
+    return { red: clampLights(4 - n), go: false }
+  }
+  if (state.phase === 'racing' && state.raceTime < GO_HOLD) return { red: 0, go: true }
+  return null
+}
+
+const GO_HOLD = 1
+
+function clampLights(n) {
+  return Math.max(1, Math.min(3, n))
+}
+
+export function onGate(state, gateIndex) {
+  if (state.phase !== 'racing' || state.gateLock > 0) return miss()
+  if (gateIndex !== state.nextGate) return miss()
+  state.lastGate = gateIndex
+  state.gateLock = 0.6
+  if (gateIndex === 0) {
+    state.lastLapTime = state.lapTime
+    const better = state.bestLap == null || state.lapTime < state.bestLap
+    if (better) {
+      state.bestLap = state.lapTime
+      state.improved = true
+      try { localStorage.setItem(BEST_KEY, String(state.bestLap)) } catch {}
+    }
+    if (state.lap >= 3) {
+      state.phase = 'finished'
+      return { advanced: true, finished: true, lapDone: true }
+    }
+    state.lap += 1
+    state.lapTime = 0
+    state.nextGate = 1
+    return { advanced: true, finished: false, lapDone: true }
+  }
+  state.nextGate = gateIndex === 3 ? 0 : gateIndex + 1
+  return { advanced: true, finished: false, lapDone: false }
+}

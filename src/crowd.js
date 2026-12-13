@@ -1,0 +1,960 @@
+import * as THREE from 'three/webgpu'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { attribute, clamp, cos, float, floor, fract, int, ivec2, mix, mod, select, sin, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
+import { nearestOnTrack, nearStartArch, pointAtS, pointAtT, terrainHeight, WATER_LEVEL } from './track.js'
+
+const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
+const CHEER_URLS = ['/sounds/crowd-cheer.wav', '/sounds/crowd-cheer-2.wav']
+const FPS = 30
+// The model stands 1.59 m without the cap; this brings people to about 1.72 m next to the 2.5 m-wide truck.
+const SCALE = 1.08
+// Idle + Jump (cheer hop). Loose is a fall; Run/Walk are locomotion.
+const CLIPS = [
+  { name: 'Idle', weight: 0.65 },
+  { name: 'Jump', weight: 0.35 },
+]
+// Cheer fades in near a cluster; silent past HEAR_DIST.
+const HEAR_DIST = 52
+const FULL_DIST = 18
+const CHEER_LEVEL = 0.28
+const OUCH_URLS = ['/sounds/crowd-ouch-1.wav', '/sounds/crowd-ouch-2.wav', '/sounds/crowd-ouch-3.wav']
+const OUCH_LEVEL = 0.7 * 10 ** (-3 / 20)
+const OUCH_HEAR_DIST = 60
+// Plowing through a crowd hits many people in one step; cap the yelps so they don't stack into noise.
+const OUCH_MAX_VOICES = 3
+const OUCH_GAP = 0.09
+// Camera flashes from spectators as a truck passes. Rate is flashes per second for a whole
+// cluster with the truck on top of it at FLASH_FULL_SPEED; it thins out with distance and pace.
+const FLASH_URL = '/sounds/camera-flash.wav'
+const FLASH_DIST = 45
+const FLASH_RATE = 7
+const FLASH_FULL_SPEED = 18
+const FLASH_POOL = 24
+const FLASH_LIFE = 0.14
+const FLASH_SIZE = 4.125
+// Well above the bloom threshold so each pop glows.
+const FLASH_PEAK = 9
+const FLASH_LEVEL = 0.35
+const FLASH_HEAR_DIST = 40
+const FLASH_MAX_VOICES = 4
+const FLASH_GAP = 0.05
+// People stand ~1.6 m tall unscaled; the camera is held at eye height, a little in front.
+const FLASH_HEIGHT = 1.5
+const FLASH_REACH = 0.35
+
+// The texture is a 16 x 2 grid of vertical gradients. A palette slot is row * 16 + column;
+// each clothing part samples one column, so swapping the column recolors it and keeping
+// the position inside the row keeps its shading. Bottom-row columns 12-15 are skin tones.
+const SKIN_SLOTS = [28, 29, 30, 31]
+const SKIN_WEIGHTS = [0.35, 0.3, 0.2, 0.15]
+const CLOTH_SLOTS = Array.from({ length: 28 }, (_, i) => i)
+// Per-vertex part ids, matching the order of the two per-instance slot vec4s.
+const SKIN = 0
+const SHIRT = 1
+const SHORTS = 2
+const SHOES = 3
+const SOCKS = 4
+const SOCK_STRIPE = 5
+const CAP = 6
+const CAP_TRIM = 7
+const KEEP = -1
+const CAP_CHANCE = 0.7
+const PALETTE_BRIGHTNESS = 0.75
+
+// Spectator spots: t along the lap, side (+1 right of travel), people, meters along the road, rows deep.
+const SPOTS = [
+  { t: 0.0, side: -1, count: 110, spread: 46, depth: 9 },
+  { t: 0.0, side: 1, count: 110, spread: 46, depth: 9 },
+  { t: 0.06, side: 1, count: 45, spread: 24, depth: 6 },
+  { t: 0.11, side: -1, count: 70, spread: 30, depth: 8 },
+  { t: 0.2, side: 1, count: 50, spread: 26, depth: 7 },
+  { t: 0.26, side: -1, count: 65, spread: 30, depth: 8 },
+  // 0.46–0.47 sit on the canyon walls; the preceding ridge drop has no overlook.
+  { t: 0.46, side: -1, count: 90, spread: 36, depth: 9 },
+  { t: 0.47, side: 1, count: 80, spread: 30, depth: 9 },
+  { t: 0.485, side: -1, count: 75, spread: 28, depth: 8 },
+  { t: 0.56, side: 1, count: 45, spread: 24, depth: 6 },
+  { t: 0.64, side: 1, count: 65, spread: 30, depth: 8 },
+  { t: 0.7, side: 1, count: 45, spread: 24, depth: 6 },
+  { t: 0.755, side: -1, count: 60, spread: 26, depth: 8 },
+  { t: 0.86, side: 1, count: 50, spread: 26, depth: 7 },
+  { t: 0.94, side: -1, count: 55, spread: 28, depth: 7 },
+]
+// Closest safe stand is on the berm lip; rows fan out onto walls and ridges.
+const MIN_ROW = 8.5
+const FRONT_ROW = 13
+const SPACING = 0.62
+// Unscaled hip height, the tumble pivot; a person's box is HIP tall either side of it.
+const HIP = 0.8
+const PERSON_HALF = 0.3
+const GRAVITY = 9.81
+const DOWN_TIME = 8
+const HIT_CELL = 4
+const GROUND = { x0: -255, x1: 255, z0: -195, z1: 195 }
+
+// Instance buffer layout, in floats.
+const STRIDE = 20
+const POSE = 0
+const ANIM = 4
+const LOOK = 8
+const SLOTS_A = 12
+const SLOTS_B = 16
+
+function mulberry32(seed) {
+  return () => {
+    seed |= 0
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function pickWeighted(rand, items, weights) {
+  let r = rand() * weights.reduce((a, b) => a + b, 0)
+  for (let i = 0; i < items.length; i++) {
+    r -= weights[i]
+    if (r <= 0) return items[i]
+  }
+  return items[items.length - 1]
+}
+
+function partOf(meshName) {
+  const n = meshName.toLowerCase()
+  if (n.startsWith('body')) return SKIN
+  if (n.startsWith('shirt')) return SHIRT
+  if (n.startsWith('shorts')) return SHORTS
+  if (n.startsWith('shoes')) return SHOES
+  if (n.startsWith('socks')) return n.includes('secondary') ? SOCK_STRIPE : SOCKS
+  if (n.includes('cap')) {
+    if (n.includes('primary')) return CAP
+    if (n.includes('secondary')) return CAP_TRIM
+  }
+  return KEEP
+}
+
+// Skinned meshes cannot be GPU-instanced, so every clip is sampled once on the CPU into
+// textures: one row per frame, one texel per vertex, position and normal in model space.
+async function bakeCharacter() {
+  const gltf = await new GLTFLoader().loadAsync(MODEL_URL)
+  const root = gltf.scene
+  const json = gltf.parser.json
+  const meshes = []
+  root.traverse((o) => {
+    if (o.isSkinnedMesh) meshes.push(o)
+  })
+  const meshName = (mesh) => {
+    const assoc = gltf.parser.associations.get(mesh)
+    return assoc?.meshes !== undefined ? json.meshes[assoc.meshes].name : mesh.name
+  }
+
+  let vertexCount = 0
+  let indexCount = 0
+  for (const mesh of meshes) {
+    vertexCount += mesh.geometry.attributes.position.count
+    indexCount += mesh.geometry.index.count
+  }
+  const positions = new Float32Array(vertexCount * 3)
+  const uvs = new Float32Array(vertexCount * 2)
+  const vertexInfo = new Float32Array(vertexCount * 4)
+  const indices = new Uint16Array(indexCount)
+  let v0 = 0
+  let i0 = 0
+  for (const mesh of meshes) {
+    const geo = mesh.geometry
+    const name = meshName(mesh)
+    const part = partOf(name)
+    const isCap = name.toLowerCase().includes('cap') ? 1 : 0
+    const count = geo.attributes.position.count
+    uvs.set(geo.attributes.uv.array.subarray(0, count * 2), v0 * 2)
+    for (let v = 0; v < count; v++) {
+      vertexInfo[(v0 + v) * 4] = v0 + v
+      vertexInfo[(v0 + v) * 4 + 1] = part
+      vertexInfo[(v0 + v) * 4 + 2] = isCap
+    }
+    for (let i = 0; i < geo.index.count; i++) indices[i0 + i] = geo.index.getX(i) + v0
+    v0 += count
+    i0 += geo.index.count
+  }
+
+  const mixer = new THREE.AnimationMixer(root)
+  const clips = []
+  let rows = 0
+  for (const spec of CLIPS) {
+    const clip = gltf.animations.find((c) => c.name.split('|').pop().trim() === spec.name)
+    if (!clip) continue
+    const frames = Math.max(1, Math.round(clip.duration * FPS))
+    clips.push({ ...spec, clip, frames, row: rows })
+    rows += frames
+  }
+
+  const posData = new Float32Array(vertexCount * rows * 4)
+  const nrmData = new Float32Array(vertexCount * rows * 4)
+  const blend = new THREE.Matrix4()
+  const skin = new THREE.Matrix4()
+  const post = new THREE.Matrix4()
+  const p = new THREE.Vector3()
+  const n = new THREE.Vector3()
+  for (const entry of clips) {
+    mixer.stopAllAction()
+    mixer.clipAction(entry.clip).reset().play()
+    for (let f = 0; f < entry.frames; f++) {
+      mixer.setTime((f / entry.frames) * entry.clip.duration)
+      root.updateMatrixWorld(true)
+      let base = 0
+      for (const mesh of meshes) {
+        const { bones, boneInverses } = mesh.skeleton
+        const boneMats = bones.map((bone, i) => new THREE.Matrix4().multiplyMatrices(bone.matrixWorld, boneInverses[i]))
+        post.multiplyMatrices(mesh.matrixWorld, mesh.bindMatrixInverse)
+        const geo = mesh.geometry
+        const { position, normal, skinIndex, skinWeight } = geo.attributes
+        for (let v = 0; v < position.count; v++) {
+          const e = blend.elements
+          e.fill(0)
+          for (let k = 0; k < 4; k++) {
+            const w = skinWeight.getComponent(v, k)
+            if (w === 0) continue
+            const m = boneMats[skinIndex.getComponent(v, k)].elements
+            for (let c = 0; c < 16; c++) e[c] += m[c] * w
+          }
+          skin.multiplyMatrices(post, blend).multiply(mesh.bindMatrix)
+          p.fromBufferAttribute(position, v).applyMatrix4(skin)
+          n.fromBufferAttribute(normal, v).transformDirection(skin)
+          const o = ((entry.row + f) * vertexCount + base + v) * 4
+          posData[o] = p.x
+          posData[o + 1] = p.y
+          posData[o + 2] = p.z
+          nrmData[o] = n.x
+          nrmData[o + 1] = n.y
+          nrmData[o + 2] = n.z
+          if (entry.row === 0 && f === 0) positions.set([p.x, p.y, p.z], (base + v) * 3)
+        }
+        base += position.count
+      }
+    }
+  }
+
+  const dataTexture = (data) => {
+    const tex = new THREE.DataTexture(data, vertexCount, rows, THREE.RGBAFormat, THREE.FloatType)
+    tex.needsUpdate = true
+    return tex
+  }
+  const palette = meshes[0].material.map
+  // Lookups land in the middle of 16 px columns; mipmaps would bleed neighbors in.
+  palette.generateMipmaps = false
+  palette.minFilter = THREE.LinearFilter
+  palette.needsUpdate = true
+
+  const geometry = new THREE.BufferGeometry()
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geometry.setAttribute('crowdVertex', new THREE.BufferAttribute(vertexInfo, 4))
+  return { geometry, clips, positions: dataTexture(posData), normals: dataTexture(nrmData), palette }
+}
+
+function crowdMaterial(baked, time) {
+  const pose = attribute('crowdPose', 'vec4')
+  const anim = attribute('crowdAnim', 'vec4')
+  const look = attribute('crowdLook', 'vec4')
+  const slotsA = attribute('crowdSlotsA', 'vec4')
+  const slotsB = attribute('crowdSlotsB', 'vec4')
+  const vert = attribute('crowdVertex', 'vec4')
+
+  const frame = time.mul(anim.w).add(anim.z).mul(FPS)
+  const f0 = mod(floor(frame), anim.y)
+  const f1 = mod(f0.add(1), anim.y)
+  const between = fract(frame)
+  const sample = (tex, f) => textureLoad(tex, ivec2(int(vert.x), int(anim.x.add(f)))).xyz
+  const animated = (tex) => mix(sample(tex, f0), sample(tex, f1), between)
+
+  const c = cos(pose.w)
+  const s = sin(pose.w)
+  const turn = (v) => vec3(v.x.mul(c).add(v.z.mul(s)), v.y, v.z.mul(c).sub(v.x.mul(s)))
+  // Knocked-over people tumble head over heels about the hips.
+  const tc = cos(look.w)
+  const ts = sin(look.w)
+  const pitch = (v) => vec3(v.x, v.y.mul(tc).sub(v.z.mul(ts)), v.y.mul(ts).add(v.z.mul(tc)))
+  const hip = vec3(0, look.x.mul(HIP), 0)
+  // Bareheaded people collapse the cap to a point, which leaves only degenerate triangles.
+  const keep = float(1).sub(vert.z.mul(float(1).sub(look.y)))
+
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0 })
+  const scaled = animated(baked.positions).mul(look.x.mul(keep))
+  material.positionNode = turn(pitch(scaled.sub(hip)).add(hip)).add(pose.xyz)
+  material.normalNode = transformNormalToView(varying(turn(pitch(animated(baked.normals))))).normalize()
+
+  const slots = [slotsA.x, slotsA.y, slotsA.z, slotsA.w, slotsB.x, slotsB.y, slotsB.z, slotsB.w]
+  let slot = float(KEEP)
+  slots.forEach((value, part) => {
+    slot = select(vert.y.equal(float(part)), value, slot)
+  })
+  const base = uv()
+  const within = clamp(fract(base.y.mul(2)).add(look.z), 0.03, 0.97)
+  const swapped = vec2(mod(slot, 16).add(0.5).div(16), floor(slot.div(16)).add(within).div(2))
+  const color = texture(baked.palette, varying(select(slot.lessThan(0), base, swapped))).rgb.mul(PALETTE_BRIGHTNESS)
+  material.colorNode = color
+  material.emissiveNode = color.mul(0.05)
+  return material
+}
+
+function placeSpot(spot, rand) {
+  const center = pointAtT(spot.t)
+  const people = []
+  const taken = new Set()
+  const cellOf = (x, z) => `${Math.floor(x / SPACING)},${Math.floor(z / SPACING)}`
+  const crowded = (x, z) => {
+    const cx = Math.floor(x / SPACING)
+    const cz = Math.floor(z / SPACING)
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) if (taken.has(`${cx + dx},${cz + dz}`)) return true
+    }
+    return false
+  }
+  const maxRow = FRONT_ROW + spot.depth + 18
+  // Extra tries: ridge/view filters reject bank bottoms and bowls.
+  for (let tries = 0; tries < spot.count * 16 && people.length < spot.count; tries++) {
+    const along = (rand() - 0.5) * spot.spread
+    const p = pointAtS(center.s + along)
+    const roadY = terrainHeight(p.x, p.z)
+    // Denser near the berm; climb outward when that seat sits below the racing line.
+    let latAbs = MIN_ROW + (maxRow - MIN_ROW) * rand() ** 1.55
+    let x = 0
+    let z = 0
+    let y = 0
+    let seated = false
+    for (let climb = 0; climb < 12; climb++) {
+      const lateral = latAbs * spot.side
+      x = p.x + p.fz * lateral
+      z = p.z - p.fx * lateral
+      if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) break
+      if (nearestOnTrack(x, z).dist < MIN_ROW - 0.3 || nearStartArch(x, z)) {
+        latAbs += 1.2
+        continue
+      }
+      y = terrainHeight(x, z)
+      if (y < WATER_LEVEL + 0.6) {
+        latAbs += 1.4
+        continue
+      }
+      // Overlook the cars — never stand far down a bank or wash.
+      if (y < roadY - 1) {
+        latAbs += 1.6
+        continue
+      }
+      // Skip holes: a ring of higher ground means a bowl with no view of the road.
+      let around = 0
+      const ring = 3.2
+      for (const [dx, dz] of [
+        [ring, 0],
+        [-ring, 0],
+        [0, ring],
+        [0, -ring],
+        [ring, ring],
+        [-ring, ring],
+        [ring, -ring],
+        [-ring, -ring],
+      ]) {
+        around += terrainHeight(x + dx, z + dz)
+      }
+      if (around / 8 > y + 0.5) {
+        latAbs += 1.4
+        continue
+      }
+      const slope = Math.max(
+        Math.abs(terrainHeight(x + 0.6, z) - terrainHeight(x - 0.6, z)),
+        Math.abs(terrainHeight(x, z + 0.6) - terrainHeight(x, z - 0.6)),
+      )
+      if (slope > 0.8) {
+        latAbs += 1.2
+        continue
+      }
+      seated = true
+      break
+    }
+    if (!seated || crowded(x, z)) continue
+    taken.add(cellOf(x, z))
+    // Face the road, loosely.
+    const yaw = Math.atan2(-p.fz * spot.side, p.fx * spot.side) + (rand() - 0.5) * 1.1
+    people.push({ x, y: y - 0.04, z, yaw })
+  }
+  return { center, people }
+}
+
+function fillInstances(people, clips, rand) {
+  const data = new Float32Array(people.length * STRIDE)
+  const clipWeights = clips.map((c) => c.weight)
+  people.forEach((person, i) => {
+    const o = i * STRIDE
+    const clip = pickWeighted(rand, clips, clipWeights)
+    data.set([person.x, person.y, person.z, person.yaw], o + POSE)
+    data.set([clip.row, clip.frames, rand() * 10, 0.85 + rand() * 0.3], o + ANIM)
+    data.set([SCALE * (0.9 + rand() * 0.2), rand() < CAP_CHANCE ? 1 : 0, -0.22 + rand() * 0.26, 0], o + LOOK)
+    const cloth = () => CLOTH_SLOTS[Math.floor(rand() * CLOTH_SLOTS.length)]
+    const socks = cloth()
+    data.set([pickWeighted(rand, SKIN_SLOTS, SKIN_WEIGHTS), cloth(), cloth(), cloth()], o + SLOTS_A)
+    data.set([socks, rand() < 0.5 ? socks : cloth(), cloth(), cloth()], o + SLOTS_B)
+  })
+  return data
+}
+
+// One draw per cluster: each has its own bounds, so clusters behind the camera are culled.
+function clusterGeometry(base, people, data) {
+  const geometry = new THREE.InstancedBufferGeometry()
+  geometry.setIndex(base.index)
+  for (const name of ['position', 'uv', 'crowdVertex']) geometry.setAttribute(name, base.attributes[name])
+  // WebGPU allows 8 vertex buffers, so the per-person data shares one interleaved buffer.
+  const buffer = new THREE.InstancedInterleavedBuffer(data, STRIDE)
+  geometry.setAttribute('crowdPose', new THREE.InterleavedBufferAttribute(buffer, 4, POSE))
+  geometry.setAttribute('crowdAnim', new THREE.InterleavedBufferAttribute(buffer, 4, ANIM))
+  geometry.setAttribute('crowdLook', new THREE.InterleavedBufferAttribute(buffer, 4, LOOK))
+  geometry.setAttribute('crowdSlotsA', new THREE.InterleavedBufferAttribute(buffer, 4, SLOTS_A))
+  geometry.setAttribute('crowdSlotsB', new THREE.InterleavedBufferAttribute(buffer, 4, SLOTS_B))
+  geometry.instanceCount = people.length
+
+  const box = new THREE.Box3()
+  for (const person of people) box.expandByPoint(new THREE.Vector3(person.x, person.y, person.z))
+  box.min.addScalar(-1.5)
+  box.max.addScalar(1.5)
+  box.max.y += 2
+  geometry.boundingBox = box
+  geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+  return geometry
+}
+
+const hitKey = (x, z) => `${Math.floor(x / HIT_CELL)},${Math.floor(z / HIT_CELL)}`
+
+// Lowest point of a person tumbled by `tilt`, below the hip pivot.
+function hipDrop(person, tilt) {
+  const half = HIP * person.scale
+  return half * Math.abs(Math.cos(tilt)) + PERSON_HALF * Math.abs(Math.sin(tilt))
+}
+
+// Truck space, covering the body and wheel flares from the vehicle shell.
+const TRUCK_HALF = { x: 1.3, y: 0.65, z: 2.6 }
+const TRUCK_CENTER = new THREE.Vector3(0, 1.2, 0)
+// A thrown person glancing off another truck: bounce, scrape along it, yelp if it was hard.
+const BODY_BOUNCE = 0.35
+const BODY_SCRAPE = 0.75
+const BODY_OUCH_SPEED = 4
+
+async function createCheer(clusters) {
+  let ctx = null
+  let gains = null
+  let failed = false
+  let buffers = null
+  let ouches = []
+  let starting = null
+  let listenerX = 0
+  let listenerZ = 0
+  let muted = false
+  let voices = 0
+  let lastOuch = -Infinity
+  let lastPick = -1
+  let click = null
+  let clickVoices = 0
+  let lastClick = -Infinity
+  const load = (url) =>
+    fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null)
+  const [raws, ouchRaws, clickRaw] = await Promise.all([
+    Promise.all(CHEER_URLS.map(load)),
+    Promise.all(OUCH_URLS.map(load)),
+    load(FLASH_URL),
+  ])
+  if (raws.every((raw) => !raw)) failed = true
+
+  async function start() {
+    if (failed || gains || raws.every((raw) => !raw)) return
+    const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext
+    if (!Ctor) {
+      failed = true
+      return
+    }
+    try {
+      if (!ctx) ctx = new Ctor()
+      if (!buffers) {
+        buffers = await Promise.all(raws.map((raw) => (raw ? ctx.decodeAudioData(raw.slice(0)) : null)))
+        const decoded = await Promise.all(
+          ouchRaws.map((raw) => (raw ? ctx.decodeAudioData(raw.slice(0)).catch(() => null) : null)),
+        )
+        ouches = decoded.filter(Boolean)
+        click = clickRaw ? await ctx.decodeAudioData(clickRaw.slice(0)).catch(() => null) : null
+      }
+      gains = []
+      for (const buffer of buffers) {
+        if (!buffer) {
+          gains.push(null)
+          continue
+        }
+        const source = ctx.createBufferSource()
+        source.buffer = buffer
+        source.loop = true
+        const gain = ctx.createGain()
+        gain.gain.value = 0
+        source.connect(gain)
+        gain.connect(ctx.destination)
+        source.start()
+        gains.push(gain)
+      }
+      if (gains.every((g) => !g)) failed = true
+    } catch (err) {
+      try {
+        ctx?.close()
+      } catch (closeErr) {}
+      ctx = null
+      gains = null
+      failed = true
+    }
+  }
+
+  return {
+    resume() {
+      if (failed) return
+      if (!starting) starting = start().finally(() => { starting = null })
+      if (ctx?.state === 'suspended') ctx.resume().catch(() => {})
+    },
+    ouch(x, z) {
+      if (!ctx || muted || ouches.length === 0 || voices >= OUCH_MAX_VOICES) return
+      const now = ctx.currentTime
+      if (now - lastOuch < OUCH_GAP) return
+      const d = Math.hypot(x - listenerX, z - listenerZ)
+      if (d >= OUCH_HEAR_DIST) return
+      const fade = 1 - d / OUCH_HEAR_DIST
+      // Never the same clip twice in a row while there is a choice.
+      let pick = Math.floor(Math.random() * ouches.length)
+      if (ouches.length > 1 && pick === lastPick) pick = (pick + 1 + Math.floor(Math.random() * (ouches.length - 1))) % ouches.length
+      lastPick = pick
+      lastOuch = now
+      try {
+        const source = ctx.createBufferSource()
+        source.buffer = ouches[pick]
+        source.playbackRate.value = 0.88 + Math.random() * 0.3
+        const gain = ctx.createGain()
+        gain.gain.value = OUCH_LEVEL * fade * fade * (0.75 + Math.random() * 0.25)
+        source.connect(gain)
+        gain.connect(ctx.destination)
+        voices++
+        source.onended = () => {
+          voices--
+          gain.disconnect()
+        }
+        source.start()
+      } catch (err) {}
+    },
+    flash(x, z) {
+      if (!ctx || muted || !click || clickVoices >= FLASH_MAX_VOICES) return
+      const now = ctx.currentTime
+      if (now - lastClick < FLASH_GAP) return
+      const d = Math.hypot(x - listenerX, z - listenerZ)
+      if (d >= FLASH_HEAR_DIST) return
+      const fade = 1 - d / FLASH_HEAR_DIST
+      lastClick = now
+      try {
+        const source = ctx.createBufferSource()
+        source.buffer = click
+        source.playbackRate.value = 0.9 + Math.random() * 0.25
+        const gain = ctx.createGain()
+        gain.gain.value = FLASH_LEVEL * fade * fade * (0.6 + Math.random() * 0.4)
+        source.connect(gain)
+        gain.connect(ctx.destination)
+        clickVoices++
+        source.onended = () => {
+          clickVoices--
+          gain.disconnect()
+        }
+        source.start()
+      } catch (err) {}
+    },
+    update(x, z, silent) {
+      listenerX = x
+      listenerZ = z
+      muted = silent
+      if (!gains || !ctx) return
+      const levels = gains.map(() => 0)
+      if (!silent) {
+        for (const cluster of clusters) {
+          const d = Math.hypot(cluster.x - x, cluster.z - z)
+          if (d >= HEAR_DIST) continue
+          const fade = Math.min(1, Math.max(0, (HEAR_DIST - d) / (HEAR_DIST - FULL_DIST)))
+          const level = CHEER_LEVEL * fade * fade * Math.min(1, 0.45 + cluster.size / 120)
+          const i = cluster.cheer
+          levels[i] = Math.max(levels[i], level)
+        }
+      }
+      try {
+        const now = ctx.currentTime
+        for (let i = 0; i < gains.length; i++) gains[i]?.gain.setTargetAtTime(levels[i], now, 0.12)
+      } catch (err) {}
+    },
+  }
+}
+
+// Grayscale starburst: hot core, a long anamorphic streak and a few rays.
+function flashTexture() {
+  const size = 256
+  const c = size / 2
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const g = canvas.getContext('2d')
+  g.fillStyle = '#000'
+  g.fillRect(0, 0, size, size)
+  g.globalCompositeOperation = 'lighter'
+  const glow = (radius, stops) => {
+    const grad = g.createRadialGradient(0, 0, 0, 0, 0, radius)
+    for (const [at, a] of stops) grad.addColorStop(at, `rgba(255,255,255,${a})`)
+    g.fillStyle = grad
+    g.beginPath()
+    g.arc(0, 0, radius, 0, Math.PI * 2)
+    g.fill()
+  }
+  g.translate(c, c)
+  glow(c * 0.42, [[0, 1], [0.25, 0.9], [1, 0]])
+  g.save()
+  g.scale(1, 0.035)
+  glow(c, [[0, 1], [0.4, 0.5], [1, 0]])
+  g.restore()
+  const rand = mulberry32(7)
+  for (let i = 0; i < 10; i++) {
+    g.save()
+    g.rotate((i / 10) * Math.PI * 2 + (rand() - 0.5) * 0.4)
+    g.scale(1, 0.025)
+    glow(c * (0.45 + rand() * 0.3), [[0, 0.8], [1, 0]])
+    g.restore()
+  }
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.needsUpdate = true
+  return tex
+}
+
+function createFlashes(scene) {
+  const material = new THREE.SpriteNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  })
+  const mask = texture(flashTexture()).r
+  material.colorNode = vec3(1, 0.97, 0.92).mul(mask).mul(userData('flash', 'float'))
+  const pool = []
+  for (let i = 0; i < FLASH_POOL; i++) {
+    const sprite = new THREE.Sprite(material)
+    sprite.visible = false
+    sprite.frustumCulled = false
+    sprite.userData.flash = 0
+    sprite.renderOrder = 10
+    scene.add(sprite)
+    pool.push({ sprite, age: FLASH_LIFE, size: 1 })
+  }
+  let next = 0
+  return {
+    fire(x, y, z) {
+      const flash = pool[next]
+      next = (next + 1) % pool.length
+      flash.age = 0
+      flash.size = FLASH_SIZE * (0.75 + Math.random() * 0.5)
+      flash.sprite.position.set(x, y, z)
+      flash.sprite.visible = true
+    },
+    update(dt) {
+      for (const flash of pool) {
+        if (!flash.sprite.visible) continue
+        flash.age += dt
+        if (flash.age >= FLASH_LIFE) {
+          flash.sprite.visible = false
+          continue
+        }
+        const fade = 1 - flash.age / FLASH_LIFE
+        flash.sprite.userData.flash = FLASH_PEAK * fade * fade
+        flash.sprite.scale.setScalar(flash.size * (0.7 + 0.3 * fade))
+      }
+    },
+  }
+}
+
+export async function createCrowd(scene) {
+  const baked = await bakeCharacter()
+  const time = uniform(0)
+  const material = crowdMaterial(baked, time)
+  const rand = mulberry32(1987)
+  const clusters = []
+  const grid = new Map()
+  const flying = new Set()
+  const truckCenter = new THREE.Vector3()
+  const truckInv = new THREE.Quaternion()
+  const local = new THREE.Vector3()
+  const normal = new THREE.Vector3()
+  const lever = new THREE.Vector3()
+  const pointVel = new THREE.Vector3()
+  let bodies = []
+  let total = 0
+  const spots = []
+  for (const spot of SPOTS) {
+    const { people } = placeSpot(spot, rand)
+    if (people.length === 0) continue
+    for (const p of people) spots.push({ x: p.x, z: p.z })
+    const data = fillInstances(people, baked.clips, rand)
+    const geometry = clusterGeometry(baked.geometry, people, data)
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    scene.add(mesh)
+    const cluster = { mesh, data, buffer: geometry.attributes.crowdPose.data, airborne: 0 }
+    const members = []
+    people.forEach((p, i) => {
+      const person = {
+        ...p,
+        cluster,
+        o: i * STRIDE,
+        scale: data[i * STRIDE + LOOK],
+        px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0, spin: 0, tilt: 0, tumble: 0, down: 0,
+      }
+      const key = hitKey(p.x, p.z)
+      if (!grid.has(key)) grid.set(key, [])
+      grid.get(key).push(person)
+      members.push(person)
+    })
+    clusters.push({
+      x: people.reduce((sum, p) => sum + p.x, 0) / people.length,
+      z: people.reduce((sum, p) => sum + p.z, 0) / people.length,
+      size: people.length,
+      cheer: clusters.length % CHEER_URLS.length,
+      people: members,
+    })
+    total += people.length
+  }
+  const cheer = await createCheer(clusters)
+  const flashes = createFlashes(scene)
+  let lastX = null
+  let lastZ = 0
+
+  // Of a few random standing spectators, the one nearest the truck takes the shot.
+  function snap(cluster, x, z) {
+    let best = null
+    let bestD = Infinity
+    for (let k = 0; k < 3; k++) {
+      const person = cluster.people[Math.floor(Math.random() * cluster.people.length)]
+      if (flying.has(person)) continue
+      const d = Math.hypot(person.x - x, person.z - z)
+      if (d < bestD) {
+        best = person
+        bestD = d
+      }
+    }
+    if (!best || bestD > FLASH_DIST) return
+    const reach = FLASH_REACH * best.scale
+    flashes.fire(
+      best.x + Math.sin(best.yaw) * reach,
+      best.y + FLASH_HEIGHT * best.scale,
+      best.z + Math.cos(best.yaw) * reach,
+    )
+    cheer.flash(best.x, best.z)
+  }
+
+  function shoot(dt, x, z) {
+    const speed = lastX === null ? 0 : Math.hypot(x - lastX, z - lastZ) / dt
+    lastX = x
+    lastZ = z
+    const pace = Math.min(1, speed / FLASH_FULL_SPEED)
+    if (pace < 0.1) return
+    for (const cluster of clusters) {
+      const d = Math.hypot(cluster.x - x, cluster.z - z)
+      if (d >= FLASH_DIST) continue
+      const near = 1 - d / FLASH_DIST
+      const rate = FLASH_RATE * pace * near * Math.min(1, cluster.size / 60)
+      if (Math.random() < rate * dt) snap(cluster, x, z)
+    }
+  }
+
+  function write(person, x, y, z, yaw, tilt) {
+    const { data, buffer } = person.cluster
+    data[person.o + POSE] = x
+    data[person.o + POSE + 1] = y
+    data[person.o + POSE + 2] = z
+    data[person.o + POSE + 3] = yaw
+    data[person.o + LOOK + 3] = tilt
+    buffer.needsUpdate = true
+  }
+
+  function launch(person, t, v, truck) {
+    const dx = person.x - t.x
+    const dz = person.z - t.z
+    const len = Math.hypot(dx, dz) || 1
+    const speed = Math.hypot(v.x, v.z)
+    const carry = 1.1 + Math.random() * 0.3
+    const kick = 1.5 + speed * 0.25
+    person.px = person.x
+    person.py = person.y
+    person.pz = person.z
+    person.vx = v.x * carry + (dx / len) * kick
+    person.vz = v.z * carry + (dz / len) * kick
+    person.vy = 2 + speed * (0.2 + Math.random() * 0.2)
+    person.heading = person.yaw
+    person.spin = (Math.random() - 0.5) * (4 + speed * 0.4)
+    person.tilt = 0
+    person.tumble = (Math.random() < 0.5 ? -1 : 1) * (3 + speed * 0.35)
+    person.down = 0
+    // Launched from inside this truck's box; it only collides once they have cleared it.
+    person.ignore = truck
+    flying.add(person)
+    if (person.cluster.airborne++ === 0) person.cluster.mesh.frustumCulled = false
+  }
+
+  function land(person) {
+    flying.delete(person)
+    write(person, person.x, person.y, person.z, person.yaw, 0)
+    if (--person.cluster.airborne === 0) person.cluster.mesh.frustumCulled = true
+  }
+
+  // Truck boxes for this frame, shared by everyone in the air.
+  const poses = []
+  function poseTrucks() {
+    bodies.forEach((truck, i) => {
+      const pose = (poses[i] ??= { center: new THREE.Vector3(), rot: new THREE.Quaternion(), inv: new THREE.Quaternion(), t: null })
+      const r = truck.rotation()
+      pose.truck = truck
+      pose.t = truck.translation()
+      pose.rot.set(r.x, r.y, r.z, r.w)
+      pose.inv.copy(pose.rot).invert()
+      pose.center.copy(TRUCK_CENTER).applyQuaternion(pose.rot).add(pose.t)
+    })
+    poses.length = bodies.length
+  }
+
+  // Thrown people are boxes too: push them out of any truck they fly into and bounce them off it.
+  function bump(person) {
+    const half = HIP * person.scale
+    const reach = hipDrop(person, person.tilt)
+    for (const { truck, t, center, rot, inv } of poses) {
+      const hy = person.py + half
+      if (Math.abs(person.px - center.x) > 4 || Math.abs(person.pz - center.z) > 4 || Math.abs(hy - center.y) > 4) {
+        if (person.ignore === truck) person.ignore = null
+        continue
+      }
+      local.set(person.px - center.x, hy - center.y, person.pz - center.z).applyQuaternion(inv)
+      const ox = TRUCK_HALF.x + PERSON_HALF - Math.abs(local.x)
+      const oy = TRUCK_HALF.y + reach - Math.abs(local.y)
+      const oz = TRUCK_HALF.z + PERSON_HALF - Math.abs(local.z)
+      if (ox <= 0 || oy <= 0 || oz <= 0) {
+        if (person.ignore === truck) person.ignore = null
+        continue
+      }
+      if (person.ignore === truck) continue
+      const depth = Math.min(ox, oy, oz)
+      if (depth === oy) normal.set(0, Math.sign(local.y) || 1, 0)
+      else if (depth === ox) normal.set(Math.sign(local.x) || 1, 0, 0)
+      else normal.set(0, 0, Math.sign(local.z) || 1)
+      normal.applyQuaternion(rot)
+      person.px += normal.x * depth
+      person.py += normal.y * depth
+      person.pz += normal.z * depth
+
+      const v = truck.linvel()
+      const w = truck.angvel()
+      lever.set(person.px - t.x, person.py + half - t.y, person.pz - t.z)
+      pointVel.set(w.x, w.y, w.z).cross(lever).add(v)
+      const rx = person.vx - pointVel.x
+      const ry = person.vy - pointVel.y
+      const rz = person.vz - pointVel.z
+      const vn = rx * normal.x + ry * normal.y + rz * normal.z
+      if (vn >= 0) continue
+      const bounced = -vn * BODY_BOUNCE
+      const tx = (rx - vn * normal.x) * BODY_SCRAPE
+      const ty = (ry - vn * normal.y) * BODY_SCRAPE
+      const tz = (rz - vn * normal.z) * BODY_SCRAPE
+      person.vx = pointVel.x + tx + normal.x * bounced
+      person.vy = pointVel.y + ty + normal.y * bounced
+      person.vz = pointVel.z + tz + normal.z * bounced
+      person.spin = person.spin * 0.9 + (Math.random() - 0.5) * -vn * 0.8
+      person.tumble = person.tumble * 0.9 + (Math.random() - 0.5) * -vn * 1.2
+      if (-vn > BODY_OUCH_SPEED) cheer.ouch(person.px, person.pz)
+    }
+  }
+
+  function fly(person, dt) {
+    person.vy -= GRAVITY * dt
+    person.px += person.vx * dt
+    person.py += person.vy * dt
+    person.pz += person.vz * dt
+    person.heading += person.spin * dt
+    person.tilt += person.tumble * dt
+    bump(person)
+    const floor = terrainHeight(person.px, person.pz) - HIP * person.scale + hipDrop(person, person.tilt)
+    if (person.py <= floor) {
+      person.py = floor
+      if (person.vy < -3) {
+        person.vy *= -0.3
+        person.vx *= 0.7
+        person.vz *= 0.7
+        person.spin *= 0.6
+        person.tumble *= 0.6
+      } else {
+        person.vy = 0
+        const drag = Math.exp(-5 * dt)
+        person.vx *= drag
+        person.vz *= drag
+        person.spin *= drag
+        person.tumble *= Math.exp(-6 * dt)
+        // Settle flat on the back or the front, whichever is nearer.
+        if (Math.abs(person.tumble) < 2) {
+          const lying = Math.round((person.tilt - Math.PI / 2) / Math.PI) * Math.PI + Math.PI / 2
+          person.tilt += (lying - person.tilt) * Math.min(1, 6 * dt)
+        }
+      }
+    }
+    write(person, person.px, person.py, person.pz, person.heading, person.tilt)
+  }
+
+  return {
+    count: total,
+    spots,
+    resume() {
+      cheer.resume()
+    },
+    // Truck box against each bystander's box; anyone inside gets thrown.
+    hit(trucks) {
+      bodies = trucks
+      for (const truck of trucks) {
+        const t = truck.translation()
+        const r = truck.rotation()
+        truckInv.set(r.x, r.y, r.z, r.w)
+        truckCenter.copy(TRUCK_CENTER).applyQuaternion(truckInv).add(t)
+        truckInv.invert()
+        const cx = Math.floor(truckCenter.x / HIT_CELL)
+        const cz = Math.floor(truckCenter.z / HIT_CELL)
+        let v = null
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            const cell = grid.get(`${cx + dx},${cz + dz}`)
+            if (!cell) continue
+            for (const person of cell) {
+              if (flying.has(person)) continue
+              const half = HIP * person.scale
+              local.set(person.x - truckCenter.x, person.y + half - truckCenter.y, person.z - truckCenter.z).applyQuaternion(truckInv)
+              if (Math.abs(local.x) > TRUCK_HALF.x + PERSON_HALF) continue
+              if (Math.abs(local.y) > TRUCK_HALF.y + half) continue
+              if (Math.abs(local.z) > TRUCK_HALF.z + PERSON_HALF) continue
+              v ??= truck.linvel()
+              launch(person, truckCenter, v, truck)
+              cheer.ouch(person.x, person.z)
+            }
+          }
+        }
+      }
+    },
+    update(dt, x = 0, z = 0, silent = false) {
+      time.value += dt
+      cheer.update(x, z, silent)
+      if (dt === 0) return
+      shoot(dt, x, z)
+      flashes.update(dt)
+      if (flying.size > 0) poseTrucks()
+      for (const person of flying) {
+        person.down += dt
+        if (person.down > DOWN_TIME) land(person)
+        else fly(person, dt)
+      }
+    },
+  }
+}

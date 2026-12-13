@@ -1,0 +1,128 @@
+// Local WaterMesh forked from three/addons — r187 builds the reflector inside
+// Fn(), so the mirror plane can stick with a bad first-frame matrixWorld and
+// wave normals get uniformly scaled (then cancelled by normalize). Upstream
+// fixed this after r187; keep the patch here until three is bumped.
+import {
+  Color,
+  FrontSide,
+  Mesh,
+  NodeMaterial,
+  NodeUpdateType,
+  Vector3,
+} from 'three/webgpu'
+import {
+  Fn,
+  add,
+  cameraPosition,
+  cameraViewMatrix,
+  inverseSqrt,
+  normalize,
+  positionWorld,
+  sub,
+  time,
+  texture,
+  vec2,
+  vec3,
+  max,
+  dot,
+  reflect,
+  pow,
+  uniform,
+  reflector,
+  mul,
+  mix,
+} from 'three/tsl'
+
+export class WaterMesh extends Mesh {
+  constructor(geometry, options = {}) {
+    const material = new NodeMaterial()
+    super(geometry, material)
+
+    this.isWaterMesh = true
+    this.waterNormals = texture(options.waterNormals)
+    this.alpha = uniform(options.alpha !== undefined ? options.alpha : 1.0)
+    this.size = uniform(options.size !== undefined ? options.size : 1.0)
+    this.sunColor = uniform(new Color(options.sunColor !== undefined ? options.sunColor : 0xffffff))
+    this.sunDirection = uniform(
+      options.sunDirection !== undefined ? options.sunDirection : new Vector3(0.70707, 0.70707, 0.0),
+    )
+    this.waterColor = uniform(new Color(options.waterColor !== undefined ? options.waterColor : 0x7f7f7f))
+    this.distortionScale = uniform(
+      options.distortionScale !== undefined ? options.distortionScale : 20.0,
+    )
+
+    const getNoise = Fn(([uv]) => {
+      const offset = time
+      const uv0 = uv.mul(1 / 103).add(offset.mul(vec2(1 / 17, 1 / 29))).toVar()
+      const uv1 = uv.mul(1 / 107).sub(offset.mul(vec2(-1 / 19, 1 / 31))).toVar()
+      const uv2 = uv.mul(vec2(1 / 8907.0, 1 / 9803.0)).add(offset.mul(vec2(1 / 101, 1 / 97))).toVar()
+      const uv3 = uv.mul(vec2(1 / 1091.0, 1 / 1027.0)).sub(offset.mul(vec2(1 / 109, -1 / 113))).toVar()
+      const noise = this.waterNormals
+        .sample(uv0)
+        .add(this.waterNormals.sample(uv1))
+        .add(this.waterNormals.sample(uv2))
+        .add(this.waterNormals.sample(uv3))
+      return noise.mul(0.5).sub(1)
+    })
+
+    const noise = getNoise(positionWorld.xz.mul(this.size))
+    const surfaceNormal = normalize(noise.xzy.mul(vec3(1.5, 1.0, 1.5)))
+
+    const worldToEye = cameraPosition.sub(positionWorld)
+    const invDistance = inverseSqrt(dot(worldToEye, worldToEye))
+    const eyeDirection = worldToEye.mul(invDistance)
+
+    const reflection = reflect(this.sunDirection.negate(), surfaceNormal)
+    const direction = max(0.0, dot(eyeDirection, reflection))
+    const specularLight = pow(direction, 100).mul(this.sunColor).mul(2.0)
+    const diffuseLight = max(dot(this.sunDirection, surfaceNormal), 0.0).mul(this.sunColor).mul(0.5)
+
+    // Screen-aligned tilt so ripples warp the mirror instead of sliding with world XZ.
+    const viewRight = vec2(cameraViewMatrix[0].x, cameraViewMatrix[2].x)
+    const normalTilt = vec2(
+      surfaceNormal.x.mul(viewRight.x).add(surfaceNormal.z.mul(viewRight.y)),
+      surfaceNormal.z.mul(viewRight.x).sub(surfaceNormal.x.mul(viewRight.y)),
+    )
+    const distortion = vec2(normalTilt.x.negate(), normalTilt.y)
+      .mul(add(0.001, invDistance))
+      .mul(this.distortionScale)
+
+    // Without real-time reflections the surface mirrors a flat sky color and skips the extra scene render.
+    let mirror = uniform(new Color(options.skyColor !== undefined ? options.skyColor : 0xa9b8c0))
+    this._reflector = null
+    if (options.reflections !== false) {
+      const mirrorSampler = reflector({
+        resolutionScale: options.resolutionScale !== undefined ? options.resolutionScale : 0.5,
+        bounces: false,
+      })
+      mirrorSampler.uvNode = mirrorSampler.uvNode.add(distortion)
+      // RenderPipeline can draw the scene more than once per frame; refresh per render
+      // so the mirror never keeps a stale pass texture.
+      mirrorSampler.reflector.updateBeforeType = NodeUpdateType.RENDER
+      this.add(mirrorSampler.target)
+      this._reflector = mirrorSampler.reflector
+      mirror = mirrorSampler.rgb
+    }
+
+    material.side = options.side !== undefined ? options.side : FrontSide
+    material.fog = options.fog === true
+    material.transparent = options.alpha !== undefined && options.alpha < 1.0
+    material.opacityNode = this.alpha
+    material.colorNode = Fn(() => {
+      const theta = max(dot(eyeDirection, surfaceNormal), 0.0)
+      const oneMinusTheta = sub(1.0, theta)
+      const oneMinusTheta2 = oneMinusTheta.mul(oneMinusTheta)
+      const reflectance = add(0.02, mul(0.98, oneMinusTheta2.mul(oneMinusTheta2).mul(oneMinusTheta)))
+      const scatter = this.waterColor.mul(theta)
+      return mix(diffuseLight.mul(0.3).add(scatter), mirror.add(specularLight), reflectance)
+    })()
+  }
+
+  get resolutionScale() {
+    return this._reflector?.resolutionScale
+  }
+
+  set resolutionScale(value) {
+    if (this._reflector) this._reflector.resolutionScale = value
+  }
+}

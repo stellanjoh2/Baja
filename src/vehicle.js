@@ -1,0 +1,603 @@
+import RAPIER from '@dimforge/rapier3d-compat'
+
+// Raycast suspension plus a combined-slip tire with a relaxation length.
+// Grip is a force from slip, not a constraint that cancels lateral speed in one frame.
+// That constraint is what made the truck yaw itself into a spin on uneven ground.
+const MASS = 2720
+const GRAVITY = 9.81
+const REST = 0.34
+const TRAVEL = 0.22
+const STATIC = (MASS * GRAVITY) / 4
+const SPRING = 44800
+const PRELOAD = STATIC
+const BUMP = 272000
+const ARB_FRONT = 24000
+const ARB_REAR = 16000
+const POWER = 224000
+const MAX_AXLE = 10240
+const CORNER_F = 7.2
+const CORNER_R = 8.6
+const LONG_STIFF = 10.5
+const MU_LAT = 1.12
+const MU_LONG = 1.05
+const RELAX_LONG = 0.14
+const RELAX_LAT = 0.42
+// One wheel is never allowed to push much more than five times its share of the
+// weight; a spike above that at the rear kicks the tail up and flips the truck forward.
+const SUSP_CAP = STATIC * 5
+const DAMPER_RATE = 3
+// Grounded pitch-rate damping so a bump nods the truck instead of launching the tail.
+const PITCH_DAMP = 12000
+// Drift: handbrake or trail braking into a turn unloads the rear and lets it step out.
+// Throttle with steering holds the slide; past MAX_BETA the rear grips again.
+const DRIFT_REAR_GRIP = 0.55
+const DRIFT_YAW = 9000
+const DRIFT_HOLD_FADE = 0.3
+const DRIFT_FADE = 1.6
+const MAX_BETA = 1.0
+// Plain cornering loosens the rear with speed so the tail swings wider in fast turns.
+// Nothing below CARVE_LOW m/s, full effect from CARVE_HIGH m/s.
+const CARVE_REAR_LOOSEN = 0.2
+const CARVE_LOW = 8
+const CARVE_HIGH = 22
+// The lever builds over a fraction of a second and drops fast on release, so a tap
+// flicks the rear and lets go instead of committing to a full slide.
+const PULL_RISE = 5
+const PULL_FALL = 18
+// Nitro pushes through the center of mass so it surges without lifting the nose.
+// It only works with wheels down so a boosted jump cannot be steered mid-air.
+const NITRO_FORCE = 10500
+const NITRO_POWER = 0.6
+
+export const SUSPENSION = { restLength: REST, maxTravel: TRAVEL }
+// delay: W is also nose-down, so a short hop over a bump must not get air control.
+export const AIR = { pitch: 1792, roll: 1344, gravity: 1.4, delay: 0.3 }
+
+// Rapier's addTorque persists after landing, so air input goes in as this step's impulse.
+export function airControl(body, pitch, roll, dt) {
+  const q = body.rotation()
+  const torque = rotate(q, { x: -pitch * AIR.pitch, y: 0, z: -roll * AIR.roll })
+  body.applyTorqueImpulse(scale(torque, dt), true)
+}
+
+// Burn and refill rates are per second of a full tank.
+export const NITRO = { burn: 1 / 2.4, refill: 1 / 10, minStart: 0.2, refillDelay: 0.8 }
+
+export function createNitro(amount = 1) {
+  return { amount, active: false, cooldown: 0 }
+}
+
+export function stepNitro(tank, want, dt) {
+  const canStart = tank.active || tank.amount >= NITRO.minStart
+  if (want && canStart && tank.amount > 0) {
+    tank.active = true
+    tank.amount = Math.max(0, tank.amount - NITRO.burn * dt)
+    tank.cooldown = NITRO.refillDelay
+    if (tank.amount <= 0) tank.active = false
+  } else {
+    tank.active = false
+    tank.cooldown = Math.max(0, tank.cooldown - dt)
+    if (tank.cooldown <= 0) tank.amount = Math.min(1, tank.amount + NITRO.refill * dt)
+  }
+  return tank.active ? 1 : 0
+}
+
+// Collision groups are (membership << 16) | filter.
+// The small hull carries the truck on the ground; the shell is the visible truck
+// and only meets other shells, so a bigger shape cannot change how it drives.
+const GROUP_WORLD = 0x1
+const GROUP_HULL = 0x2
+const GROUP_SHELL = 0x4
+export const WORLD_GROUPS = (GROUP_WORLD << 16) | 0xffff
+const HULL_GROUPS = (GROUP_HULL << 16) | GROUP_WORLD
+const SHELL_GROUPS = (GROUP_SHELL << 16) | GROUP_SHELL
+const RAY_GROUPS = (GROUP_WORLD << 16) | GROUP_WORLD
+
+// Half extents and centers in truck space, measured from baja_truck.glb.
+const SHELL = [
+  { half: [1.0, 0.42, 2.5], at: [0, 1.45, 0] }, // body, bumper to bumper
+  { half: [1.25, 0.42, 0.62], at: [0, 0.92, 1.45] }, // front wheels and flares
+  { half: [1.25, 0.42, 0.62], at: [0, 0.92, -1.55] }, // rear wheels and flares
+  { half: [0.86, 0.4, 1.4], at: [0, 2.25, -0.7] }, // cage and roof
+]
+const SHELL_ROUND = 0.08
+
+export function createTruckBody(world) {
+  const body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.dynamic()
+      .setCanSleep(false)
+      .setCcdEnabled(true),
+  )
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(0.72, 0.32, 1.15)
+      .setTranslation(0, 0.85, -0.05)
+      .setFriction(0.06)
+      .setRestitution(0)
+      .setCollisionGroups(HULL_GROUPS),
+    body,
+  )
+  for (const { half, at } of SHELL) {
+    world.createCollider(
+      RAPIER.ColliderDesc.roundCuboid(half[0] - SHELL_ROUND, half[1] - SHELL_ROUND, half[2] - SHELL_ROUND, SHELL_ROUND)
+        .setTranslation(at[0], at[1], at[2])
+        .setDensity(0)
+        .setFriction(0.3)
+        .setRestitution(0.15)
+        .setCollisionGroups(SHELL_GROUPS),
+      body,
+    )
+  }
+  configureChassis(body)
+  return body
+}
+
+export function applyDrag(body, dt) {
+  const v = body.linvel()
+  const horiz = Math.hypot(v.x, v.z)
+  if (horiz <= 0.4) return
+  const drag = 4.16 * horiz * horiz * dt
+  body.applyImpulse({ x: (-v.x / horiz) * drag, y: 0, z: (-v.z / horiz) * drag }, true)
+}
+
+export function placeBody(body, vehicle, { x, y, z, yaw }) {
+  body.setTranslation({ x, y, z }, true)
+  body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true)
+  body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+  body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+  body.resetForces(true)
+  body.resetTorques(true)
+  body.setGravityScale(1, true)
+  vehicle.reset()
+}
+
+export function configureChassis(body) {
+  body.setLinearDamping(0.025)
+  body.setAngularDamping(0.3)
+  // Yaw inertia is the heavy one so a bump cannot whip the nose around.
+  // The mass sits just above the axle, forward of center, so the truck leans
+  // and dives but the front still has the grip that keeps a straight line stable.
+  body.setAdditionalMassProperties(
+    MASS,
+    { x: 0, y: 0.6, z: 0.1 },
+    { x: 3360, y: 6400, z: 1440 },
+    { x: 0, y: 0, z: 0, w: 1 },
+    true,
+  )
+}
+
+export function createVehicle(world, body, corners) {
+  const spec = symmetrize(corners)
+  const wheels = spec.map((wheel) => ({
+    ...wheel,
+    length: REST,
+    rotation: 0,
+    omega: 0,
+    fx: 0,
+    fy: 0,
+    grounded: false,
+    susp: 0,
+    slip: 0,
+    nx: 0,
+    ny: 1,
+    nz: 0,
+    cx: 0,
+    cy: 0,
+    cz: 0,
+  }))
+  let steerAngle = 0
+  let grounded = 0
+  let drive = 0
+  let drift = 0
+  let pull = 0
+  let braking = false
+  let brakePedal = 0
+  let reverseGear = false
+
+  function reset() {
+    drive = 0
+    drift = 0
+    pull = 0
+    braking = false
+    brakePedal = 0
+    reverseGear = false
+    steerAngle = 0
+    grounded = 0
+    for (const wheel of wheels) {
+      wheel.length = REST
+      wheel.rotation = 0
+      wheel.omega = 0
+      wheel.fx = 0
+      wheel.fy = 0
+      wheel.grounded = false
+      wheel.susp = 0
+      wheel.slip = 0
+    }
+  }
+
+  function step(dt, input) {
+    if (dt <= 0) return
+    // This Rapier build does not clear user forces or the torque from
+    // addForceAtPoint. Both have to be cleared or the pitch moment stacks up.
+    body.resetForces(true)
+    body.resetTorques(true)
+    const throttleIn = input.throttle ?? 0
+    const steerIn = input.steer ?? 0
+    pull = input.handbrake ? Math.min(1, pull + dt * PULL_RISE) : Math.max(0, pull - dt * PULL_FALL)
+    const nitro = clamp(input.nitro ?? 0, 0, 1.5)
+    let brakeIn = input.brake ?? 0
+
+    const tr = body.translation()
+    const rq = body.rotation()
+    const lv = body.linvel()
+    const pos = { x: tr.x, y: tr.y, z: tr.z }
+    const q = { x: rq.x, y: rq.y, z: rq.z, w: rq.w }
+    const lin = { x: lv.x, y: lv.y, z: lv.z }
+    const up = rotate(q, { x: 0, y: 1, z: 0 })
+    const fwd = rotate(q, { x: 0, y: 0, z: 1 })
+    const left = rotate(q, { x: 1, y: 0, z: 0 })
+    const down = scale(up, -1)
+    const speed = Math.max(dot(lin, fwd), 0)
+    const sideSpeed = dot(lin, left)
+    const ground = Math.hypot(speed, sideSpeed)
+    const beta = ground > 3 ? Math.atan2(Math.abs(sideSpeed), Math.max(speed, 0.1)) : 0
+    if (ground > 6 && grounded > 0) {
+      const kick = Math.max(pull, brakeIn * Math.abs(steerIn) * 0.8)
+      drift = Math.max(drift, kick)
+    }
+    const holding = throttleIn > 0.3 && Math.abs(steerIn) > 0.2 && beta > 0.12
+    drift -= dt * (holding ? DRIFT_HOLD_FADE : DRIFT_FADE)
+    if (beta > MAX_BETA) drift -= dt * 3
+    drift = clamp(drift, 0, 1)
+    const carveSpeed = clamp((ground - CARVE_LOW) / (CARVE_HIGH - CARVE_LOW), 0, 1)
+    const carve = 1 / (1 + CARVE_REAR_LOOSEN * Math.abs(steerIn) * carveSpeed * (1 - drift))
+
+    // Parking lock and a quick rack near standstill, like power steering; both settle
+    // toward race values with speed so high-speed corners stay stable. Drift still
+    // opens a little extra lock and rack so a slide can be caught with countersteer.
+    const crawl = 1 / (1 + speed * 0.18)
+    const maxLock = 0.46 + 0.18 * crawl
+    const steerTarget = -steerIn * (maxLock / (1 + speed * 0.04 * (1 - drift * 0.7)))
+    // Rack speed. Writing the target in one step pops the front tires to the new angle.
+    const steerRate = 1.4 + 1.8 * crawl + drift * 1.8
+    steerAngle += clamp(steerTarget - steerAngle, -steerRate * dt, steerRate * dt)
+
+    const maxToi = REST + TRAVEL + wheels[0].radius + 0.15
+    for (const wheel of wheels) {
+      const origin = add(pos, rotate(q, { x: wheel.x, y: wheel.y + REST, z: wheel.z }))
+      const hit = world.castRayAndGetNormal(
+        new RAPIER.Ray(origin, down),
+        maxToi,
+        false,
+        undefined,
+        RAY_GROUPS,
+        undefined,
+        body,
+      )
+      const raw = hit ? hit.timeOfImpact - wheel.radius : REST + TRAVEL + 1
+      let ny = hit ? hit.normal.y : 0
+      let nx = hit ? hit.normal.x : 0
+      let nz = hit ? hit.normal.z : 0
+      if (ny < 0) {
+        nx = -nx
+        ny = -ny
+        nz = -nz
+      }
+      const planted = !!hit && ny > 0.42 && raw <= REST + TRAVEL + 0.02
+      wheel.grounded = planted
+      if (!planted) {
+        wheel.length = REST + TRAVEL
+        wheel.susp = 0
+        wheel.slip = 0
+        wheel.fx = 0
+        wheel.fy = 0
+        continue
+      }
+      const hardpointVel = body.velocityAtPoint(origin)
+      const closing = hardpointVel.x * down.x + hardpointVel.y * down.y + hardpointVel.z * down.z
+      // Damper uses the hardpoint's current speed. A one-frame length difference
+      // lags the spring and pumps energy into pitch.
+      const rate = clamp(closing, -DAMPER_RATE, DAMPER_RATE)
+      wheel.length = clamp(raw, REST - TRAVEL, REST + TRAVEL)
+      const compression = REST - Math.min(raw, REST + TRAVEL)
+      let susp = PRELOAD + SPRING * compression
+      susp += (rate >= 0 ? 5440 : 8640) * rate
+      if (raw < REST - TRAVEL) susp += (REST - TRAVEL - raw) * BUMP
+      wheel.susp = susp
+      const nlen = Math.hypot(nx, ny, nz) || 1
+      wheel.nx = wheel.nx * 0.35 + (nx / nlen) * 0.65
+      wheel.ny = wheel.ny * 0.35 + (ny / nlen) * 0.65
+      wheel.nz = wheel.nz * 0.35 + (nz / nlen) * 0.65
+      const nl = Math.hypot(wheel.nx, wheel.ny, wheel.nz) || 1
+      wheel.nx /= nl
+      wheel.ny /= nl
+      wheel.nz /= nl
+      const contact = add(origin, scale(down, hit.timeOfImpact))
+      wheel.cx = contact.x
+      wheel.cy = contact.y
+      wheel.cz = contact.z
+    }
+
+    couple(wheels[0], wheels[1], ARB_FRONT)
+    couple(wheels[2], wheels[3], ARB_REAR)
+    for (const wheel of wheels) wheel.susp = clamp(wheel.susp, 0, SUSP_CAP)
+
+    const throttle = throttleIn * (1 - Math.min(1, brakeIn))
+    const rearOmega = (wheels[2].omega + wheels[3].omega) * 0.5
+    // Holding the brake at a stop shifts into reverse once the truck actually rolls back;
+    // like a real gearbox it stays there until the driver accelerates or it rolls forward.
+    const along = dot(lin, fwd)
+    if (throttleIn > 0.2 || along > 0.5) reverseGear = false
+    let driveTarget = 0
+    if (brakeIn > 0.15 && speed < 1.35 && throttleIn < 0.2) {
+      if (along < -0.3) reverseGear = true
+      driveTarget = -brakeIn * MAX_AXLE * 0.45
+      brakeIn = 0
+    } else {
+      if (throttle > 0.02) {
+        const powered = (POWER * (1 + NITRO_POWER * nitro)) / Math.max(Math.abs(rearOmega), 7)
+        driveTarget = throttle * Math.min(MAX_AXLE, powered)
+      } else if (brakeIn < 0.08) {
+        driveTarget = -clamp(rearOmega * 22, -768, 768)
+      }
+      driveTarget *= 1 - pull
+    }
+    drive += (driveTarget - drive) * (1 - Math.exp(-dt * 6))
+    const [torqueL, torqueR] = splitAxle(drive, wheels[2], wheels[3])
+    // The pedal lights the brake lamps, the handbrake does not. Backing up on the pedal is reverse, not braking.
+    brakePedal = clamp(input.brake ?? 0, 0, 1)
+    braking = brakePedal > 0.05 && !reverseGear
+    // Idle on the ground needs static grip. The viscous tire clamp below is for
+    // pitch-induced slip while rolling; at a crawl it would let the truck slide.
+    // Crawl + pedal is reverse engagement, so that path must stay out of park.
+    const crawlBrake = brakePedal > 0.15 && ground < 1.35 && throttleIn < 0.2
+    const parked =
+      grounded >= 3 &&
+      ground < 0.85 &&
+      throttleIn < 0.08 &&
+      nitro < 0.01 &&
+      !reverseGear &&
+      !crawlBrake
+
+    grounded = 0
+    for (let i = 0; i < wheels.length; i++) {
+      const wheel = wheels[i]
+      const driveTorque = i === 2 ? torqueL : i === 3 ? torqueR : 0
+      let brakeTorque = wheel.front ? brakeIn * 4240 : brakeIn * 2400
+      if (!wheel.front) brakeTorque += 5760 * pull
+      if (!wheel.grounded) {
+        const inertia = wheel.front ? 2.4 : 12.8
+        wheel.omega += (driveTorque / inertia) * dt
+        const bleed = brakeTorque / inertia * dt
+        if (Math.abs(wheel.omega) <= bleed) wheel.omega = 0
+        else wheel.omega -= Math.sign(wheel.omega) * bleed
+        wheel.omega *= 1 / (1 + dt * 0.35)
+        wheel.omega = clamp(wheel.omega, -180, 180)
+        wheel.rotation += wheel.omega * dt
+        continue
+      }
+      grounded++
+      const normal = { x: wheel.nx, y: wheel.ny, z: wheel.nz }
+      const steered = wheel.front ? steerAngle : 0
+      const wheelFwd = norm(reject(add(scale(fwd, Math.cos(steered)), scale(left, Math.sin(steered))), normal))
+      let wheelLeft = norm(reject(add(scale(left, Math.cos(steered)), scale(fwd, -Math.sin(steered))), normal))
+      wheelLeft = norm(reject(wheelLeft, wheelFwd))
+      const vel = body.velocityAtPoint({ x: wheel.cx, y: wheel.cy, z: wheel.cz })
+      const vLong = vel.x * wheelFwd.x + vel.y * wheelFwd.y + vel.z * wheelFwd.z
+      const vLat = vel.x * wheelLeft.x + vel.y * wheelLeft.y + vel.z * wheelLeft.z
+      const slipVel = wheel.omega * wheel.radius - vLong
+      wheel.slip = Math.hypot(slipVel, vLat)
+      const ref = Math.max(Math.abs(speed), 5)
+      const kappa = slipVel / ref
+      const alpha = Math.atan2(vLat, ref)
+      const load = Math.max(wheel.susp, 0)
+      const sens = Math.pow(clamp(load / STATIC, 0.25, 3.5), -0.12)
+      let muLat = MU_LAT * sens
+      const muLong = MU_LONG * sens
+      let corner = (wheel.front ? CORNER_F : CORNER_R) * load
+      if (!wheel.front) {
+        muLat *= 1 - DRIFT_REAR_GRIP * drift
+        corner *= (1 - 0.4 * drift) * carve
+      }
+      // Handbrake unload is for slides, not for holding still on the grid.
+      if (!wheel.front && !parked) {
+        muLat *= 1 - 0.4 * pull
+        corner *= 1 - 0.5 * pull
+      }
+      const peakLong = muLong * load
+      const peakLat = muLat * load
+      let targetLong
+      let targetLat
+      if (parked) {
+        // Static friction: cancel patch velocity up to the friction circle so an
+        // idle truck does not creep from suspension settle or a mild slope.
+        const share = MASS / 4
+        const invDt = 1 / Math.max(dt, 1 / 120)
+        targetLong = clamp(-vLong * share * invDt, -peakLong, peakLong)
+        targetLat = clamp(-vLat * share * invDt, -peakLat, peakLat)
+      } else {
+        targetLong = shape(LONG_STIFF * load, kappa, peakLong)
+        // A few centimetres per second of slip, such as the ground speed under a
+        // pitching chassis, must not be allowed to grow into a full friction force.
+        const viscous = 6400 * Math.abs(slipVel)
+        targetLong = clamp(targetLong, -viscous, viscous)
+        targetLat = -shape(corner, alpha, peakLat)
+        const sideViscous = 5600 * Math.abs(vLat)
+        targetLat = clamp(targetLat, -sideViscous, sideViscous)
+        if (Math.abs(vLong) > 0.3) targetLong -= Math.sign(vLong) * 0.028 * load
+      }
+      const limit = Math.hypot(
+        peakLong > 1 ? targetLong / peakLong : 0,
+        peakLat > 1 ? targetLat / peakLat : 0,
+      )
+      if (limit > 1) {
+        targetLong /= limit
+        targetLat /= limit
+      }
+      if (parked) {
+        wheel.fx = targetLong
+        wheel.fy = targetLat
+      } else {
+        const patch = Math.max(Math.hypot(vLong, vLat), Math.abs(slipVel))
+        const longBlend = 1 - Math.exp((-dt * Math.max(patch, 0.4)) / RELAX_LONG)
+        const latBlend = 1 - Math.exp((-dt * Math.max(patch, 0.4)) / RELAX_LAT)
+        wheel.fx += (targetLong - wheel.fx) * longBlend
+        wheel.fy += (targetLat - wheel.fy) * latBlend
+      }
+      const held = Math.hypot(
+        peakLong > 1 ? wheel.fx / peakLong : 0,
+        peakLat > 1 ? wheel.fy / peakLat : 0,
+      )
+      if (held > 1) {
+        wheel.fx /= held
+        wheel.fy /= held
+      }
+
+      const inertia = wheel.front ? 2.4 : 12.8
+      if (parked) {
+        // Static grip means no slip: the tire rolls with the ground. Feeding the holding
+        // force back as torque spun the unbraked front wheels up on the grid.
+        wheel.omega = vLong / wheel.radius
+      } else {
+        const next = wheel.omega + ((driveTorque - wheel.fx * wheel.radius) / inertia) * dt
+        const brakeStep = (brakeTorque / inertia) * dt
+        if (Math.abs(next) <= brakeStep) wheel.omega = 0
+        else wheel.omega = next - Math.sign(next) * brakeStep
+      }
+      wheel.omega = clamp(wheel.omega, -180, 180)
+      wheel.rotation += wheel.omega * dt
+
+      body.addForceAtPoint(
+        {
+          x: up.x * wheel.susp + wheelFwd.x * wheel.fx + wheelLeft.x * wheel.fy,
+          y: up.y * wheel.susp + wheelFwd.y * wheel.fx + wheelLeft.y * wheel.fy,
+          z: up.z * wheel.susp + wheelFwd.z * wheel.fx + wheelLeft.z * wheel.fy,
+        },
+        { x: wheel.cx, y: wheel.cy, z: wheel.cz },
+        true,
+      )
+    }
+
+    if (grounded >= 2) {
+      const av = body.angvel()
+      const pitchRate = av.x * left.x + av.y * left.y + av.z * left.z
+      body.addTorque(scale(left, -pitchRate * PITCH_DAMP), true)
+    }
+
+    if (grounded > 0 && drift > 0.01) {
+      const yaw = -steerIn * DRIFT_YAW * drift * clamp(ground / 12, 0, 1)
+      body.addTorque(scale(up, yaw), true)
+    }
+
+    if (nitro > 0 && grounded >= 2) {
+      body.addForce(scale(fwd, NITRO_FORCE * nitro * (grounded / 4)), true)
+    }
+  }
+
+  return {
+    step,
+    reset,
+    wheelSuspensionLength: (i) => wheels[i].length,
+    wheelRotation: (i) => wheels[i].rotation,
+    wheelIsInContact: (i) => wheels[i].grounded,
+    wheelSlip: (i) => wheels[i].slip,
+    get grounded() {
+      return grounded
+    },
+    get steerAngle() {
+      return steerAngle
+    },
+    get braking() {
+      return braking
+    },
+    get brakePedal() {
+      return braking ? brakePedal : 0
+    },
+    get reversing() {
+      return reverseGear
+    },
+  }
+}
+
+function splitAxle(axleTorque, left, right) {
+  const sign = Math.sign(axleTorque)
+  const mag = Math.abs(axleTorque)
+  if (mag < 1 || !sign) return [0, 0]
+  const cap = (wheel) => (wheel.grounded ? MU_LONG * wheel.susp * wheel.radius : 0)
+  const capL = cap(left)
+  const capR = cap(right)
+  // An open diff cannot send more torque than the lighter wheel can hold,
+  // so one wheel in a rut cannot shove the truck sideways.
+  let share = Math.min(mag * 0.5, Math.min(capL, capR))
+  let bias = 0
+  if (left.susp > STATIC * 0.5 && right.susp > STATIC * 0.5) {
+    bias = clamp((right.omega - left.omega) * 112, -576, 576)
+    if (bias > 0) bias = Math.min(bias, capL - share, share)
+    else bias = Math.max(bias, -(capR - share), -share)
+  }
+  return [sign * (share + bias), sign * (share - bias)]
+}
+
+function couple(left, right, rate) {
+  if (!left.grounded || !right.grounded) return
+  const diff = (REST - left.length) - (REST - right.length)
+  left.susp += rate * diff
+  right.susp -= rate * diff
+}
+
+function shape(slope, slip, peak) {
+  if (peak < 1) return 0
+  const x = (slope * slip) / peak
+  return (peak * x) / Math.sqrt(1 + x * x)
+}
+
+function symmetrize(corners) {
+  const y = corners.reduce((sum, corner) => sum + corner.y, 0) / corners.length
+  const radius = corners.reduce((sum, corner) => sum + corner.radius, 0) / corners.length
+  const front = corners.filter((corner) => corner.front)
+  const rear = corners.filter((corner) => !corner.front)
+  const track = (pair) => pair.reduce((sum, corner) => sum + Math.abs(corner.x), 0) / pair.length
+  const along = (pair) => pair.reduce((sum, corner) => sum + corner.z, 0) / pair.length
+  return [
+    { x: track(front), y, z: along(front), radius, front: true },
+    { x: -track(front), y, z: along(front), radius, front: true },
+    { x: track(rear), y, z: along(rear), radius, front: false },
+    { x: -track(rear), y, z: along(rear), radius, front: false },
+  ]
+}
+
+function rotate(q, v) {
+  const tx = 2 * (q.y * v.z - q.z * v.y)
+  const ty = 2 * (q.z * v.x - q.x * v.z)
+  const tz = 2 * (q.x * v.y - q.y * v.x)
+  return {
+    x: v.x + q.w * tx + (q.y * tz - q.z * ty),
+    y: v.y + q.w * ty + (q.z * tx - q.x * tz),
+    z: v.z + q.w * tz + (q.x * ty - q.y * tx),
+  }
+}
+
+function add(a, b) {
+  return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+function scale(a, s) {
+  return { x: a.x * s, y: a.y * s, z: a.z * s }
+}
+
+function dot(a, b) {
+  return a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+function reject(v, n) {
+  return add(v, scale(n, -dot(v, n)))
+}
+
+function norm(v) {
+  const l = Math.hypot(v.x, v.y, v.z)
+  if (l < 1e-8) return { x: 0, y: 0, z: 1 }
+  return scale(v, 1 / l)
+}
+
+function clamp(v, a, b) {
+  return Math.max(a, Math.min(b, v))
+}

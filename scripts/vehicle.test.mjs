@@ -1,0 +1,281 @@
+import RAPIER from '@dimforge/rapier3d-compat'
+import { configureChassis, createVehicle } from '../src/vehicle.js'
+
+const DT = 1 / 60
+const CORNERS = [
+  { x: 1, y: 0.56385, z: 1.45, radius: 0.564, front: true },
+  { x: -1, y: 0.56385, z: 1.45, radius: 0.564, front: true },
+  { x: 1, y: 0.56385, z: -1.55, radius: 0.564, front: false },
+  { x: -1, y: 0.56385, z: -1.55, radius: 0.564, front: false },
+]
+
+await RAPIER.init()
+
+const failures = []
+
+await scenario('settles', () => 0, (t) => input(), (s) => {
+  expect(s.end.up > 0.98, `up ${s.end.up}`)
+  expect(Math.abs(s.end.yaw) < 0.04, `yaw ${s.end.yaw}`)
+  expect(s.end.speed < 0.5, `speed ${s.end.speed}`)
+  expect(s.end.y > -0.08 && s.end.y < 0.2, `height ${s.end.y}`)
+  expect(s.minGrounded >= 4, `grounded ${s.minGrounded}`)
+}, 2.5)
+
+await scenario('standstill hold on slope', (x) => x * Math.tan((6 * Math.PI) / 180), () => (
+  input({ handbrake: true })
+), (s) => {
+  const idle = s.samples.filter((sample) => sample.t > 1)
+  const maxSpeed = Math.max(...idle.map((sample) => sample.speed))
+  const drift = Math.hypot(s.end.x - s.at(1).x, 0)
+  expect(s.minGrounded >= 3, `grounded ${s.minGrounded}`)
+  expect(maxSpeed < 0.35, `crept ${maxSpeed}`)
+  expect(drift < 0.25, `slid ${drift}`)
+}, 3.5)
+
+await scenario('straight with a shove', () => 0, (t, body) => {
+  if (Math.abs(t - 1.5) < DT * 0.5) {
+    const v = body.linvel()
+    const w = body.angvel()
+    body.setLinvel({ x: v.x + 1.1, y: v.y, z: v.z }, true)
+    body.setAngvel({ x: w.x, y: w.y + 0.55, z: w.z }, true)
+  }
+  return input({ throttle: t > 0.6 ? 1 : 0 })
+}, (s) => {
+  const kicked = Math.max(...s.samples.filter((sample) => sample.t > 1.5 && sample.t < 2.2).map((sample) => Math.abs(sample.yawRate)))
+  const recovered = s.samples.filter((sample) => sample.t > 4)
+  const slip = Math.max(...recovered.map((sample) => Math.abs(sample.slip)))
+  const yawRate = Math.abs(s.end.yawRate)
+  expect(kicked > 0.2, `shove did not register ${kicked}`)
+  expect(s.end.speed > 16, `speed ${s.end.speed}`)
+  expect(slip < 0.28, `slip after recovery ${slip}`)
+  expect(yawRate < 0.12, `yaw rate ${yawRate}`)
+  expect(s.minUp > 0.9, `up ${s.minUp}`)
+  expect(Math.abs(s.end.x) < 8, `x ${s.end.x}`)
+}, 6.5)
+
+await scenario('staggered whoops', (x, z) => (
+  0.16 * Math.sin(z * 0.85) + 0.12 * Math.sin(z * 0.5 + x * 1.25)
+), (t) => input({ throttle: t > 0.7 ? 1 : 0 }), (s) => {
+  const driving = s.samples.filter((sample) => sample.t > 1.2)
+  const yaw = Math.max(...driving.map((sample) => Math.abs(sample.yaw)))
+  const slip = Math.max(...driving.map((sample) => Math.abs(sample.slip)))
+  expect(s.end.speed > 7, `speed ${s.end.speed}`)
+  expect(yaw < 0.45, `yaw ${yaw}`)
+  expect(slip < 0.4, `slip ${slip}`)
+  expect(s.minUp > 0.72, `up ${s.minUp}`)
+}, 5.5)
+
+await scenario('side slope', (x) => x * Math.tan((8 * Math.PI) / 180), (t) => (
+  input({ throttle: t > 0.8 ? 1 : 0 })
+), (s) => {
+  const driving = s.samples.filter((sample) => sample.t > 1.5)
+  const yaw = Math.max(...driving.map((sample) => Math.abs(sample.yaw)))
+  expect(yaw < 0.35, `yaw ${yaw}`)
+  expect(s.minUp > 0.84, `up ${s.minUp}`)
+  expect(s.end.speed > 10, `speed ${s.end.speed}`)
+}, 4.5)
+
+await scenario('steers left', () => 0, (t) => input({
+  throttle: 1,
+  steer: t > 2.2 ? -1 : 0,
+}), (s) => {
+  const turned = s.end.yaw - s.at(2.2).yaw
+  const driving = s.samples.filter((sample) => sample.t > 2.2)
+  const slip = Math.max(...driving.map((sample) => Math.abs(sample.slip)))
+  expect(turned > 0.45, `yaw change ${turned}`)
+  expect(turned < 2.4, `yaw change ${turned}`)
+  expect(slip < 0.65, `slip ${slip}`)
+  expect(s.minUp > 0.82, `up ${s.minUp}`)
+}, 4)
+
+await scenario('brakes straight', () => 0, (t) => input({
+  throttle: t < 3 ? 1 : 0,
+  brake: t >= 3 ? 1 : 0,
+}), (s) => {
+  const before = s.at(3).speed
+  expect(before - s.end.speed > 8, `slowed ${before} -> ${s.end.speed}`)
+  expect(Math.abs(s.end.yaw) < 0.25, `yaw ${s.end.yaw}`)
+  expect(s.minUp > 0.9, `up ${s.minUp}`)
+}, 4.5)
+
+await scenario('brake lamps then reverse', () => 0, (t) => input({
+  throttle: t < 2 ? 1 : t >= 7 ? 1 : 0,
+  brake: t >= 2.5 && t < 7 ? 1 : 0,
+  handbrake: t >= 2 && t < 2.5,
+}), (s) => {
+  expect(!s.at(1.5).braking, 'lamps lit under throttle')
+  expect(!s.at(2.3).braking, 'handbrake lit the brake lamps')
+  expect(s.at(2.7).braking && !s.at(2.7).reversing, 'pedal at speed did not light the brake lamps')
+  const rolling = s.samples.find((sample) => sample.t > 2.5 && sample.reversing)
+  expect(rolling, 'never shifted into reverse')
+  expect(!rolling.braking, 'brake lamps lit while reversing')
+  expect(s.at(6.8).reversing, 'dropped out of reverse while backing up')
+  expect(!s.at(7.5).reversing && !s.at(7.5).braking, 'lamps stayed on after accelerating')
+}, 8)
+
+if (failures.length) {
+  console.error(`\n${failures.length} failed`)
+  process.exit(1)
+}
+console.log('\nall vehicle scenarios passed')
+
+function input(over = {}) {
+  return { throttle: 0, brake: 0, steer: 0, handbrake: false, ...over }
+}
+
+function expect(ok, detail) {
+  if (!ok) throw new Error(detail)
+}
+
+async function scenario(name, heightAt, script, check, seconds) {
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+  world.timestep = DT
+  addGround(world, heightAt)
+  const body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.dynamic().setCanSleep(false).setCcdEnabled(true),
+  )
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(0.72, 0.32, 1.15)
+      .setTranslation(0, 0.85, -0.05)
+      .setFriction(0.06)
+      .setRestitution(0),
+    body,
+  )
+  configureChassis(body)
+  const vehicle = createVehicle(world, body, CORNERS)
+  body.setTranslation({ x: 0, y: heightAt(0, 6) + 0.12, z: 6 }, true)
+  world.propagateModifiedBodyPositionsToColliders()
+
+  const samples = []
+  let minUp = 1
+  let minGrounded = 4
+  const frames = Math.round(seconds / DT)
+  try {
+    for (let frame = 0; frame < frames; frame++) {
+      const t = frame * DT
+      vehicle.step(DT, script(t, body, vehicle))
+      drag(body)
+      world.step()
+      const sample = measure(body, vehicle, t)
+      samples.push(sample)
+      if (t > 0.4) {
+        minUp = Math.min(minUp, sample.up)
+        minGrounded = Math.min(minGrounded, sample.grounded)
+      }
+      if (!Number.isFinite(sample.yaw) || !Number.isFinite(sample.speed)) {
+        throw new Error('non-finite state')
+      }
+    }
+    const stats = {
+      samples,
+      minUp,
+      minGrounded,
+      end: samples[samples.length - 1],
+      at: (time) => samples[Math.min(samples.length - 1, Math.round(time / DT))],
+    }
+    check(stats)
+    const end = stats.end
+    console.log(
+      `${name}: speed ${end.speed.toFixed(1)}  yaw ${end.yaw.toFixed(3)}  `
+      + `rate ${end.yawRate.toFixed(3)}  x ${end.x.toFixed(2)}  y ${end.y.toFixed(3)}  `
+      + `up ${end.up.toFixed(3)}  wheels ${end.grounded}`,
+    )
+  } catch (error) {
+    const end = samples[samples.length - 1]
+    console.error(`${name} FAILED: ${error.message}`)
+    if (end) {
+      console.error(
+        `  end speed ${end.speed.toFixed(2)} yaw ${end.yaw.toFixed(3)} rate ${end.yawRate.toFixed(3)} `
+        + `x ${end.x.toFixed(2)} y ${end.y.toFixed(3)} up ${end.up.toFixed(3)} wheels ${end.grounded}`,
+      )
+    }
+    failures.push(name)
+  }
+  world.free()
+}
+
+function measure(body, vehicle, t) {
+  const q = body.rotation()
+  const v = body.linvel()
+  const w = body.angvel()
+  const p = body.translation()
+  const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.z * q.z))
+  const headingX = Math.sin(yaw)
+  const headingZ = Math.cos(yaw)
+  const speed = Math.hypot(v.x, v.z)
+  let slip = 0
+  if (speed > 1) {
+    slip = Math.atan2(headingZ * v.x - headingX * v.z, headingX * v.x + headingZ * v.z)
+  }
+  const up = rotateY(q)
+  return {
+    t,
+    yaw,
+    yawRate: w.y,
+    slip,
+    speed,
+    x: p.x,
+    y: p.y,
+    up,
+    grounded: vehicle.grounded,
+    braking: vehicle.braking,
+    reversing: vehicle.reversing,
+  }
+}
+
+function rotateY(q) {
+  const y = { x: 0, y: 1, z: 0 }
+  const tx = 2 * (q.y * y.z - q.z * y.y)
+  const ty = 2 * (q.z * y.x - q.x * y.z)
+  const tz = 2 * (q.x * y.y - q.y * y.x)
+  return y.y + q.w * ty + (q.z * tx - q.x * tz)
+}
+
+function drag(body) {
+  const v = body.linvel()
+  const horiz = Math.hypot(v.x, v.z)
+  if (horiz < 0.4) return
+  const impulse = 2.6 * horiz * horiz * DT
+  body.applyImpulse({ x: (-v.x / horiz) * impulse, y: 0, z: (-v.z / horiz) * impulse }, true)
+}
+
+function addGround(world, heightAt) {
+  const x0 = -32
+  const x1 = 32
+  const z0 = -15
+  const z1 = 260
+  const spacing = 1
+  const cols = Math.round((x1 - x0) / spacing)
+  const rows = Math.round((z1 - z0) / spacing)
+  const stride = cols + 1
+  const positions = new Float32Array((rows + 1) * stride * 3)
+  let v = 0
+  for (let j = 0; j <= rows; j++) {
+    for (let i = 0; i <= cols; i++) {
+      const x = x0 + i * spacing
+      const z = z0 + j * spacing
+      positions[v * 3] = x
+      positions[v * 3 + 1] = heightAt(x, z)
+      positions[v * 3 + 2] = z
+      v++
+    }
+  }
+  const indices = new Uint32Array(rows * cols * 6)
+  let t = 0
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const a = j * stride + i
+      const b = a + 1
+      const c = a + stride
+      const d = c + 1
+      indices[t++] = a
+      indices[t++] = c
+      indices[t++] = b
+      indices[t++] = b
+      indices[t++] = c
+      indices[t++] = d
+    }
+  }
+  const ground = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
+  world.createCollider(RAPIER.ColliderDesc.trimesh(positions, indices), ground)
+}

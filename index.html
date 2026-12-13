@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mad Cup</title>
+    <style>
+      html, body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #1c1814;
+        color: #f6f1e6;
+        font-family: ui-sans-serif, system-ui;
+      }
+      body > canvas { display: block; }
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 30;
+        display: grid;
+        place-items: center;
+        background: #1c1814;
+        color: #f6f1e6;
+        font: 16px/1.4 ui-sans-serif, system-ui;
+      }
+      .hud.is-off { display: none; }
+      .hud {
+        position: fixed;
+        inset: 0;
+        z-index: 2;
+        pointer-events: none;
+        font-family: ui-sans-serif, system-ui;
+        user-select: none;
+      }
+      .hud, .hud * { pointer-events: none; }
+      .menu, .menu * { pointer-events: auto; }
+      .finish .btn { pointer-events: auto; }
+
+      .menu {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 2;
+        box-sizing: border-box;
+        width: min(420px, 100%);
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 40px 36px;
+        background: rgba(28, 24, 20, 0.88);
+      }
+      .menu.is-hidden { display: none; }
+      .menu h1 {
+        margin: 0;
+        font-size: 64px;
+        font-weight: 800;
+        line-height: 0.86;
+        letter-spacing: -0.045em;
+        white-space: nowrap;
+        color: #f6f1e6;
+      }
+      .accent {
+        width: 40px;
+        height: 4px;
+        margin: 18px 0 16px;
+        background: #e23d8c;
+      }
+      .menu p {
+        margin: 0 0 28px;
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: #f6f1e6;
+      }
+      .btn {
+        appearance: none;
+        border: 0;
+        border-radius: 0;
+        background: #100e0c;
+        color: #d6e04a;
+        cursor: pointer;
+        font: 800 18px/1 ui-sans-serif, system-ui;
+        letter-spacing: 0.04em;
+        padding: 16px 22px;
+        text-align: center;
+      }
+      .menu .btn {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 18px 22px;
+        font-size: 20px;
+        letter-spacing: 0.16em;
+      }
+      .btn:hover { background: #000; }
+      .btn:focus { outline: none; }
+      .btn:focus-visible { outline: 2px solid #d6e04a; outline-offset: 3px; }
+      .btn:active { transform: translateY(1px); }
+
+      .countdown, .pause, .finish {
+        position: absolute;
+        inset: 0;
+        display: none;
+        align-items: center;
+        justify-content: center;
+      }
+      .countdown.on, .pause.on, .finish.on { display: flex; }
+      .countdown {
+        z-index: 4;
+        flex-direction: column;
+        gap: 22px;
+        pointer-events: none;
+      }
+      .lights {
+        display: flex;
+        gap: 18px;
+        padding: 14px 20px;
+        background: #1c1814;
+        border-radius: 14px;
+        box-shadow: 0 6px 0 #000;
+      }
+      .lamp {
+        width: clamp(44px, 5vw, 64px);
+        aspect-ratio: 1;
+        border-radius: 50%;
+        background: #3a332c;
+        box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.35);
+        transition: background 0.06s, box-shadow 0.06s;
+      }
+      .lamp.red {
+        background: #ff3b30;
+        box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25), 0 0 26px #ff3b30;
+      }
+      .lamp.green {
+        background: #3cff6e;
+        box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.2), 0 0 34px #3cff6e;
+      }
+      .count-label {
+        font-size: clamp(148px, 14vw, 210px);
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.06em;
+        color: #d6e04a;
+        font-variant-numeric: tabular-nums;
+        text-shadow: 0 6px 0 #000;
+        white-space: nowrap;
+      }
+      .countdown.is-go .count-label {
+        color: #3cff6e;
+        animation: go-pop 1s ease-out forwards;
+      }
+      @keyframes go-pop {
+        0% { transform: scale(1.35); opacity: 1; }
+        60% { transform: scale(1); opacity: 1; }
+        100% { transform: scale(1.05); opacity: 0; }
+      }
+      .pause {
+        position: fixed;
+        z-index: 10;
+        background: rgba(28, 24, 20, 0.55);
+        font-family: ui-sans-serif, system-ui;
+        user-select: none;
+      }
+      .pause-card {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        width: min(320px, 90vw);
+      }
+      .pause-title {
+        padding-left: 0.2em;
+        font-size: clamp(48px, 6vw, 80px);
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: 0.2em;
+        text-align: center;
+        color: #f6f1e6;
+        text-shadow: 0 3px 0 #000;
+      }
+      .pause-card .accent { align-self: center; margin: 8px 0 14px; }
+      .pause-card .btn { padding: 18px 22px; font-size: 20px; letter-spacing: 0.16em; }
+      .pause-card .btn.is-off { color: #f6f1e6; }
+      .pause-hint {
+        margin-top: 8px;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-align: center;
+        color: rgba(246, 241, 230, 0.6);
+      }
+      /* Tuner stays available on P so look-dev can run during F3 pause. */
+      .hud-free .hud, .hud-free .pause { display: none !important; }
+
+      .race {
+        position: absolute;
+        top: 20px;
+        right: 24px;
+        z-index: 1;
+        display: none;
+        text-align: right;
+        text-shadow: 0 2px 0 #000;
+        font-variant-numeric: tabular-nums;
+      }
+      .race.on { display: block; }
+      .pos {
+        font-size: clamp(30px, 2.6vw, 48px);
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.03em;
+        color: #f6f1e6;
+        margin-bottom: 6px;
+      }
+      .lap {
+        font-size: 14px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        color: #d6e04a;
+      }
+      .race-time {
+        margin-top: 2px;
+        font-size: clamp(40px, 3.5vw, 68px);
+        font-weight: 800;
+        line-height: 0.9;
+        letter-spacing: -0.045em;
+        color: #d6e04a;
+      }
+      .lap-time {
+        font-size: clamp(22px, 1.8vw, 32px);
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: #d6e04a;
+      }
+      .best {
+        margin-top: 8px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+      }
+      .best-k {
+        margin-right: 8px;
+        font-size: 12px;
+        color: rgba(246, 241, 230, 0.7);
+      }
+      .best-v {
+        font-size: 18px;
+        color: #d6e04a;
+      }
+
+      .finish { z-index: 5; }
+      .finish-card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+      }
+      .finish-card .accent { margin: 0 0 18px; }
+      .finish-title {
+        font-size: clamp(72px, 8vw, 120px);
+        font-weight: 800;
+        line-height: 0.88;
+        letter-spacing: -0.05em;
+        color: #d6e04a;
+        font-variant-numeric: tabular-nums;
+        text-shadow: 0 4px 0 #000;
+        white-space: nowrap;
+      }
+      .finish-sub {
+        margin-top: 12px;
+        font-size: 22px;
+        font-weight: 600;
+        color: #f6f1e6;
+        text-shadow: 0 2px 0 #000;
+      }
+      .finish .btn { margin-top: 22px; min-width: 200px; }
+
+      .dock {
+        position: absolute;
+        left: 20px;
+        bottom: 18px;
+        z-index: 1;
+        display: flex;
+        align-items: flex-end;
+        gap: 20px;
+      }
+      .dock.is-hidden { display: none; }
+      .gauges {
+        display: flex;
+        flex: none;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+        width: max-content;
+      }
+      .bars { display: flex; gap: 8px; }
+      .bar-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+      }
+      .bar {
+        position: relative;
+        width: 6px;
+        height: 56px;
+        overflow: hidden;
+        background: rgba(0, 0, 0, 0.72);
+        box-shadow: 0 0 0 1px rgba(246, 241, 230, 0.4);
+      }
+      .bar .fill {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 0%;
+        background: #d6e04a;
+      }
+      .bar-label {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: #f6f1e6;
+        text-shadow: 0 1px 0 #000;
+      }
+      .speed {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        color: #d6e04a;
+        text-shadow: 0 2px 0 #000;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .speed-num {
+        font-size: clamp(64px, 5vw, 96px);
+        font-weight: 800;
+        line-height: 0.8;
+        letter-spacing: -0.05em;
+      }
+      .speed-unit {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      .nitro {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        text-shadow: 0 1px 0 #000;
+      }
+      .nitro-label, .nitro-key {
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        color: #f6f1e6;
+      }
+      .nitro-key { color: rgba(246, 241, 230, 0.55); }
+      .nitro-track {
+        position: relative;
+        width: 132px;
+        height: 8px;
+        overflow: hidden;
+        background: rgba(0, 0, 0, 0.72);
+        box-shadow: 0 0 0 1px rgba(246, 241, 230, 0.4);
+      }
+      .nitro-fill {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 100%;
+        background: #5fc8ff;
+      }
+      .nitro.is-on .nitro-fill { background: #f2fbff; box-shadow: 0 0 10px #5fc8ff; }
+      .nitro.is-on .nitro-label { color: #5fc8ff; }
+      .nitro.is-low .nitro-fill { background: rgba(95, 200, 255, 0.45); }
+      .minimap {
+        display: block;
+        width: 168px;
+        height: 168px;
+        background: rgba(28, 24, 20, 0.78);
+        box-shadow: inset 0 0 0 1px rgba(214, 224, 74, 0.55);
+      }
+
+      .status {
+        position: absolute;
+        right: 24px;
+        bottom: 18px;
+        z-index: 1;
+        max-width: 280px;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.35;
+        text-align: right;
+        color: rgba(246, 241, 230, 0.8);
+        text-shadow: 0 1px 2px #000;
+        white-space: pre-line;
+        overflow-wrap: break-word;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+      }
+
+      .tuner {
+        position: fixed;
+        top: 12px;
+        right: 12px;
+        bottom: 12px;
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        width: 300px;
+        background: rgba(16, 14, 12, 0.92);
+        box-shadow: inset 0 0 0 1px rgba(214, 224, 74, 0.35);
+        font-size: 12px;
+        user-select: none;
+      }
+      .tuner[hidden] { display: none; }
+      .tuner-head {
+        display: flex;
+        justify-content: space-between;
+        padding: 12px 14px 8px;
+        font-weight: 800;
+        letter-spacing: 0.16em;
+        color: #d6e04a;
+      }
+      .tuner-key { color: rgba(246, 241, 230, 0.5); letter-spacing: 0.08em; }
+      .tuner-body { flex: 1; overflow-y: auto; padding: 0 14px; }
+      .tuner summary {
+        margin: 10px 0 4px;
+        cursor: pointer;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: #e23d8c;
+      }
+      .tuner-row {
+        display: grid;
+        grid-template-columns: 104px 1fr 40px;
+        align-items: center;
+        gap: 8px;
+        min-height: 24px;
+      }
+      .tuner-label { color: rgba(246, 241, 230, 0.85); }
+      .tuner-value { text-align: right; font-variant-numeric: tabular-nums; color: #d6e04a; }
+      .tuner input[type="range"] { width: 100%; accent-color: #d6e04a; }
+      .tuner input[type="color"] { width: 100%; height: 20px; padding: 0; border: 0; background: none; }
+      .tuner select { width: 100%; background: #100e0c; color: #f6f1e6; border: 1px solid rgba(246, 241, 230, 0.3); }
+      .tuner-actions { display: flex; gap: 8px; padding: 12px 14px; }
+      .tuner-actions .btn { flex: 1; padding: 12px 8px; font-size: 13px; }
+      .tuner-actions .btn:last-child { flex: 0 0 auto; color: #f6f1e6; }
+
+      .flash {
+        position: absolute;
+        inset: 0;
+        z-index: 6;
+        background: #1c1814;
+        opacity: 0;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="loading">Loading truck…</div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

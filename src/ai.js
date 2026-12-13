@@ -1,0 +1,645 @@
+import { BRIDGE_END, BRIDGE_S, JUMP_S, TRACK_HALF, TRACK_LENGTH, isOffLimits, nearestOnTrack, pointAtS, terrainHeight } from './track.js'
+import { AIR, airControl, applyDrag, createNitro, NITRO, placeBody, stepNitro } from './vehicle.js'
+
+const L = TRACK_LENGTH
+const N = Math.round(L / 2)
+const STEP = L / N
+const G = 9.81
+const WHEELBASE = 3
+// Race lock; vehicle.js adds crawl lock on top near standstill.
+const MAX_LOCK = 0.46
+// Center-to-center lateral room the AI wants when passing. The collision shell is 2.5 m wide and 5 m long.
+const PASS_RIVAL = 3.3
+const PASS_PLAYER = 3.9
+const CAR_LENGTH = 5.3
+const LAP_COUNT = 3
+
+function clamp(v, a, b) {
+  return Math.max(a, Math.min(b, v))
+}
+
+function wrapS(s) {
+  return ((s % L) + L) % L
+}
+
+// Signed along-track gap from a to b, in (-L/2, L/2].
+function gapS(a, b) {
+  let d = wrapS(b - a)
+  if (d > L / 2) d -= L
+  return d
+}
+
+function rotate(q, x, y, z) {
+  const tx = 2 * (q.y * z - q.z * y)
+  const ty = 2 * (q.z * x - q.x * z)
+  const tz = 2 * (q.x * y - q.y * x)
+  return {
+    x: x + q.w * tx + (q.y * tz - q.z * ty),
+    y: y + q.w * ty + (q.z * tx - q.x * tz),
+    z: z + q.w * tz + (q.x * ty - q.y * tx),
+  }
+}
+
+// Track model the drivers plan against: centerline, how far they may stray,
+// a minimum-curvature racing line, and the fastest safe speed at each sample.
+const cx = new Float64Array(N)
+const cz = new Float64Array(N)
+const tx = new Float64Array(N)
+const tz = new Float64Array(N)
+const limit = new Float64Array(N)
+const line = new Float64Array(N)
+const vmax = new Float64Array(N)
+const crestCap = new Float64Array(N)
+
+// lateral: the truck holds about 6.3 m/s² at full lock on flat dirt; plan just under that
+// so there is a little steering left to correct with.
+const TUNE = {
+  lateral: 6.15,
+  brake: 6.8,
+  crest: 1.22,
+  jump: 23,
+  top: 86,
+}
+
+function buildPlan() {
+  for (let i = 0; i < N; i++) {
+    const p = pointAtS(i * STEP)
+    cx[i] = p.x
+    cz[i] = p.z
+    tx[i] = p.fx
+    tz[i] = p.fz
+    let room = TRACK_HALF - 1.5
+    // The bridge parapets are only 5.9 m off center, and a crooked takeoff on the jump lands crooked.
+    if (Math.abs(gapS(BRIDGE_S, i * STEP)) < BRIDGE_END + 10) room = 3.4
+    if (Math.abs(gapS(JUMP_S, i * STEP)) < 22) room = 2.2
+    limit[i] = room
+  }
+
+  // Elastic band, coarse to fine: pulling each point toward the midpoint of its
+  // neighbors k samples away straightens the line at that scale within the road.
+  const px = (i) => cx[i] + tz[i] * line[i]
+  const pz = (i) => cz[i] - tx[i] * line[i]
+  for (const k of [16, 10, 6, 4, 2, 1]) {
+    for (let iter = 0; iter < 160; iter++) {
+      for (let i = 0; i < N; i++) {
+        const a = (i - k + N) % N
+        const b = (i + k) % N
+        const mx = (px(a) + px(b)) / 2
+        const mz = (pz(a) + pz(b)) / 2
+        const push = (mx - px(i)) * tz[i] - (mz - pz(i)) * tx[i]
+        line[i] = clamp(line[i] + push * 0.5, -limit[i], limit[i])
+      }
+    }
+  }
+  // The band kinks where it is pinned to the road edge. Descending the summed squared
+  // second difference rounds those off without undoing the wide entries and exits.
+  for (let iter = 0; iter < 2500; iter++) {
+    for (let i = 0; i < N; i++) {
+      const m2 = (i - 2 + N) % N
+      const m1 = (i - 1 + N) % N
+      const p1 = (i + 1) % N
+      const p2 = (i + 2) % N
+      const gx = px(m2) - 4 * px(m1) + 6 * px(i) - 4 * px(p1) + px(p2)
+      const gz = pz(m2) - 4 * pz(m1) + 6 * pz(i) - 4 * pz(p1) + pz(p2)
+      const push = gx * tz[i] - gz * tx[i]
+      line[i] = clamp(line[i] - push * 0.05, -limit[i], limit[i])
+    }
+  }
+
+  const mu = TUNE.lateral / G
+  const height = new Float64Array(N)
+  for (let i = 0; i < N; i++) height[i] = terrainHeight(px(i), pz(i))
+  for (let i = 0; i < N; i++) {
+    const a = (i - 3 + N) % N
+    const b = (i + 3) % N
+    const ax = px(a), az = pz(a)
+    const bx = px(i), bz = pz(i)
+    const qx = px(b), qz = pz(b)
+    const ux = bx - ax, uz = bz - az
+    const vx = qx - bx, vz = qz - bz
+    const cross = ux * vz - uz * vx
+    const kappa = Math.abs(2 * cross) / Math.max(Math.hypot(ux, uz) * Math.hypot(vx, vz) * Math.hypot(qx - ax, qz - az), 1e-6)
+
+    // Camber: ground rising toward the inside of the bend tips the truck out of it.
+    let bank = 0
+    const ix = ax + qx - 2 * bx
+    const iz = az + qz - 2 * bz
+    const il = Math.hypot(ix, iz)
+    if (il > 1e-4) {
+      const nx = ix / il
+      const nz = iz / il
+      bank = (terrainHeight(bx - nx * 1.5, bz - nz * 1.5) - terrainHeight(bx + nx * 1.5, bz + nz * 1.5)) / 3
+      bank = clamp(bank, -0.3, 0.3)
+    }
+    const grip = G * (mu + bank) / Math.max(1 - mu * bank, 0.4)
+    let v = kappa > 1e-5 ? Math.sqrt(Math.max(grip, 2) / kappa) : TUNE.top
+
+    // Crests: past v² · curvature = g the wheels leave the ground. A little float is fine.
+    const h0 = height[(i - 2 + N) % N]
+    const h2 = height[(i + 2) % N]
+    const bend = (h0 - 2 * height[i] + h2) / ((2 * STEP) ** 2)
+    let crest = TUNE.top
+    if (bend < -0.004) crest = Math.sqrt((G * TUNE.crest) / -bend)
+    if (Math.abs(gapS(JUMP_S, i * STEP)) < 26) crest = TUNE.jump
+    crestCap[i] = crest
+    vmax[i] = Math.min(v, crest, TUNE.top)
+  }
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = N - 1; i >= 0; i--) {
+      const next = vmax[(i + 1) % N]
+      vmax[i] = Math.min(vmax[i], Math.sqrt(next * next + 2 * TUNE.brake * STEP))
+    }
+  }
+}
+
+buildPlan()
+
+function sample(arr, s) {
+  const f = wrapS(s) / STEP
+  const i = Math.floor(f) % N
+  const w = f - Math.floor(f)
+  return arr[i] + (arr[(i + 1) % N] - arr[i]) * w
+}
+
+function minAhead(arr, s, span) {
+  let m = Infinity
+  for (let d = 0; d <= span; d += STEP) m = Math.min(m, sample(arr, s + d))
+  return m
+}
+
+function trackPoint(s, lat) {
+  const f = wrapS(s) / STEP
+  const i = Math.floor(f) % N
+  const j = (i + 1) % N
+  const w = f - Math.floor(f)
+  const x = cx[i] + (cx[j] - cx[i]) * w
+  const z = cz[i] + (cz[j] - cz[i]) * w
+  let fx = tx[i] + (tx[j] - tx[i]) * w
+  let fz = tz[i] + (tz[j] - tz[i]) * w
+  const fl = Math.hypot(fx, fz) || 1
+  fx /= fl
+  fz /= fl
+  return { x: x + fz * lat, z: z - fx * lat, fx, fz, yaw: Math.atan2(fx, fz) }
+}
+
+export const RACING_LINE = Array.from({ length: N }, (_, i) => ({ ...trackPoint(i * STEP, line[i]), s: i * STEP, vmax: vmax[i] }))
+
+// Snapshot of one truck, player or AI, in world and track coordinates.
+export function observe(body, vehicle, out = {}) {
+  const t = body.translation()
+  const q = body.rotation()
+  const v = body.linvel()
+  const w = body.angvel()
+  const fwd = rotate(q, 0, 0, 1)
+  const left = rotate(q, 1, 0, 0)
+  const up = rotate(q, 0, 1, 0)
+  const hit = nearestOnTrack(t.x, t.z)
+  out.x = t.x
+  out.y = t.y
+  out.z = t.z
+  out.vx = v.x
+  out.vy = v.y
+  out.vz = v.z
+  out.fwd = fwd
+  out.left = left
+  out.up = up
+  out.w = w
+  out.speed = v.x * fwd.x + v.y * fwd.y + v.z * fwd.z
+  out.side = v.x * left.x + v.y * left.y + v.z * left.z
+  out.yawRate = w.x * up.x + w.y * up.y + w.z * up.z
+  out.s = hit.s
+  out.lat = hit.lateral
+  out.dist = hit.dist
+  out.tfx = hit.fx
+  out.tfz = hit.fz
+  out.vAlong = v.x * hit.fx + v.z * hit.fz
+  out.grounded = vehicle ? vehicle.grounded : 4
+  out.braking = vehicle ? vehicle.braking : false
+  out.reversing = vehicle ? vehicle.reversing : false
+  return out
+}
+
+// Laps are counted from the distance driven along the centerline, so a respawn
+// or a reverse costs ground instead of confusing a gate counter.
+export function createProgress() {
+  return { value: 0, lastS: null }
+}
+
+export function resetProgress(tracker, s) {
+  tracker.lastS = s
+  tracker.value = s > L / 2 ? s - L : s
+}
+
+export function advanceProgress(tracker, s) {
+  if (tracker.lastS == null) resetProgress(tracker, s)
+  tracker.value += gapS(tracker.lastS, s)
+  tracker.lastS = s
+  return tracker.value
+}
+
+export const RACE_DISTANCE = LAP_COUNT * L
+
+export const DRIVERS = [
+  { name: 'Vega', color: 0x3f8fe0, pace: 1.24, nitroChance: 1.0, bias: 0.4 },
+  { name: 'Rook', color: 0x48b46a, pace: 1.2, nitroChance: 0.92, bias: -0.5 },
+  { name: 'Moss', color: 0xff392c, pace: 1.16, nitroChance: 0.8, bias: 0.0 },
+]
+
+export function createRacer(world, body, vehicle, spec, random = Math.random) {
+  const segs = Math.ceil(L / 10)
+  const racer = {
+    spec,
+    body,
+    vehicle,
+    world,
+    me: {},
+    input: { steer: 0, throttle: 0, brake: 0, handbrake: false, nitro: 0 },
+    tank: createNitro(0.4 + random() * 0.4),
+    nitroOn: false,
+    nitroLock: 1.5 + random() * 2,
+    pace: new Float64Array(segs).fill(1),
+    lastSeg: -1,
+    calm: 0,
+    avoidLat: 0,
+    avoidW: 0,
+    airTime: 0,
+    upsideTime: 0,
+    stuckTime: 0,
+    reverseTime: 0,
+    lostTime: 0,
+    wrongTime: 0,
+    danger: 0,
+    progress: createProgress(),
+    finished: false,
+    finishTime: null,
+    respawns: 0,
+    note: '',
+    random,
+  }
+  return racer
+}
+
+export function placeRacer(racer, pose) {
+  placeBody(racer.body, racer.vehicle, pose)
+  racer.airTime = 0
+  racer.upsideTime = 0
+  racer.stuckTime = 0
+  racer.reverseTime = 0
+  racer.lostTime = 0
+  racer.wrongTime = 0
+  racer.avoidW = 0
+  racer.nitroOn = false
+  observe(racer.body, racer.vehicle, racer.me)
+}
+
+export function startRacer(racer, pose) {
+  placeRacer(racer, pose)
+  resetProgress(racer.progress, racer.me.s)
+  racer.finished = false
+  racer.finishTime = null
+  racer.respawns = 0
+  racer.tank = createNitro(0.4 + racer.random() * 0.4)
+  racer.pace.fill(1)
+}
+
+function lowerPace(racer, s, span, factor) {
+  const n = racer.pace.length
+  for (let d = 0; d <= span; d += 10) {
+    const k = Math.floor(wrapS(s - d) / 10) % n
+    racer.pace[k] = Math.max(0.72, racer.pace[k] * factor)
+  }
+}
+
+// Decide how to get past whatever is ahead: a lateral target, how much to trust it,
+// and a speed cap for when there is no room to pass.
+function planTraffic(racer, others, lineLat) {
+  const me = racer.me
+  let bestW = 0
+  let bestLat = lineLat
+  let speedCap = Infinity
+  let blockedAhead = Infinity
+  // Anything overlapping or about to overlap is a wall on its side: never aim closer than the margin.
+  let lo = -Infinity
+  let hi = Infinity
+  // Tight corners and jumpy ground are single file: no lunges, and nobody stays alongside.
+  // Two trucks in the air together cannot steer apart and land on each other.
+  const tight = minAhead(vmax, me.s, 30) < 9 || minAhead(crestCap, me.s - 4, 34) < 15
+  for (const o of others) {
+    const ds = gapS(me.s, o.s)
+    if (ds < -CAR_LENGTH - 1 || ds > 50) continue
+    const dlat = o.lat - me.lat
+    const margin = (o.isPlayer ? PASS_PLAYER : PASS_RIVAL) + (tight ? 1 : 0)
+    if (ds < CAR_LENGTH + 4 && Math.abs(dlat) < margin + 1.5) {
+      if (dlat < 0) lo = Math.max(lo, o.lat + margin)
+      else hi = Math.min(hi, o.lat - margin)
+    }
+    if (ds > CAR_LENGTH) {
+      const gap = ds - CAR_LENGTH
+      const closing = me.vAlong - o.vAlong
+      const ttc = closing > 0.2 ? gap / closing : Infinity
+      const horizon = o.isPlayer ? 2.8 : 2.0
+      const planned = sample(line, me.s + ds) + racer.spec.bias
+      const inPath = Math.abs(o.lat - planned) < margin || Math.abs(dlat) < margin
+      if (!inPath) continue
+      if (Math.abs(dlat) < margin + 0.5) blockedAhead = Math.min(blockedAhead, gap)
+      const threat = Math.max(clamp(1 - ttc / horizon, 0, 1), clamp(1 - gap / 10, 0, 1))
+      if (threat <= 0) continue
+      const room = sample(limit, me.s + ds)
+      const options = [o.lat + margin, o.lat - margin].filter((lat) => {
+        if (tight || Math.abs(lat) > room) return false
+        // Don't dive into a gap someone else is already in.
+        for (const p of others) {
+          if (p === o) continue
+          const d2 = gapS(me.s, p.s)
+          if (d2 > -CAR_LENGTH && d2 < ds + CAR_LENGTH && Math.abs(p.lat - lat) < (p.isPlayer ? PASS_PLAYER : PASS_RIVAL)) return false
+        }
+        return true
+      })
+      if (options.length) {
+        options.sort((a, b) => Math.abs(a - planned) - Math.abs(b - planned))
+        if (threat > bestW) {
+          bestW = threat
+          bestLat = options[0]
+        }
+      } else {
+        // Boxed in: sit behind it instead of punting it.
+        const follow = o.vAlong + Math.max(gap - 3, 0) * 0.8 - (o.isPlayer ? 1.5 : 0.5)
+        speedCap = Math.min(speedCap, Math.max(follow, 0))
+      }
+    } else if (Math.abs(dlat) < margin) {
+      // Side by side: lean away, and if it is half a length ahead, ease off.
+      const away = o.lat - Math.sign(dlat || 1) * margin
+      const room = sample(limit, me.s)
+      const w = clamp(1.2 - Math.abs(dlat) / margin, 0, 1)
+      if (Math.abs(away) <= room + 0.8 && w > bestW) {
+        bestW = w
+        bestLat = clamp(away, -room - 0.8, room + 0.8)
+      }
+      if (ds > 0.5 && Math.abs(dlat) < 2.9) speedCap = Math.min(speedCap, o.vAlong - (o.isPlayer ? 2 : 1))
+      // Only the truck behind yields; if both did, a pair alongside would brake each other to a stop.
+      if (tight && ds > 0.5) speedCap = Math.min(speedCap, o.vAlong - 2)
+    }
+  }
+  // The road edge is a wall too: making room for a truck must never mean going into the rocks.
+  const edge = TRACK_HALF + 0.5
+  const squeezed = lo > hi || lo > edge || hi < -edge
+  lo = Math.min(lo, edge)
+  hi = Math.max(hi, -edge)
+  if (squeezed) {
+    // Squeezed between two trucks or a truck and the edge: hold the gap and drop back out of it.
+    if (lo > hi) {
+      const mid = (lo + hi) / 2
+      lo = mid
+      hi = mid
+    }
+    for (const o of others) {
+      const ds = gapS(me.s, o.s)
+      if (ds > 0.5 && ds < CAR_LENGTH + 4) speedCap = Math.min(speedCap, o.vAlong - 2)
+    }
+  }
+  // Yielding drops back, it never parks: whoever is ahead keeps moving, so a crawl always clears.
+  if (speedCap < Infinity) speedCap = Math.max(speedCap, Math.min(3, me.vAlong + 1))
+  return { w: bestW, lat: bestLat, speedCap, blockedAhead, lo, hi }
+}
+
+function nearestFree(racer, others, s) {
+  for (let back = 0; back < 8; back++) {
+    const at = s - back * 9
+    let free = true
+    for (const o of others) {
+      if (Math.abs(gapS(at, o.s)) < 9 && Math.abs(o.lat - sample(line, at)) < 3.5) free = false
+    }
+    if (free) return at
+  }
+  return s - 72
+}
+
+export function respawnRacer(racer, others, reason) {
+  const at = nearestFree(racer, others, racer.me.s - 4)
+  const p = trackPoint(at, sample(line, at))
+  placeRacer(racer, { x: p.x, y: terrainHeight(p.x, p.z) + 0.05, z: p.z, yaw: p.yaw })
+  lowerPace(racer, at + 30, 60, 0.9)
+  racer.respawns++
+  racer.note = reason
+}
+
+// One physics step of thinking and driving. Call before world.step().
+export function driveRacer(racer, dt, others, phase) {
+  const me = observe(racer.body, racer.vehicle, racer.me)
+  const input = racer.input
+  input.handbrake = false
+  input.nitro = 0
+  input.pitch = 0
+
+  if (phase !== 'racing') {
+    // Handbrake, not the pedal: holding the pedal at a stop is reverse.
+    input.steer = 0
+    input.throttle = 0
+    input.brake = 0
+    input.handbrake = true
+    racer.vehicle.step(dt, input)
+    applyDrag(racer.body, dt)
+    racer.body.setGravityScale(1, true)
+    stepNitro(racer.tank, false, dt)
+    return input
+  }
+
+  const v = Math.max(me.speed, 0)
+  const spec = racer.spec
+  const bias = spec.bias * clamp(1 - Math.abs(sample(line, me.s)) / 4, 0, 1)
+
+  // Where to aim: the racing line some way ahead, bent around traffic.
+  const look = clamp(5.5 + v * 0.42, 7, 24)
+  const lineLat = sample(line, me.s + look) + bias
+  const traffic = planTraffic(racer, others, lineLat)
+  const rise = traffic.w > racer.avoidW ? 5 : 1.4
+  racer.avoidW += clamp(traffic.w - racer.avoidW, -rise * dt, rise * dt)
+  const latRate = 7 * dt
+  racer.avoidLat += clamp(traffic.lat - racer.avoidLat, -latRate, latRate)
+  const room = sample(limit, me.s + look)
+  let aimLat = clamp(lineLat + (racer.avoidLat - lineLat) * racer.avoidW, -room - 0.8, room + 0.8)
+  aimLat = clamp(aimLat, Math.max(traffic.lo, -TRACK_HALF - 4), Math.min(traffic.hi, TRACK_HALF + 4))
+  const aim = trackPoint(me.s + look, aimLat)
+
+  // Pure pursuit to the aim point, then into wheel lock at this speed.
+  const dx = aim.x - me.x
+  const dz = aim.z - me.z
+  const ahead = dx * me.fwd.x + dz * me.fwd.z
+  const across = dx * me.left.x + dz * me.left.z
+  const alpha = Math.atan2(across, ahead)
+  const reach = Math.max(Math.hypot(dx, dz), 4)
+  let wheel = Math.atan((2 * WHEELBASE * Math.sin(alpha)) / reach)
+  // Steer into a slide before it becomes a spin.
+  const beta = v > 4 ? Math.atan2(me.side, Math.max(v, 1)) : 0
+  wheel += clamp(beta, -0.6, 0.6) * 0.75
+  // Same crawl-boosted lock curve as vehicle.js so low-speed pursuit stays inside the rack.
+  const crawl = 1 / (1 + v * 0.18)
+  const lock = (MAX_LOCK + 0.18 * crawl) / (1 + v * 0.04)
+  let steer = clamp(-wheel / lock, -1, 1)
+
+  // Target speed from the plan, read far enough ahead to cover reaction and pedal lag.
+  const seg = Math.floor(wrapS(me.s) / 10) % racer.pace.length
+  const pace = racer.pace[seg] * spec.pace
+  // Short look-ahead: brake later and carry more speed into the corner.
+  const reaction = 1.3 + v * 0.3
+  let target = Math.min(sample(vmax, me.s + reaction), sample(vmax, me.s + reaction + v * 0.26)) * pace
+  target = Math.min(target, traffic.speedCap)
+  // Can the truck actually bend onto the aim point at this speed? If not, slow until it can.
+  const needed = Math.abs(2 * Math.sin(alpha)) / reach
+  if (needed > 1e-3) target = Math.min(target, Math.max(Math.sqrt((TUNE.lateral * 1.28) / needed), 5))
+  // Knocked off line or pointed across the track: slow enough to turn back before driving on.
+  const headingErr = Math.acos(clamp((me.fwd.x * me.tfx + me.fwd.z * me.tfz) / (Math.hypot(me.fwd.x, me.fwd.z) || 1), -1, 1))
+  const wide = me.dist - sample(limit, me.s) - 1.5
+  if (headingErr > 0.55 || wide > 0) {
+    target = Math.min(target, 7 + 10 * clamp(1 - (headingErr - 0.55) / 0.8, 0, 1) - clamp(wide, 0, 6))
+  }
+
+  // Rollover watch. Lean relative to the ground, sideways load, and which wheels are down.
+  const slopeLeft = (terrainHeight(me.x + me.left.x, me.z + me.left.z) - terrainHeight(me.x - me.left.x, me.z - me.left.z)) / 2
+  const lean = me.left.y - slopeLeft / Math.hypot(1, slopeLeft)
+  const latAcc = v * me.yawRate
+  const contact = (i) => racer.vehicle.wheelIsInContact(i)
+  const leftDown = contact(0) || contact(2)
+  const rightDown = contact(1) || contact(3)
+  const tipping = me.grounded > 0 && v > 6 && leftDown !== rightDown
+  const hardLean = Math.abs(lean) > 0.16
+  const overload = Math.abs(latAcc) > TUNE.lateral * 1.25
+  const spinning = v > 8 && Math.abs(beta) > 0.55
+  const danger = tipping || hardLean || overload || spinning
+  racer.danger = danger ? Math.min(racer.danger + dt * 4, 1) : Math.max(racer.danger - dt * 1.5, 0)
+  if (danger) {
+    racer.calm = 0
+    // Only learn from the scary part of the corner, not every wobble.
+    if (tipping || spinning) lowerPace(racer, me.s, 40, 1 - 0.35 * dt)
+  } else {
+    racer.calm += dt
+  }
+  if (racer.danger > 0.2) {
+    // Unwind the lock to take load off the outside wheels and lift instead of braking mid-corner.
+    steer *= 1 - 0.35 * racer.danger
+    target = Math.min(target, v - 2.5 * racer.danger)
+  }
+  const rolling = me.grounded > 0 && (tipping || hardLean)
+  if (rolling) {
+    // Steer toward the low side: the turn swings the weight back over the lifted wheels.
+    steer = clamp(steer * 0.3 + clamp(lean * 3.5, -0.8, 0.8), -1, 1)
+  }
+  if (seg !== racer.lastSeg) {
+    if (racer.lastSeg >= 0 && racer.calm > 2) {
+      racer.pace[racer.lastSeg] = Math.min(1.12, racer.pace[racer.lastSeg] + 0.012)
+    }
+    racer.lastSeg = seg
+  }
+
+  // Pedals. Aggressive: full throttle whenever there is speed to find.
+  const err = target - v
+  let throttle = 0
+  let brake = 0
+  if (err > 0) throttle = clamp(0.8 + err * 0.4, 0, 1)
+  else if (err > -2.4) throttle = clamp(0.55 + err * 0.22, 0, 0.75)
+  else brake = clamp(-err * 0.26, 0.15, 1)
+  // Braking hard with lock on unloads the rear and starts a slide.
+  brake = Math.min(brake, 0.3 / Math.max(Math.abs(steer), 0.3))
+  // The pedal at a crawl is reverse. To wait, hold the handbrake so a hill cannot roll the truck back.
+  if (v < 2.5) brake = 0
+  input.handbrake = target < 1 && me.vAlong < 2.5 && racer.reverseTime <= 0
+  if (rolling) {
+    // Locking the brakes on two wheels pivots the truck over them. Roll out gently instead.
+    brake = 0
+    throttle = Math.min(throttle, 0.3)
+  }
+
+  // Airborne: wheels straight, level the truck for the landing.
+  if (me.grounded === 0) {
+    racer.airTime += dt
+    steer = 0
+    throttle = 0.4
+    brake = 0
+  } else {
+    racer.airTime = 0
+  }
+
+  // Nitro on clear straights with room to accelerate.
+  racer.nitroLock -= dt
+  const straight = Math.abs(steer) < 0.25 && me.grounded === 4 && me.up.y > 0.9 && racer.danger < 0.05
+  const headroom = minAhead(vmax, me.s, Math.max(30, v * 2.2)) * pace > v + 5
+  const clear = traffic.blockedAhead > 22
+  const canBoost = straight && headroom && clear && racer.tank.amount > 0
+  if (racer.nitroOn) {
+    if (!canBoost) racer.nitroOn = false
+  } else if (canBoost && racer.tank.amount > 0.45 && racer.nitroLock <= 0) {
+    const behindPlayer = others.some((o) => o.isPlayer && racer.progress.value < o.progress)
+    racer.nitroOn = racer.random() < spec.nitroChance + (behindPlayer ? 0.2 : 0)
+    racer.nitroLock = racer.nitroOn ? 4 : 2.5
+  }
+  // AI nitro hits harder and rebuilds faster than the player's, so they keep the lead on straights.
+  input.nitro = stepNitro(racer.tank, racer.nitroOn && throttle > 0.5, dt) * 1.45
+  if (input.nitro === 0 && racer.tank.cooldown <= 0) {
+    racer.tank.amount = Math.min(1, racer.tank.amount + NITRO.refill * 0.55 * dt)
+  }
+
+  // Stuck against something: back out, steering the other way, then try again.
+  if (racer.reverseTime > 0) {
+    racer.reverseTime -= dt
+    throttle = 0
+    brake = 1
+    steer = -steer
+    input.nitro = 0
+  } else if (v < 1.2 && target > 4 && me.grounded > 0) {
+    racer.stuckTime += dt
+    if (racer.stuckTime > 1.4 && racer.stuckTime < 5) racer.reverseTime = 1.1
+  } else {
+    racer.stuckTime = Math.max(0, racer.stuckTime - dt * 0.5)
+  }
+
+  input.steer = steer
+  input.throttle = throttle
+  input.brake = brake
+  racer.vehicle.step(dt, input)
+  applyDrag(racer.body, dt)
+
+  if (me.grounded === 0 && racer.airTime > AIR.delay) {
+    // Match the nose to the flight path and keep the wheels level.
+    const vlen = Math.hypot(me.vx, me.vy, me.vz) || 1
+    const noseTarget = clamp(me.vy / vlen, -0.5, 0.3) * 0.6
+    const noseUpRate = -(me.w.x * me.left.x + me.w.y * me.left.y + me.w.z * me.left.z)
+    const pitch = clamp(-((me.fwd.y - noseTarget) * 4 + noseUpRate * 1.2), -1, 1)
+    const rollRate = me.w.x * me.fwd.x + me.w.y * me.fwd.y + me.w.z * me.fwd.z
+    const roll = clamp(me.left.y * 4 + rollRate * 1.2, -1, 1)
+    airControl(racer.body, pitch, roll, dt)
+    racer.body.setGravityScale(AIR.gravity, true)
+  } else {
+    racer.body.setGravityScale(1, true)
+  }
+  return input
+}
+
+// Bookkeeping after world.step(): laps, and getting back on track when things go wrong.
+export function settleRacer(racer, dt, others, phase, raceTime) {
+  const me = observe(racer.body, racer.vehicle, racer.me)
+  if (phase === 'countdown') {
+    racer.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    racer.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+  }
+  advanceProgress(racer.progress, me.s)
+  if (!racer.finished && racer.progress.value >= RACE_DISTANCE) {
+    racer.finished = true
+    racer.finishTime = raceTime
+  }
+  if (phase !== 'racing') return null
+
+  racer.upsideTime = me.up.y < 0.35 ? racer.upsideTime + dt : 0
+  const heading = me.fwd.x * me.tfx + me.fwd.z * me.tfz
+  racer.wrongTime = heading < -0.3 ? racer.wrongTime + dt : 0
+  racer.lostTime = me.dist > TRACK_HALF + 7 ? racer.lostTime + dt : 0
+
+  let reason = null
+  if (isOffLimits(me.x, me.y, me.z)) reason = 'Off the track'
+  else if (racer.upsideTime > 2) reason = 'Flipped'
+  else if (racer.stuckTime > 5) reason = 'Stuck'
+  else if (racer.lostTime > 3) reason = 'Lost'
+  else if (racer.wrongTime > 4) reason = 'Wrong way'
+  if (reason) respawnRacer(racer, others, reason)
+  return reason
+}

@@ -1,0 +1,652 @@
+import * as THREE from 'three/webgpu'
+import { float, instancedDynamicBufferAttribute, mix, mx_noise_float, smoothstep, uv, vec3 } from 'three/tsl'
+
+// Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
+const POOL = 4500
+const WIND = { x: 0.7, z: 0.35 }
+const WIND_URL = '/sounds/desert-wind.wav'
+const NITRO_URL = '/sounds/nitro.mp3'
+const START_URL = '/sounds/engine-start.wav'
+const MUSIC_URL = '/sounds/soundtrack.mp3'
+// Under the master bus (~0.2), so this sits behind engine and cheer.
+// +10 dB vs the first pass (× ~3.16).
+const WIND_LEVEL = 0.55 * 10 ** (10 / 20)
+const NITRO_LEVEL = 0.9
+const RIVAL_NITRO_LEVEL = 0.7
+// Rival nitro: full volume nearby, silent past HEAR.
+const NITRO_NEAR = 16
+const NITRO_HEAR = 90
+const START_LEVEL = 0.85
+const MUSIC_LEVEL = 0.42
+// The sprites are unlit, so ground albedo is scaled by the sun plus sky the ground receives.
+const LIGHT = [0.74, 0.62, 0.44]
+
+function clamp(v, a, b) {
+  return Math.max(a, Math.min(b, v))
+}
+
+function rand(a, b) {
+  return a + Math.random() * (b - a)
+}
+
+export function createJuice(scene) {
+  const offsets = new Float32Array(POOL * 3)
+  const sizes = new Float32Array(POOL)
+  const alphas = new Float32Array(POOL)
+  const spins = new Float32Array(POOL)
+  const shades = new Float32Array(POOL)
+  const tints = new Float32Array(POOL * 3)
+  const motes = []
+  for (let i = 0; i < POOL; i++) {
+    offsets[i * 3 + 1] = -999
+    motes.push({
+      x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0,
+      life: 0, max: 1, floor: 0, size0: 0, size1: 0, peak: 0, spin: 0, spinRate: 0,
+    })
+  }
+
+  const offsetAttr = new THREE.InstancedBufferAttribute(offsets, 3)
+  const sizeAttr = new THREE.InstancedBufferAttribute(sizes, 1)
+  const alphaAttr = new THREE.InstancedBufferAttribute(alphas, 1)
+  const spinAttr = new THREE.InstancedBufferAttribute(spins, 1)
+  const shadeAttr = new THREE.InstancedBufferAttribute(shades, 1)
+  const tintAttr = new THREE.InstancedBufferAttribute(tints, 3)
+
+  const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false })
+  material.positionNode = instancedDynamicBufferAttribute(offsetAttr)
+  material.scaleNode = instancedDynamicBufferAttribute(sizeAttr)
+  material.rotationNode = instancedDynamicBufferAttribute(spinAttr)
+  const shade = instancedDynamicBufferAttribute(shadeAttr)
+  const centered = uv().sub(0.5)
+  const radial = float(1).sub(smoothstep(float(0.1), float(0.5), centered.length()))
+  const lumps = mx_noise_float(vec3(centered.mul(4.5), shade.mul(37))).mul(0.5).add(0.5)
+  const puff = radial.mul(radial).mul(mix(float(0.45), float(1.1), lumps))
+  material.colorNode = instancedDynamicBufferAttribute(tintAttr).mul(mix(float(0.85), float(1.15), shade))
+  material.opacityNode = puff.mul(instancedDynamicBufferAttribute(alphaAttr)).clamp(0, 1)
+
+  const dust = new THREE.Sprite(material)
+  dust.count = POOL
+  dust.frustumCulled = false
+  dust.renderOrder = 2
+  scene.add(dust)
+
+  const emit = [0, 0, 0, 0]
+  let cursor = 0
+  let alive = 0
+  let ctx = null
+  let nodes = null
+  let audioFailed = false
+  let muted = false
+  let windRaw = null
+  let windStarting = null
+  let nitroRaw = null
+  let nitroBuffer = null
+  const playerNitro = { source: null, gain: null }
+  const rivalNitros = []
+  let startRaw = null
+  let startBuffer = null
+  let startSource = null
+  let startGain = null
+  let musicRaw = null
+  let musicBuffer = null
+  let musicSource = null
+  let musicGain = null
+  let musicStarting = null
+  const bursts = []
+  fetch(WIND_URL)
+    .then((res) => res.arrayBuffer())
+    .then((data) => {
+      windRaw = data
+    })
+    .catch(() => {})
+  fetch(NITRO_URL)
+    .then((res) => res.arrayBuffer())
+    .then((data) => {
+      nitroRaw = data
+    })
+    .catch(() => {})
+  fetch(START_URL)
+    .then((res) => res.arrayBuffer())
+    .then((data) => {
+      startRaw = data
+    })
+    .catch(() => {})
+  fetch(MUSIC_URL)
+    .then((res) => res.arrayBuffer())
+    .then((data) => {
+      musicRaw = data
+    })
+    .catch(() => {})
+
+  function spawn(color, x, y, z, vx, vy, vz, max, size0, size1, peak) {
+    const slot = cursor
+    const m = motes[slot]
+    cursor = (cursor + 1) % POOL
+    m.x = x
+    m.y = y
+    m.z = z
+    m.vx = vx
+    m.vy = vy
+    m.vz = vz
+    m.life = max
+    m.max = max
+    m.floor = y - 0.1
+    m.size0 = size0
+    m.size1 = size1
+    m.peak = peak
+    m.spin = Math.random() * Math.PI * 2
+    m.spinRate = rand(-0.6, 0.6)
+    shades[slot] = Math.random()
+    tints[slot * 3] = color[0] * LIGHT[0]
+    tints[slot * 3 + 1] = color[1] * LIGHT[1]
+    tints[slot * 3 + 2] = color[2] * LIGHT[2]
+  }
+
+  function tireDust(step, sample, emit) {
+    const vel = sample.velocity
+    const ground = Math.hypot(vel.x, vel.z)
+    const hx = sample.heading.x
+    const hz = sample.heading.z
+    for (let i = 0; i < sample.wheels.length; i++) {
+      const w = sample.wheels[i]
+      if (!w.grounded || w.paved) {
+        emit[i] = 0
+        continue
+      }
+      const slip = Math.min(w.slip, 20)
+      // Squared so a crawl leaves a wisp and only real speed raises a cloud.
+      const pace = clamp((ground - 1.5) / 25, 0, 1)
+      let rate = pace * pace * 214 + slip * 5.6 * pace
+      if (!w.front) rate *= 1.35
+      rate *= sample.rate ?? 1
+      emit[i] += Math.min(rate, 236) * step
+      // Rear tires spinning faster than the ground throw a rooster tail backwards.
+      const throwBack = w.front ? 0.4 : 1 + slip * 0.35
+      while (emit[i] >= 1) {
+        emit[i] -= 1
+        const carry = rand(0.15, 0.45)
+        const kick = rand(0.4, 1.6) * throwBack
+        const lift = rand(0.5, 1.6) + ground * rand(0.03, 0.08) + slip * 0.08
+        const side = rand(-1.4, 1.4) * (0.5 + ground * 0.04)
+        const grow = (rand(2.8, 5.2) + ground * 0.08) * (0.4 + pace * 0.6)
+        spawn(
+          w.color,
+          w.x + rand(-0.3, 0.3), w.y + rand(0.05, 0.25), w.z + rand(-0.3, 0.3),
+          vel.x * carry - hx * kick - hz * side,
+          lift,
+          vel.z * carry - hz * kick + hx * side,
+          (rand(2, 4.2) + ground * 0.04) * (0.5 + pace * 0.5),
+          rand(0.4, 0.8),
+          grow,
+          rand(0.6, 0.9) * (0.35 + pace * 0.65),
+        )
+      }
+    }
+  }
+
+  function landingBurst(sample) {
+    if (sample.wheels.every((w) => w.paved)) return
+    const n = Math.min(146, 28 + sample.impact * 7.9) | 0
+    for (let k = 0; k < n; k++) {
+      const a = Math.random() * Math.PI * 2
+      const spread = rand(0.4, 2)
+      const kick = rand(2, 6) * clamp(sample.impact / 6, 0.6, 1.8)
+      spawn(
+        sample.wheels[k % sample.wheels.length].color,
+        sample.position.x + Math.cos(a) * spread, sample.position.y + rand(0.1, 0.4), sample.position.z + Math.sin(a) * spread,
+        Math.cos(a) * kick + sample.velocity.x * 0.3, rand(0.6, 2.4), Math.sin(a) * kick + sample.velocity.z * 0.3,
+        rand(1.6, 3.4), rand(0.5, 1), rand(3, 5.5), rand(0.6, 0.9),
+      )
+    }
+  }
+
+  function updateDust(dt, sample) {
+    const step = sample.paused ? 0 : clamp(dt, 0, 0.05)
+    if (step > 0) {
+      if (sample.impact > 2.5) landingBurst(sample)
+      tireDust(step, sample, emit)
+    }
+
+    const drag = Math.exp(-2.4 * step)
+    alive = 0
+    for (let i = 0; i < POOL; i++) {
+      const m = motes[i]
+      const p = i * 3
+      if (m.life <= 0) {
+        if (sizes[i] !== 0) {
+          offsets[p + 1] = -999
+          sizes[i] = 0
+          alphas[i] = 0
+        }
+        continue
+      }
+      m.life -= step
+      if (m.life <= 0) {
+        m.life = 0
+        continue
+      }
+      alive++
+      m.vx = (m.vx - WIND.x) * drag + WIND.x
+      m.vz = (m.vz - WIND.z) * drag + WIND.z
+      m.vy = m.vy * drag - 0.35 * step
+      m.x += m.vx * step
+      m.y += m.vy * step
+      m.z += m.vz * step
+      if (m.y < m.floor) { m.y = m.floor; m.vy = 0 }
+      m.spin += m.spinRate * step
+
+      const age = 1 - m.life / m.max
+      const fadeIn = clamp(age / 0.08, 0, 1)
+      const fadeOut = (1 - age) * (1 - age)
+      const grow = 1 - (1 - age) * (1 - age) * (1 - age)
+      offsets[p] = m.x
+      offsets[p + 1] = m.y + grow * m.size1 * 0.25
+      offsets[p + 2] = m.z
+      sizes[i] = m.size0 + (m.size1 - m.size0) * grow
+      alphas[i] = m.peak * fadeIn * fadeOut
+      spins[i] = m.spin
+    }
+    offsetAttr.needsUpdate = true
+    sizeAttr.needsUpdate = true
+    alphaAttr.needsUpdate = true
+    spinAttr.needsUpdate = true
+    shadeAttr.needsUpdate = true
+    tintAttr.needsUpdate = true
+  }
+
+  function count() {
+    return alive
+  }
+
+  function build(context) {
+    const master = context.createGain()
+    master.gain.value = muted ? 0 : 0.2
+    master.connect(context.destination)
+    const noise = context.createBuffer(1, context.sampleRate, context.sampleRate)
+    const data = noise.getChannelData(0)
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+
+    const engineOsc = context.createOscillator()
+    engineOsc.type = 'sawtooth'
+    engineOsc.frequency.value = 40
+    const engineFilter = context.createBiquadFilter()
+    engineFilter.type = 'lowpass'
+    engineFilter.frequency.value = 420
+    engineFilter.Q.value = 0.7
+    const engineGain = context.createGain()
+    engineGain.gain.value = 0
+    engineOsc.connect(engineFilter)
+    engineFilter.connect(engineGain)
+    engineGain.connect(master)
+    engineOsc.start()
+
+    const slideSource = context.createBufferSource()
+    slideSource.buffer = noise
+    slideSource.loop = true
+    const slideFilter = context.createBiquadFilter()
+    slideFilter.type = 'bandpass'
+    slideFilter.frequency.value = 1600
+    slideFilter.Q.value = 0.6
+    const slideGain = context.createGain()
+    slideGain.gain.value = 0
+    slideSource.connect(slideFilter)
+    slideFilter.connect(slideGain)
+    slideGain.connect(master)
+    slideSource.start()
+
+    return { master, noise, engineOsc, engineFilter, engineGain, slideFilter, slideGain }
+  }
+
+  async function startWind() {
+    if (!nodes || nodes.windGain || !windRaw || !ctx) return
+    try {
+      const buffer = await ctx.decodeAudioData(windRaw.slice(0))
+      const source = ctx.createBufferSource()
+      source.buffer = buffer
+      source.loop = true
+      const windGain = ctx.createGain()
+      windGain.gain.value = muted ? 0 : WIND_LEVEL
+      source.connect(windGain)
+      windGain.connect(nodes.master)
+      source.start()
+      nodes.windGain = windGain
+    } catch (err) {}
+  }
+
+  async function decodeNitro() {
+    if (nitroBuffer || !nitroRaw || !ctx) return
+    try {
+      nitroBuffer = await ctx.decodeAudioData(nitroRaw.slice(0))
+    } catch (err) {}
+  }
+
+  async function decodeStart() {
+    if (startBuffer || !startRaw || !ctx) return
+    try {
+      startBuffer = await ctx.decodeAudioData(startRaw.slice(0))
+    } catch (err) {}
+  }
+
+  async function decodeMusic() {
+    if (musicBuffer || !musicRaw || !ctx) return
+    try {
+      musicBuffer = await ctx.decodeAudioData(musicRaw.slice(0))
+    } catch (err) {}
+  }
+
+  function stopNitroVoice(voice, fade = 0.08) {
+    if (!voice.gain || !ctx) {
+      voice.source = null
+      voice.gain = null
+      return
+    }
+    const gain = voice.gain
+    const source = voice.source
+    voice.source = null
+    voice.gain = null
+    try {
+      const now = ctx.currentTime
+      gain.gain.cancelScheduledValues(now)
+      gain.gain.setTargetAtTime(0, now, fade)
+      source?.stop(now + fade * 4)
+    } catch (err) {}
+  }
+
+  function playNitroVoice(voice, level) {
+    if (!nodes || muted || !nitroBuffer || !ctx) return
+    stopNitroVoice(voice, 0.02)
+    try {
+      const source = ctx.createBufferSource()
+      source.buffer = nitroBuffer
+      source.loop = true
+      const gain = ctx.createGain()
+      gain.gain.value = level
+      source.connect(gain)
+      gain.connect(nodes.master)
+      source.start()
+      source.onended = () => {
+        if (voice.source === source) {
+          voice.source = null
+          voice.gain = null
+        }
+        try {
+          source.disconnect()
+          gain.disconnect()
+        } catch (err) {}
+      }
+      voice.source = source
+      voice.gain = gain
+    } catch (err) {}
+  }
+
+  // Keep trying to start while boost is on so a late-decoded buffer still plays.
+  function updateNitroVoice(voice, amount, level, now) {
+    const on = amount > 0.08 && level > 0.002
+    if (on) {
+      if (!voice.source) playNitroVoice(voice, muted ? 0 : level)
+      else if (voice.gain) voice.gain.gain.setTargetAtTime(muted ? 0 : level, now, 0.05)
+    } else if (voice.source) {
+      stopNitroVoice(voice, 0.1)
+    }
+  }
+
+  function nitroDistance(dx, dz) {
+    const d = Math.hypot(dx, dz)
+    if (d >= NITRO_HEAR) return 0
+    const fade = clamp((NITRO_HEAR - d) / (NITRO_HEAR - NITRO_NEAR), 0, 1)
+    return fade * fade
+  }
+
+  function ensureRivalVoices(count) {
+    while (rivalNitros.length < count) rivalNitros.push({ source: null, gain: null })
+  }
+
+  function stopEngineStart(fade = 0.12) {
+    if (!startGain || !ctx) {
+      startSource = null
+      startGain = null
+      return
+    }
+    const gain = startGain
+    const source = startSource
+    startSource = null
+    startGain = null
+    try {
+      const now = ctx.currentTime
+      gain.gain.cancelScheduledValues(now)
+      gain.gain.setTargetAtTime(0, now, fade)
+      source?.stop(now + fade * 4)
+    } catch (err) {}
+  }
+
+  function engineStart() {
+    if (!nodes || muted || !ctx) return
+    if (!startBuffer) {
+      decodeStart().then(() => {
+        if (startBuffer) engineStart()
+      })
+      return
+    }
+    stopEngineStart(0.02)
+    try {
+      const source = ctx.createBufferSource()
+      source.buffer = startBuffer
+      const gain = ctx.createGain()
+      const now = ctx.currentTime
+      gain.gain.setValueAtTime(0, now)
+      gain.gain.linearRampToValueAtTime(START_LEVEL, now + 0.04)
+      source.connect(gain)
+      gain.connect(nodes.master)
+      source.start()
+      source.onended = () => {
+        if (startSource === source) {
+          startSource = null
+          startGain = null
+        }
+        try {
+          source.disconnect()
+          gain.disconnect()
+        } catch (err) {}
+      }
+      startSource = source
+      startGain = gain
+    } catch (err) {}
+  }
+
+  function startMusic() {
+    if (!nodes || !ctx || musicSource || musicStarting) return
+    if (!musicBuffer) {
+      musicStarting = decodeMusic()
+        .then(() => {
+          musicStarting = null
+          if (musicBuffer) startMusic()
+        })
+        .catch(() => { musicStarting = null })
+      return
+    }
+    try {
+      const source = ctx.createBufferSource()
+      source.buffer = musicBuffer
+      source.loop = true
+      const gain = ctx.createGain()
+      const now = ctx.currentTime
+      gain.gain.setValueAtTime(0, now)
+      gain.gain.linearRampToValueAtTime(muted ? 0 : MUSIC_LEVEL, now + 1.2)
+      source.connect(gain)
+      gain.connect(nodes.master)
+      source.start()
+      musicSource = source
+      musicGain = gain
+    } catch (err) {}
+  }
+
+  function resume() {
+    if (audioFailed) return
+    const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext
+    if (!Ctor) return
+    try {
+      if (!ctx) ctx = new Ctor()
+      if (!nodes) nodes = build(ctx)
+      if (ctx.state === 'suspended') {
+        const pending = ctx.resume()
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {})
+      }
+      if (!nodes.windGain && !windStarting) {
+        windStarting = startWind().finally(() => { windStarting = null })
+      }
+      decodeNitro()
+      decodeStart()
+      decodeMusic()
+    } catch (err) {
+      try { if (ctx) ctx.close() } catch (closeErr) {}
+      ctx = null
+      nodes = null
+      audioFailed = true
+    }
+  }
+
+  function thump(impact) {
+    const now = ctx.currentTime
+    const source = ctx.createBufferSource()
+    source.buffer = nodes.noise
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = 170 + Math.min(impact, 18) * 16
+    const gain = ctx.createGain()
+    const peak = muted ? 0 : Math.min(0.45, impact * 0.032)
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(peak, now + 0.012)
+    gain.gain.linearRampToValueAtTime(0, now + 0.18)
+    source.connect(filter)
+    filter.connect(gain)
+    gain.connect(nodes.master)
+    source.start(now)
+    source.stop(now + 0.2)
+    bursts.push(gain)
+    source.onended = () => {
+      try { source.disconnect(); filter.disconnect(); gain.disconnect() } catch (err) {}
+      const index = bursts.indexOf(gain)
+      if (index >= 0) bursts.splice(index, 1)
+    }
+  }
+
+  // Start light tone: short and low for each red, long and high for green.
+  function beep(go) {
+    if (!nodes || muted) return
+    try {
+      const now = ctx.currentTime
+      const length = go ? 0.6 : 0.22
+      const osc = ctx.createOscillator()
+      osc.type = 'triangle'
+      osc.frequency.value = go ? 880 : 440
+      const gain = ctx.createGain()
+      gain.gain.setValueAtTime(0, now)
+      gain.gain.linearRampToValueAtTime(0.12, now + 0.01)
+      gain.gain.setValueAtTime(0.12, now + length - 0.06)
+      gain.gain.linearRampToValueAtTime(0, now + length)
+      osc.connect(gain)
+      gain.connect(nodes.master)
+      osc.start(now)
+      osc.stop(now + length + 0.02)
+      osc.onended = () => {
+        try { osc.disconnect(); gain.disconnect() } catch (err) {}
+      }
+    } catch (err) {}
+  }
+
+  function updateAudio(sample) {
+    if (!nodes) return
+    try {
+      const now = ctx.currentTime
+      const speed = Math.abs(sample.speed)
+      const boost = sample.nitro ?? 0
+      const freq = clamp(38 + speed * 2.4 + sample.throttle * 28 + boost * 30, 40, 250)
+      let level = 0.07 + sample.throttle * 0.09 + Math.min(speed / 40, 1) * 0.05 + boost * 0.03
+      if (sample.airborne) level *= 0.75
+      const slip = clamp(sample.slip, 0, 1)
+      let slide = 0
+      if (!sample.airborne) {
+        if (slip > 0.15) slide = ((slip - 0.15) / 0.85) * 0.08
+        if (sample.handbrake && speed > 4) slide += 0.03
+      }
+      if (muted) level = slide = 0
+      nodes.engineOsc.frequency.setTargetAtTime(freq, now, 0.08)
+      nodes.engineFilter.frequency.setTargetAtTime(420 + sample.throttle * 1400, now, 0.05)
+      nodes.engineGain.gain.setTargetAtTime(level, now, 0.04)
+      nodes.slideFilter.frequency.setTargetAtTime(1300 + slip * 1700, now, 0.05)
+      nodes.slideGain.gain.setTargetAtTime(slide, now, 0.03)
+      updateNitroVoice(playerNitro, boost, NITRO_LEVEL * clamp(boost, 0, 1), now)
+      const rivals = sample.rivals || []
+      ensureRivalVoices(rivals.length)
+      const px = sample.position?.x ?? 0
+      const pz = sample.position?.z ?? 0
+      for (let i = 0; i < rivalNitros.length; i++) {
+        const r = rivals[i]
+        const amount = sample.paused || !r ? 0 : (r.nitroVisual ?? 0)
+        const pos = r?.model?.position
+        const fade = amount > 0 && pos ? nitroDistance(pos.x - px, pos.z - pz) : 0
+        updateNitroVoice(rivalNitros[i], amount, RIVAL_NITRO_LEVEL * clamp(amount, 0, 1) * fade, now)
+      }
+      // Always-on desert bed; a little quieter while paused so the menu stays calm.
+      if (nodes.windGain) {
+        const wind = muted ? 0 : WIND_LEVEL * (sample.paused ? 0.45 : 1)
+        nodes.windGain.gain.setTargetAtTime(wind, now, 0.25)
+      } else if (windRaw && !windStarting) {
+        windStarting = startWind().finally(() => { windStarting = null })
+      }
+      if (!nitroBuffer && nitroRaw) decodeNitro()
+      if (!startBuffer && startRaw) decodeStart()
+      if (!musicBuffer && musicRaw) decodeMusic()
+      if (musicGain) {
+        const music = muted ? 0 : MUSIC_LEVEL * (sample.paused ? 0.55 : 1)
+        musicGain.gain.setTargetAtTime(music, now, 0.25)
+      }
+      nodes.master.gain.setTargetAtTime(muted ? 0 : 0.2, now, 0.02)
+      if (sample.impact > 2.5) thump(sample.impact)
+    } catch (err) {}
+  }
+
+  function setMuted(value) {
+    muted = !!value
+    if (!nodes) return
+    try {
+      const now = ctx.currentTime
+      nodes.master.gain.setTargetAtTime(muted ? 0 : 0.2, now, 0.015)
+      if (!muted) {
+        if (musicGain) musicGain.gain.setTargetAtTime(MUSIC_LEVEL, now, 0.05)
+        return
+      }
+      nodes.engineGain.gain.setTargetAtTime(0, now, 0.015)
+      nodes.slideGain.gain.setTargetAtTime(0, now, 0.015)
+      nodes.windGain?.gain.setTargetAtTime(0, now, 0.015)
+      musicGain?.gain.setTargetAtTime(0, now, 0.015)
+      stopNitroVoice(playerNitro, 0.02)
+      for (const voice of rivalNitros) stopNitroVoice(voice, 0.02)
+      stopEngineStart(0.02)
+      for (const gain of bursts) {
+        gain.gain.cancelScheduledValues(now)
+        gain.gain.setValueAtTime(0, now)
+      }
+    } catch (err) {}
+  }
+
+  return {
+    resume,
+    beep,
+    engineStart,
+    startMusic,
+    update(dt, sample) {
+      updateAudio(sample)
+      updateDust(dt, sample)
+    },
+    // Dust from another truck. Call before update(), which moves every mote.
+    trail(dt, sample, emitState) {
+      const step = clamp(dt, 0, 0.05)
+      if (step <= 0) return
+      if (sample.impact > 2.5) landingBurst(sample)
+      tireDust(step, sample, emitState)
+    },
+    setMuted,
+    count,
+  }
+}

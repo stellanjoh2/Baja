@@ -1,0 +1,153 @@
+import * as THREE from 'three/webgpu'
+import { DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from './ai.js'
+import { gridPose, groundColorAt, onPavement } from './track.js'
+import { CORNERS, paintTruck, poseWheels, rigTruck } from './truck.js'
+import { createTruckBody, createVehicle } from './vehicle.js'
+
+// Last on the grid so the player has to chase.
+export const PLAYER_SLOT = 3
+const RIVAL_SLOTS = [0, 1, 2]
+const tmp = new THREE.Vector3()
+
+// AI trucks: physics bodies driven by ai.js, and the models that follow them.
+export function createRivals(world, scene, template) {
+  const list = DRIVERS.map((spec, i) => {
+    const model = template.clone(true)
+    paintTruck(model, spec.color)
+    scene.add(model)
+    const rig = rigTruck(model)
+    const body = createTruckBody(world)
+    const vehicle = createVehicle(world, body, rig.corners)
+    const racer = createRacer(world, body, vehicle, spec)
+    return {
+      spec,
+      slot: RIVAL_SLOTS[i],
+      model,
+      rig,
+      body,
+      vehicle,
+      racer,
+      view: { isPlayer: false, progress: 0 },
+      prevPos: new THREE.Vector3(),
+      prevQuat: new THREE.Quaternion(),
+      currPos: new THREE.Vector3(),
+      currQuat: new THREE.Quaternion(),
+      velocity: new THREE.Vector3(),
+      heading: new THREE.Vector3(),
+      emit: [0, 0, 0, 0],
+      contacts: rig.corners.map((corner) => ({ x: 0, y: 0, z: 0, grounded: false, paved: false, slip: 0, front: corner.front, color: [0, 0, 0] })),
+      grounded: 4,
+      impact: 0,
+      nitroVisual: 0,
+      braking: false,
+      reversing: false,
+    }
+  })
+  const brakeListeners = new Set()
+
+  function capture(r, pos, quat) {
+    const t = r.body.translation()
+    const q = r.body.rotation()
+    pos.set(t.x, t.y, t.z)
+    quat.set(q.x, q.y, q.z, q.w)
+  }
+
+  function viewsFor(self, player) {
+    const out = [player]
+    for (const r of list) {
+      if (r === self) continue
+      Object.assign(r.view, r.racer.me)
+      r.view.progress = r.racer.progress.value
+      out.push(r.view)
+    }
+    return out
+  }
+
+  return {
+    list,
+    reset() {
+      for (const r of list) {
+        startRacer(r.racer, gridPose(r.slot))
+        capture(r, r.prevPos, r.prevQuat)
+        r.grounded = 4
+      }
+    },
+    beforeStep() {
+      for (const r of list) capture(r, r.prevPos, r.prevQuat)
+    },
+    // phase: 'racing' drives; anything else holds them on the brakes.
+    drive(dt, phase, player) {
+      for (const r of list) {
+        const before = r.vehicle.grounded
+        const vy = r.body.linvel().y
+        driveRacer(r.racer, dt, viewsFor(r, player), phase)
+        if (before === 0 && r.vehicle.grounded > 0 && vy < -2.5) r.impact = Math.max(r.impact, -vy)
+        r.grounded = r.vehicle.grounded
+        r.reversing = r.vehicle.reversing
+        const braking = r.vehicle.braking
+        if (braking !== r.braking) {
+          r.braking = braking
+          for (const listener of brakeListeners) listener(r, braking)
+        }
+      }
+    },
+    // listener(rival, braking) fires when a rival presses or releases the brake pedal.
+    onBrake(listener) {
+      brakeListeners.add(listener)
+      return () => brakeListeners.delete(listener)
+    },
+    settle(dt, phase, player, raceTime) {
+      for (const r of list) settleRacer(r.racer, dt, viewsFor(r, player), phase, raceTime)
+    },
+    sync(alpha, dt, juice) {
+      for (const r of list) {
+        capture(r, r.currPos, r.currQuat)
+        r.model.position.lerpVectors(r.prevPos, r.currPos, alpha)
+        r.model.quaternion.slerpQuaternions(r.prevQuat, r.currQuat, alpha)
+        r.model.updateMatrixWorld()
+        poseWheels(r.rig, r.vehicle, r.vehicle.steerAngle, null)
+        r.nitroVisual = r.rig.flame.update(r.racer.input.nitro > 0, dt)
+        r.rig.lamps.update(r.braking, r.reversing, dt)
+
+        const v = r.body.linvel()
+        r.velocity.set(v.x, v.y, v.z)
+        r.heading.set(0, 0, 1).applyQuaternion(r.model.quaternion)
+        r.rig.corners.forEach((_, i) => {
+          const c = r.contacts[i]
+          const wheel = r.rig.wheels[CORNERS[i]]
+          wheel.wheel.getWorldPosition(tmp)
+          c.x = tmp.x
+          c.y = tmp.y - wheel.radius
+          c.z = tmp.z
+          c.grounded = r.vehicle.wheelIsInContact(i)
+          c.slip = r.vehicle.wheelSlip(i)
+          c.paved = c.grounded && onPavement(c.x, c.y, c.z)
+          if (c.grounded) groundColorAt(c.x, c.z, c.color)
+        })
+        juice.trail(dt, {
+          wheels: r.contacts,
+          velocity: r.velocity,
+          heading: r.heading,
+          impact: r.impact,
+          position: r.model.position,
+          rate: 0.45,
+        }, r.emit)
+        r.impact = 0
+      }
+    },
+    // 1-based race position of a racer at `progress` among the rivals.
+    placeOf(progress) {
+      let place = 1
+      for (const r of list) if (r.racer.progress.value > progress) place++
+      return place
+    },
+    finishedCount() {
+      let n = 0
+      for (const r of list) if (r.racer.progress.value >= RACE_DISTANCE) n++
+      return n
+    },
+    markers() {
+      return list.map((r) => ({ x: r.model.position.x, z: r.model.position.z, color: `#${r.spec.color.toString(16).padStart(6, '0')}` }))
+    },
+  }
+}
