@@ -1,15 +1,17 @@
 import * as THREE from 'three/webgpu'
 import { float, instancedDynamicBufferAttribute, mix, mx_noise_float, smoothstep, uv, vec3 } from 'three/tsl'
+import { GATES, groundColorAt, onPavement, terrainHeight, WATER_LEVEL } from './track.js'
 
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
 const POOL = 4500
 const WIND = { x: 0.7, z: 0.35 }
 const WIND_URL = '/sounds/desert-wind.wav'
 const NITRO_URL = '/sounds/nitro.mp3'
-const START_URL = '/sounds/engine-start.wav'
+const START_URL = '/sounds/v8-engine-start.wav'
 const MUSIC_URL = '/sounds/soundtrack.mp3'
 const LAND_URL = '/sounds/landing.wav'
 const BUMP_URLS = ['/sounds/car-bump-1.wav', '/sounds/car-bump-2.wav']
+const START_CROWD_URL = '/sounds/735058__kevp888__240414_191448_it_supporters_during_basketball_game_in_florence.wav'
 // Under the master bus (~0.2), so this sits behind engine and cheer.
 // +10 dB vs the first pass (× ~3.16).
 const WIND_LEVEL = 0.55 * 10 ** (10 / 20)
@@ -18,13 +20,23 @@ const RIVAL_NITRO_LEVEL = 0.7
 // Rival nitro: full volume nearby, silent past HEAR.
 const NITRO_NEAR = 16
 const NITRO_HEAR = 90
-const START_LEVEL = 0.85
-const MUSIC_LEVEL = 0.42
+// Straight to the output, in front of the 0.2 master bus, so the crank reads over crowd and heli.
+const START_LEVEL = 0.55
+// The take is a long idle. Hold through the open, then fade so the live engine can take over.
+const START_HOLD = 10
+const START_FADE = 3
+// +3 dB vs the previous mix (× ~1.41).
+const MUSIC_LEVEL = 0.42 * 10 ** (3 / 20)
 const LAND_LEVEL = 1.1
 const BUMP_LEVEL = 1.2
 // Bumps between two rivals: full volume nearby, silent past HEAR.
 const BUMP_NEAR = 12
 const BUMP_HEAR = 70
+// Supporters parked on the finish line. Full in the grid, gone once the road has left them behind.
+// The lap folds back within about 215 m, so the tail has to end inside that or it never leaves.
+const START_CROWD_LEVEL = 1.45
+const START_CROWD_NEAR = 28
+const START_CROWD_HEAR = 150
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
@@ -46,7 +58,7 @@ export function createJuice(scene) {
     offsets[i * 3 + 1] = -999
     motes.push({
       x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0,
-      life: 0, max: 1, floor: 0, size0: 0, size1: 0, peak: 0, spin: 0, spinRate: 0,
+      life: 0, max: 1, floor: 0, size0: 0, size1: 0, peak: 0, spin: 0, spinRate: 0, drag: 2.4,
     })
   }
 
@@ -78,12 +90,15 @@ export function createJuice(scene) {
   // The sprites are unlit, so ground albedo is scaled by the light flat sunlit ground receives (setLight).
   const light = [0.77, 0.48, 0.24]
   const emit = [0, 0, 0, 0]
+  let washEmit = 0
+  const washColor = [0, 0, 0]
   let cursor = 0
   let alive = 0
   let ctx = null
   let nodes = null
   let audioFailed = false
   let muted = false
+  let musicOn = true
   let windRaw = null
   let windStarting = null
   let nitroRaw = null
@@ -92,8 +107,17 @@ export function createJuice(scene) {
   const rivalNitros = []
   let startRaw = null
   let startBuffer = null
+  let startDecoding = null
+  let startWanted = false
+  let startStopAt = 0
   let startSource = null
   let startGain = null
+  let startCrowdRaw = null
+  let startCrowdBuffer = null
+  let startCrowdSource = null
+  let startCrowdGain = null
+  let startCrowdFilter = null
+  let startCrowdPan = null
   let musicRaw = null
   let musicBuffer = null
   let musicSource = null
@@ -125,9 +149,16 @@ export function createJuice(scene) {
     })
     .catch(() => {})
   fetch(START_URL)
-    .then((res) => res.arrayBuffer())
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
     .then((data) => {
       startRaw = data
+      primeStart()
+    })
+    .catch(() => {})
+  fetch(START_CROWD_URL)
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((data) => {
+      startCrowdRaw = data
     })
     .catch(() => {})
   fetch(MUSIC_URL)
@@ -137,7 +168,7 @@ export function createJuice(scene) {
     })
     .catch(() => {})
 
-  function spawn(color, x, y, z, vx, vy, vz, max, size0, size1, peak) {
+  function spawn(color, x, y, z, vx, vy, vz, max, size0, size1, peak, drag = 2.4) {
     const slot = cursor
     const m = motes[slot]
     cursor = (cursor + 1) % POOL
@@ -155,6 +186,7 @@ export function createJuice(scene) {
     m.peak = peak
     m.spin = Math.random() * Math.PI * 2
     m.spinRate = rand(-0.6, 0.6)
+    m.drag = drag
     shades[slot] = Math.random()
     tints[slot * 3] = color[0] * light[0]
     tints[slot * 3 + 1] = color[1] * light[1]
@@ -226,7 +258,6 @@ export function createJuice(scene) {
       tireDust(step, sample, emit)
     }
 
-    const drag = Math.exp(-2.4 * step)
     alive = 0
     for (let i = 0; i < POOL; i++) {
       const m = motes[i]
@@ -245,6 +276,7 @@ export function createJuice(scene) {
         continue
       }
       alive++
+      const drag = Math.exp(-m.drag * step)
       m.vx = (m.vx - WIND.x) * drag + WIND.x
       m.vz = (m.vz - WIND.z) * drag + WIND.z
       m.vy = m.vy * drag - 0.35 * step
@@ -339,10 +371,34 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
-  async function decodeStart() {
-    if (startBuffer || !startRaw || !ctx) return
+  // Decode during the load, before Play, so the crank is ready on the first frame of the intro.
+  function primeStart() {
+    if (startBuffer || startDecoding || !startRaw || audioFailed) return
+    const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext
+    if (!Ctor) return
     try {
-      startBuffer = await ctx.decodeAudioData(startRaw.slice(0))
+      if (!ctx) ctx = new Ctor()
+      decodeStart()
+    } catch (err) {}
+  }
+
+  function decodeStart() {
+    if (startBuffer || !startRaw || !ctx) return startDecoding
+    if (startDecoding) return startDecoding
+    startDecoding = ctx.decodeAudioData(startRaw.slice(0))
+      .then((buffer) => {
+        startBuffer = buffer
+        if (startWanted) engineStart()
+      })
+      .catch(() => {})
+      .finally(() => { startDecoding = null })
+    return startDecoding
+  }
+
+  async function decodeStartCrowd() {
+    if (startCrowdBuffer || !startCrowdRaw || !ctx) return
+    try {
+      startCrowdBuffer = await ctx.decodeAudioData(startCrowdRaw.slice(0))
     } catch (err) {}
   }
 
@@ -485,6 +541,7 @@ export function createJuice(scene) {
     const source = startSource
     startSource = null
     startGain = null
+    startStopAt = 0
     try {
       const now = ctx.currentTime
       gain.gain.cancelScheduledValues(now)
@@ -494,13 +551,13 @@ export function createJuice(scene) {
   }
 
   function engineStart() {
-    if (!nodes || muted || !ctx) return
-    if (!startBuffer) {
-      decodeStart().then(() => {
-        if (startBuffer) engineStart()
-      })
+    if (muted) return
+    if (!ctx || !startBuffer) {
+      startWanted = true
+      primeStart()
       return
     }
+    startWanted = false
     stopEngineStart(0.02)
     try {
       const source = ctx.createBufferSource()
@@ -509,9 +566,12 @@ export function createJuice(scene) {
       const now = ctx.currentTime
       gain.gain.setValueAtTime(0, now)
       gain.gain.linearRampToValueAtTime(START_LEVEL, now + 0.04)
+      gain.gain.linearRampToValueAtTime(START_LEVEL, now + START_HOLD)
+      gain.gain.linearRampToValueAtTime(0, now + START_HOLD + START_FADE)
       source.connect(gain)
-      gain.connect(nodes.master)
+      gain.connect(ctx.destination)
       source.start()
+      startStopAt = now + START_HOLD + START_FADE
       source.onended = () => {
         if (startSource === source) {
           startSource = null
@@ -525,6 +585,105 @@ export function createJuice(scene) {
       startSource = source
       startGain = gain
     } catch (err) {}
+  }
+
+  function stopStartCrowd(fade = 0.2) {
+    if (!startCrowdGain || !ctx) {
+      startCrowdSource = null
+      startCrowdGain = null
+      startCrowdFilter = null
+      startCrowdPan = null
+      return
+    }
+    const gain = startCrowdGain
+    const source = startCrowdSource
+    const filter = startCrowdFilter
+    const pan = startCrowdPan
+    startCrowdSource = null
+    startCrowdGain = null
+    startCrowdFilter = null
+    startCrowdPan = null
+    try {
+      const now = ctx.currentTime
+      gain.gain.cancelScheduledValues(now)
+      gain.gain.setTargetAtTime(0, now, fade)
+      source?.stop(now + fade * 4)
+      source?.addEventListener('ended', () => {
+        try {
+          source.disconnect()
+          filter?.disconnect()
+          pan?.disconnect()
+          gain.disconnect()
+        } catch (err) {}
+      }, { once: true })
+    } catch (err) {}
+  }
+
+  // One pass of the take, heard from the finish line. Race start and the final finish each call this.
+  function startLine() {
+    if (!nodes || muted || !ctx) return
+    if (!startCrowdBuffer) {
+      decodeStartCrowd().then(() => {
+        if (startCrowdBuffer) startLine()
+      })
+      return
+    }
+    stopStartCrowd(0.02)
+    try {
+      const source = ctx.createBufferSource()
+      source.buffer = startCrowdBuffer
+      const filter = ctx.createBiquadFilter()
+      filter.type = 'lowpass'
+      filter.frequency.value = 14000
+      const pan = ctx.createStereoPanner()
+      const gain = ctx.createGain()
+      gain.gain.value = 0
+      source.connect(filter)
+      filter.connect(pan)
+      pan.connect(gain)
+      gain.connect(nodes.master)
+      source.onended = () => {
+        if (startCrowdSource === source) {
+          startCrowdSource = null
+          startCrowdGain = null
+          startCrowdFilter = null
+          startCrowdPan = null
+        }
+        try {
+          source.disconnect()
+          filter.disconnect()
+          pan.disconnect()
+          gain.disconnect()
+        } catch (err) {}
+      }
+      source.start()
+      startCrowdSource = source
+      startCrowdFilter = filter
+      startCrowdPan = pan
+      startCrowdGain = gain
+    } catch (err) {}
+  }
+
+  function updateStartCrowd(sample, now) {
+    if (!startCrowdGain) return
+    const gate = GATES[0]
+    const px = sample.position?.x ?? 0
+    const pz = sample.position?.z ?? 0
+    const dx = gate.x - px
+    const dz = gate.z - pz
+    const d = Math.hypot(dx, dz)
+    const fade = clamp((START_CROWD_HEAR - d) / (START_CROWD_HEAR - START_CROWD_NEAR), 0, 1)
+    const eased = fade * fade * (3 - 2 * fade)
+    const level = muted || sample.paused ? 0 : START_CROWD_LEVEL * eased
+    startCrowdGain.gain.setTargetAtTime(level, now, 0.22)
+    // Air takes the top off as the line falls behind.
+    const open = 420 + eased * 13600
+    startCrowdFilter?.frequency.setTargetAtTime(open, now, 0.3)
+    const heading = sample.heading
+    if (startCrowdPan && heading && d > 0.5) {
+      const side = (dx * heading.z - dz * heading.x) / d
+      startCrowdPan.pan.setTargetAtTime(clamp(side, -1, 1), now, 0.12)
+    }
   }
 
   function startMusic() {
@@ -545,7 +704,7 @@ export function createJuice(scene) {
       const gain = ctx.createGain()
       const now = ctx.currentTime
       gain.gain.setValueAtTime(0, now)
-      gain.gain.linearRampToValueAtTime(muted ? 0 : MUSIC_LEVEL, now + 1.2)
+      gain.gain.linearRampToValueAtTime(muted || !musicOn ? 0 : MUSIC_LEVEL, now + 1.2)
       source.connect(gain)
       gain.connect(nodes.master)
       source.start()
@@ -570,7 +729,9 @@ export function createJuice(scene) {
       }
       decodeNitro()
       decodeStart()
+      decodeStartCrowd()
       decodeMusic()
+      if (startWanted) engineStart()
       decodeSample(landSample)
       bumpSamples.forEach(decodeSample)
     } catch (err) {
@@ -671,14 +832,21 @@ export function createJuice(scene) {
         windStarting = startWind().finally(() => { windStarting = null })
       }
       if (!nitroBuffer && nitroRaw) decodeNitro()
-      if (!startBuffer && startRaw) decodeStart()
+      if (startWanted && startBuffer) engineStart()
+      else if (!startBuffer && startRaw) decodeStart()
+      if (startSource && startStopAt && now >= startStopAt) {
+        startStopAt = 0
+        try { startSource.stop() } catch (err) {}
+      }
+      if (!startCrowdBuffer && startCrowdRaw) decodeStartCrowd()
       if (!musicBuffer && musicRaw) decodeMusic()
       decodeSample(landSample)
       bumpSamples.forEach(decodeSample)
       listener.x = sample.position?.x ?? listener.x
       listener.z = sample.position?.z ?? listener.z
+      updateStartCrowd(sample, now)
       if (musicGain) {
-        const music = muted ? 0 : MUSIC_LEVEL * (sample.paused ? 0.55 : 1)
+        const music = muted || !musicOn ? 0 : MUSIC_LEVEL * (sample.paused ? 0.55 : 1)
         musicGain.gain.setTargetAtTime(music, now, 0.25)
       }
       nodes.master.gain.setTargetAtTime(muted ? 0 : 0.2, now, 0.02)
@@ -693,7 +861,7 @@ export function createJuice(scene) {
       const now = ctx.currentTime
       nodes.master.gain.setTargetAtTime(muted ? 0 : 0.2, now, 0.015)
       if (!muted) {
-        if (musicGain) musicGain.gain.setTargetAtTime(MUSIC_LEVEL, now, 0.05)
+        if (musicGain) musicGain.gain.setTargetAtTime(musicOn ? MUSIC_LEVEL : 0, now, 0.05)
         return
       }
       nodes.engineGain.gain.setTargetAtTime(0, now, 0.015)
@@ -702,6 +870,7 @@ export function createJuice(scene) {
       musicGain?.gain.setTargetAtTime(0, now, 0.015)
       stopNitroVoice(playerNitro, 0.02)
       for (const voice of rivalNitros) stopNitroVoice(voice, 0.02)
+      startWanted = false
       stopEngineStart(0.02)
       for (const gain of bursts) {
         gain.gain.cancelScheduledValues(now)
@@ -710,15 +879,71 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  function setMusicOn(value) {
+    musicOn = !!value
+    if (!nodes || !ctx) return
+    try {
+      const now = ctx.currentTime
+      musicGain?.gain.setTargetAtTime(muted || !musicOn ? 0 : MUSIC_LEVEL, now, 0.08)
+      if (musicOn && !musicSource) startMusic()
+    } catch (err) {}
+  }
+
   return {
     resume,
     beep,
     bump,
     engineStart,
+    startLine,
     startMusic,
     update(dt, sample) {
       updateAudio(sample)
       updateDust(dt, sample)
+    },
+    // Rotor wash. Downwash hits the dirt and throws a low sheet outward.
+    // Call before update(), which moves every mote.
+    rotorWash(dt, heli) {
+      const step = clamp(dt, 0, 0.05)
+      const strength = heli.wash
+      if (step <= 0 || strength < 0.04) return
+      const hx = heli.hx
+      const hz = heli.hz
+      const x = heli.root.position.x - hx * 1.4
+      const z = heli.root.position.z - hz * 1.4
+      const under = terrainHeight(x, z)
+      if (under < WATER_LEVEL + 0.4 || onPavement(x, under + 0.3, z)) return
+      const rate = strength * strength * 110
+      washEmit += rate * step
+      let n = 0
+      while (washEmit >= 1 && n < 8) {
+        washEmit -= 1
+        n++
+        const a = Math.random() * Math.PI * 2
+        const rad = rand(0.3, 6.5)
+        const ox = Math.cos(a)
+        const oz = Math.sin(a)
+        const px = x + ox * rad
+        const pz = z + oz * rad
+        const gy = terrainHeight(px, pz)
+        if (gy < WATER_LEVEL + 0.4 || gy < under - 1.5 || onPavement(px, gy + 0.3, pz)) continue
+        groundColorAt(px, pz, washColor)
+        // The column splashes up under the disc; the rim shoots out across the ground.
+        const edge = rad / 6.5
+        const out = rand(7, 15) * (0.35 + edge * 0.7) * (0.5 + strength * 0.5)
+        const lift = rand(1.4, 6.8) * (1.2 - edge * 0.6)
+        spawn(
+          washColor,
+          px, gy + rand(0.05, 0.3), pz,
+          ox * out - hx * rand(0.4, 2.2) + heli.vx * 0.12,
+          lift,
+          oz * out - hz * rand(0.4, 2.2) + heli.vz * 0.12,
+          rand(2.6, 5.4),
+          rand(1.3, 2.4),
+          rand(5.5, 10),
+          rand(0.4, 0.7),
+          1.05,
+        )
+      }
     },
     // Dust from another truck. Call before update(), which moves every mote.
     trail(dt, sample, emitState) {
@@ -728,6 +953,10 @@ export function createJuice(scene) {
       tireDust(step, sample, emitState)
     },
     setMuted,
+    setMusicOn,
+    isMusicOn() {
+      return musicOn
+    },
     setLight(rgb) {
       light[0] = rgb[0]
       light[1] = rgb[1]

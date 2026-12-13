@@ -1,13 +1,11 @@
 import { BRIDGE_END, BRIDGE_S, JUMP_S, TRACK_HALF, TRACK_LENGTH, isOffLimits, nearestOnTrack, pointAtS, terrainHeight } from './track.js'
-import { AIR, airControl, applyDrag, createNitro, NITRO, placeBody, stepNitro } from './vehicle.js'
+import { AIR, airControl, applyDrag, createNitro, NITRO, placeBody, steerLock, stepNitro } from './vehicle.js'
 
 const L = TRACK_LENGTH
 const N = Math.round(L / 2)
 const STEP = L / N
 const G = 9.81
 const WHEELBASE = 3
-// Race lock; vehicle.js adds crawl lock on top near standstill.
-const MAX_LOCK = 0.46
 // Center-to-center lateral room the AI wants when passing. The collision shell is 2.5 m wide and 5 m long.
 const PASS_RIVAL = 3.3
 const PASS_PLAYER = 3.9
@@ -473,9 +471,8 @@ export function driveRacer(racer, dt, others, phase) {
   // Steer into a slide before it becomes a spin.
   const beta = v > 4 ? Math.atan2(me.side, Math.max(v, 1)) : 0
   wheel += clamp(beta, -0.6, 0.6) * 0.75
-  // Same crawl-boosted lock curve as vehicle.js so low-speed pursuit stays inside the rack.
-  const crawl = 1 / (1 + v * 0.18)
-  const lock = (MAX_LOCK + 0.18 * crawl) / (1 + v * 0.04)
+  // Same lock curve as vehicle.js so low-speed pursuit stays inside the rack.
+  const lock = steerLock(v)
   let steer = clamp(-wheel / lock, -1, 1)
 
   // Target speed from the plan, read far enough ahead to cover reaction and pedal lag.

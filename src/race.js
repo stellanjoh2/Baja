@@ -1,6 +1,10 @@
 const BEST_KEY = 'madcup-best-lap'
 const EPS = 1e-8
 
+// Map mood piece before the start lights. Wide establish, then the low push-in.
+export const MAP_INTRO = 5
+export const MAP_FAR = 2
+
 function cross(ax, az, bx, bz) {
   return ax * bz - az * bx
 }
@@ -53,6 +57,7 @@ export function crossedGate(px, pz, x, z, gate) {
 export function createRace() {
   return {
     phase: 'menu',
+    intro: 0,
     countdown: 0,
     lap: 1,
     nextGate: 1,
@@ -69,7 +74,8 @@ export function createRace() {
 export function begin(state) {
   if (state.phase !== 'menu' && state.phase !== 'finished') return
   state.phase = 'countdown'
-  // Extra beat up front for the broadcast heli, then the usual 3-2-1 lights.
+  // Landscape beats first, then the broadcast heli, then the usual 3-2-1 lights.
+  state.intro = MAP_INTRO
   state.countdown = 5
   state.lap = 1
   state.nextGate = 1
@@ -83,7 +89,14 @@ export function begin(state) {
 
 export function tick(state, dt) {
   if (state.phase === 'countdown') {
-    state.countdown -= dt
+    let step = dt
+    if (state.intro > 0) {
+      state.intro -= step
+      if (state.intro > 0) return
+      step = -state.intro
+      state.intro = 0
+    }
+    state.countdown -= step
     if (state.countdown <= 0) {
       state.phase = 'racing'
       state.raceTime = 0

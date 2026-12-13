@@ -20,6 +20,18 @@ const SECTIONS = [
     ['sunElevation', 'Elevation', 5, 89, 0.5],
     ['sunAzimuth', 'Azimuth', -180, 180, 1],
   ]],
+  ['Sun flare', [
+    ['flareColor', 'Color'],
+    ['flareSize', 'Size', 0, 2000, 1],
+    ['flareGhost1Size', 'Ghost 1 size', 0, 400, 1],
+    ['flareGhost1Dist', 'Ghost 1 distance', 0, 1.5, 0.01],
+    ['flareGhost2Size', 'Ghost 2 size', 0, 400, 1],
+    ['flareGhost2Dist', 'Ghost 2 distance', 0, 1.5, 0.01],
+    ['flareGhost3Size', 'Ghost 3 size', 0, 400, 1],
+    ['flareGhost3Dist', 'Ghost 3 distance', 0, 1.5, 0.01],
+    ['flareGhost4Size', 'Ghost 4 size', 0, 400, 1],
+    ['flareGhost4Dist', 'Ghost 4 distance', 0, 1.5, 0.01],
+  ]],
   ['Ambient', [
     ['skyColor', 'Sky color'],
     ['groundColor', 'Ground color'],
@@ -49,6 +61,9 @@ const SECTIONS = [
   ]],
   ['Cars', [
     ['carBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
+  ]],
+  ['Palms', [
+    ['palmBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
   ]],
 ]
 

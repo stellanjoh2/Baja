@@ -195,6 +195,22 @@
       /* Tuner stays available on P so look-dev can run during F3 pause. */
       .hud-free .hud, .hud-free .pause { display: none !important; }
 
+      .wire-hud {
+        display: none;
+        position: fixed;
+        left: 16px;
+        top: 16px;
+        z-index: 30;
+        padding: 10px 12px;
+        background: rgba(10, 10, 10, 0.72);
+        color: #9dffb0;
+        font: 700 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+        letter-spacing: 0.04em;
+        white-space: pre;
+        pointer-events: none;
+      }
+      .wire-hud.is-on { display: block; }
+
       .race {
         position: absolute;
         top: 20px;

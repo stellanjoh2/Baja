@@ -46,9 +46,11 @@ export function createHud() {
   resumeBtn.type = 'button'
   const muteBtn = add('button', 'btn', pauseCard, 'SOUND: ON')
   muteBtn.type = 'button'
+  const musicBtn = add('button', 'btn', pauseCard, 'MUSIC: ON')
+  musicBtn.type = 'button'
   const restartBtn = add('button', 'btn', pauseCard, 'RESTART RACE')
   restartBtn.type = 'button'
-  add('div', 'pause-hint', pauseCard, 'ESC resume · F3 hide')
+  add('div', 'pause-hint', pauseCard, 'ESC resume · F3 hide · F4 wire')
 
   const dock = add('div', 'dock is-hidden', root)
   const gauges = add('div', 'gauges', dock)
@@ -84,17 +86,25 @@ export function createHud() {
   let resumeFn = () => {}
   let restartFn = () => {}
   let muteFn = () => {}
+  let musicFn = () => {}
   let muted = false
+  let musicOn = true
   let flashGen = 0
   playBtn.addEventListener('click', () => playFn())
   againBtn.addEventListener('click', () => againFn())
   resumeBtn.addEventListener('click', () => resumeFn())
   restartBtn.addEventListener('click', () => restartFn())
   muteBtn.addEventListener('click', () => muteFn())
+  musicBtn.addEventListener('click', () => musicFn())
 
   function syncMuteLabel() {
     muteBtn.textContent = muted ? 'SOUND: OFF' : 'SOUND: ON'
     muteBtn.classList.toggle('is-off', muted)
+  }
+
+  function syncMusicLabel() {
+    musicBtn.textContent = musicOn ? 'MUSIC: ON' : 'MUSIC: OFF'
+    musicBtn.classList.toggle('is-off', !musicOn)
   }
 
   return {
@@ -106,6 +116,9 @@ export function createHud() {
     },
     onMute(fn) {
       muteFn = fn
+    },
+    onMusic(fn) {
+      musicFn = fn
     },
     onPlay(fn) {
       playFn = fn
@@ -119,6 +132,13 @@ export function createHud() {
     },
     isMuted() {
       return muted
+    },
+    setMusicOn(value) {
+      musicOn = !!value
+      syncMusicLabel()
+    },
+    isMusicOn() {
+      return musicOn
     },
     setMenuVisible(visible) {
       menu.classList.toggle('is-hidden', !visible)

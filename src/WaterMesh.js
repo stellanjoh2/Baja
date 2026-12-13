@@ -13,10 +13,15 @@ import {
 import {
   Fn,
   add,
+  cameraFar,
+  cameraNear,
   cameraPosition,
   cameraViewMatrix,
+  float,
   inverseSqrt,
   normalize,
+  perspectiveDepthToViewZ,
+  positionView,
   positionWorld,
   sub,
   time,
@@ -27,10 +32,12 @@ import {
   dot,
   reflect,
   pow,
+  smoothstep,
   uniform,
   reflector,
   mul,
   mix,
+  viewportDepthTexture,
 } from 'three/tsl'
 
 export class WaterMesh extends Mesh {
@@ -107,15 +114,31 @@ export class WaterMesh extends Mesh {
 
     material.side = options.side !== undefined ? options.side : FrontSide
     material.fog = options.fog === true
-    material.transparent = options.alpha !== undefined && options.alpha < 1.0
-    material.opacityNode = this.alpha
+    // After the opaque land, before sprites. Depth writes stay off so the bank shows through.
+    material.transparent = true
+    material.depthWrite = false
+    this.renderOrder = -1
+
+    // Depth of the surface behind this fragment, in meters. Foam only where that
+    // bottom meets the plane. Objects in front (trees, people) never reach this test.
+    const sceneZ = perspectiveDepthToViewZ(viewportDepthTexture(), cameraNear, cameraFar)
+    const gap = max(sub(positionView.z, sceneZ), 0)
+    const foamEdge = add(0.85, noise.x.mul(0.4))
+    const patch = smoothstep(float(-0.15), float(0.5), noise.y)
+    const foam = smoothstep(foamEdge.mul(0.15), foamEdge, gap).oneMinus().mul(mix(float(0.35), float(1), patch))
+    const alpha = mix(float(0.22), float(0.9), smoothstep(float(0.15), float(3.2), gap)).mul(this.alpha)
+    material.opacityNode = mix(alpha, float(1), foam)
+
     material.colorNode = Fn(() => {
       const theta = max(dot(eyeDirection, surfaceNormal), 0.0)
       const oneMinusTheta = sub(1.0, theta)
       const oneMinusTheta2 = oneMinusTheta.mul(oneMinusTheta)
       const reflectance = add(0.02, mul(0.98, oneMinusTheta2.mul(oneMinusTheta2).mul(oneMinusTheta)))
       const scatter = this.waterColor.mul(theta)
-      return mix(diffuseLight.mul(0.3).add(scatter), mirror.add(specularLight), reflectance)
+      // Sun is warm sand; light the ripples in the water color so the surface stays cyan.
+      const sunOnWater = diffuseLight.mul(this.waterColor).mul(2.2)
+      const body = mix(sunOnWater.add(scatter), mirror.add(specularLight), reflectance)
+      return mix(body, vec3(1), foam)
     })()
   }
 

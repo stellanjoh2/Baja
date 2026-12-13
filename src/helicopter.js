@@ -1,25 +1,31 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { pointAtS, terrainHeight, TRACK_LENGTH } from './track.js'
+import { nearStartArch, onPavement, pointAtS, terrainHeight, TRACK_LENGTH } from './track.js'
 
 const MODEL_URL = '/models/low_poly_helicopter.glb'
 const SOUND_URL = '/sounds/heli-loop.wav'
-// Raw mesh is ~5 km in FBX units; this lands near a 10 m news ship.
-const SCALE = 0.0019
+// Raw mesh is ~5 km in FBX units; this lands near a 20 m news ship.
+const SCALE = 0.0038
 const HEAR_DIST = 140
 const FULL_DIST = 36
-const HELI_LEVEL = 0.22
+// Close-range peak. +5 dB on the old 0.22 so a pass is easier to hear.
+const HELI_LEVEL = 0.22 * 10 ** (5 / 20)
 // High coverage vs low chase — he mostly hangs above, then drops in on you.
 const HIGH_ALT = 36
-const LOW_ALT = 10
+const LOW_ALT = 12
 const HIGH_LEAD = 28
-const LOW_LEAD = 6
+const LOW_LEAD = 11
 const HIGH_SIDE = 24
-const LOW_SIDE = 5
+const LOW_SIDE = 10
 const CIRCUIT_SPEED = 28
 const LOW_CYCLE = 26
 const LOW_START = 15
 const LOW_END = 21
+// Skids hang 3.66 m under the root. This leaves them about 3.9 m off the dirt:
+// clear of heads, barriers and flag poles, close enough to throw rotor wash.
+const SKIM_ALT = 7.6
+// Root height that keeps the skids about 1.2 m above the arch crown.
+const ARCH_CLEAR = 14
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
@@ -30,36 +36,28 @@ function smooth01(t) {
   return u * u * (3 - 2 * u)
 }
 
-// Quiet hover over the grid — tiny drift only, kept in sync with the cine cam.
-export function cineHeliPose(shot, u, pack, yaw) {
-  const t = smooth01(u)
+// One high pass for the whole open, keyed on seconds since the intro started
+// so the countdown hero shot doesn't rewind him onto the roofs.
+export function cineHeliPose(shot, u, pack, yaw, time = 0) {
   const fx = Math.sin(yaw)
   const fz = Math.cos(yaw)
   const rx = fz
   const rz = -fx
-  // Idle station: ahead of the pack, camera-left, barely creeping, clear of the gantry.
-  let side = -4.2
-  let back = 5.5
-  let alt = 11.5
-  if (shot === 5) {
-    side = -4.4 + t * 0.5
-    back = 5.5
-    alt = 11.2 + t * 0.4
-  } else if (shot === 4) {
-    side = -3.8 + t * 1.5
-    back = 5.5 + t * 0.5
-    alt = 11.6 + t * 1.5
-  } else {
-    side = -2.0 + t * 3.5
-    back = 6.0 + t * 1.2
-    alt = 13.0 + t * 4
-  }
+  const t = time
+  const side = -14 + t * 1.15
+  const back = 14 - t * 0.7
+  const alt = 18 + Math.sin(t * 0.5) * 1.1 + (shot === 3 ? (u || 0) * 2 : 0)
+  const vSide = 1.15
+  const vBack = -0.7
+  const hx = fx * vBack + rx * vSide
+  const hz = fz * vBack + rz * vSide
+  const h = Math.hypot(hx, hz) || 1
   return {
     x: pack.x + fx * back + rx * side,
     y: pack.y + alt,
     z: pack.z + fz * back + rz * side,
-    fx,
-    fz,
+    fx: hx / h,
+    fz: hz / h,
     rx,
     rz,
   }
@@ -188,7 +186,15 @@ export async function createHelicopter(scene) {
   let clock = 0
   let bank = 0
   let lowBlend = 0
+  let skim = 0
+  let hfx = 0
+  let hfz = 1
+  let wash = 0
+  let hvx = 0
+  let hvz = 0
   let sideSign = 1
+  let sideBlend = 1
+  let nose = 0
   let wasLow = false
   let armedCine = false
   let cineInit = false
@@ -199,14 +205,17 @@ export async function createHelicopter(scene) {
   let pvy = 0
   let pvz = 0
 
-  function damp(value, vel, target, omega, zeta, dt) {
-    const accel = omega * omega * (target - value) - 2 * zeta * omega * vel
+  function damp(value, vel, target, omega, zeta, dt, minAccel, maxAccel) {
+    let accel = omega * omega * (target - value) - 2 * zeta * omega * vel
+    if (minAccel != null) accel = clamp(accel, minAccel, maxAccel)
     vel += accel * dt
     return [value + vel * dt, vel]
   }
 
   // Nose is model -X; +90° aligns it with travel heading (fx, fz).
   function faceHeading(fx, fz, pitch = 0, bankAmt = 0) {
+    hfx = fx
+    hfz = fz
     const yaw = Math.atan2(fx, fz) + Math.PI / 2
     root.rotation.set(pitch, yaw, bankAmt, 'YXZ')
   }
@@ -221,20 +230,55 @@ export async function createHelicopter(scene) {
     const cycle = ((t % LOW_CYCLE) + LOW_CYCLE) % LOW_CYCLE
     if (cycle < LOW_START || cycle > LOW_END) return 0
     const u = (cycle - LOW_START) / (LOW_END - LOW_START)
-    // Ease in, hold, ease out — a clear dive onto the car.
-    if (u < 0.22) return smooth01(u / 0.22)
-    if (u > 0.72) return smooth01((1 - u) / 0.28)
+    // Longer ease in than out — the dive should gather, then still have a beat on the car.
+    if (u < 0.3) return smooth01(u / 0.3)
+    if (u > 0.76) return smooth01((1 - u) / 0.24)
     return 1
   }
 
-  function poseCircuit(along, side, alt, dt) {
+  // The bottom of a low pass: down near the dirt long enough to raise a cloud, then back up.
+  function skimAmount(t) {
+    const cycle = ((t % LOW_CYCLE) + LOW_CYCLE) % LOW_CYCLE
+    if (cycle < LOW_START || cycle > LOW_END) return 0
+    const u = (cycle - LOW_START) / (LOW_END - LOW_START)
+    if (u < 0.18 || u > 0.82) return 0
+    if (u < 0.32) return smooth01((u - 0.18) / 0.14)
+    if (u > 0.68) return smooth01((0.82 - u) / 0.14)
+    return 1
+  }
+
+  // The start arch's crown is 9.1 m, and the finish flags stand in that same box.
+  function archAhead(x, z, fx, fz) {
+    if (nearStartArch(x, z)) return true
+    for (let d = 12; d <= 60; d += 12) {
+      if (nearStartArch(x + fx * d, z + fz * d)) return true
+    }
+    return false
+  }
+
+  function poseCircuit(along, side, alt, dt, settle) {
     const here = pointAtS(along)
     const ahead = pointAtS(along + 18)
     const rx = here.fz
     const rz = -here.fx
     const x = here.x + rx * side
     const z = here.z + rz * side
-    const y = terrainHeight(x, z) + alt
+    const ground = terrainHeight(x, z)
+    let y = ground + alt
+    if (settle) {
+      // Carry height over a drop instead of tracing the ground.
+      const descending = y < py - 0.35
+      ;[py, pvy] = damp(py, pvy, y, descending ? 1.15 : 1.85, descending ? 1.12 : 0.9, dt, -7, descending ? 8 : 16)
+      const floorY = ground + 6
+      if (py < floorY) {
+        py = floorY
+        if (pvy < 0) pvy = 0
+      }
+      y = py
+    } else {
+      py = y
+      pvy = 0
+    }
     root.position.set(x, y, z)
     const turn = Math.atan2(ahead.fx, ahead.fz) - Math.atan2(here.fx, here.fz)
     const turnErr = Math.atan2(Math.sin(turn), Math.cos(turn))
@@ -253,15 +297,18 @@ export async function createHelicopter(scene) {
     const rx = fz
     const rz = -fx
     const wantLow = lowPassAmount(clock)
-    lowBlend += (wantLow - lowBlend) * (1 - Math.exp(-(wantLow > lowBlend ? 1.8 : 1.1) * dt))
+    // Dive in slower than the climb back out, so the drop has some mass behind it.
+    const lowRate = wantLow > lowBlend ? 1.3 : 1.05
+    lowBlend += (wantLow - lowBlend) * (1 - Math.exp(-lowRate * dt))
     const low = lowBlend
     // Flip flanks when a low pass ends so the next dive comes from the other side.
     if (wasLow && wantLow < 0.05) sideSign = -sideSign
     wasLow = wantLow > 0.2
+    sideBlend += (sideSign - sideBlend) * (1 - Math.exp(-0.38 * dt))
 
     const weave = Math.sin(clock * 0.19) * (1 - low * 0.75)
     const lead = HIGH_LEAD + (LOW_LEAD - HIGH_LEAD) * low + Math.sin(clock * 0.13) * 4 * (1 - low)
-    const side = (HIGH_SIDE + (LOW_SIDE - HIGH_SIDE) * low) * sideSign + weave * 10
+    const side = (HIGH_SIDE + (LOW_SIDE - HIGH_SIDE) * low) * sideBlend + weave * 10
     const alt = HIGH_ALT + (LOW_ALT - HIGH_ALT) * low + Math.sin(clock * 0.11) * 3 * (1 - low)
 
     const carX = sample.carX
@@ -269,20 +316,46 @@ export async function createHelicopter(scene) {
     const carZ = sample.carZ
     const tx = carX + fx * lead + rx * side
     const tz = carZ + fz * lead + rz * side
-    const floor = terrainHeight(tx, tz) + 4.5
-    const ty = Math.max(carY + alt, floor)
+    const surface = terrainHeight(tx, tz)
+    const arch = archAhead(tx, tz, fx, fz) || nearStartArch(px, pz)
+    let wantSkim = skimAmount(clock) * low
+    // Asphalt throws nothing, same as the tires, so don't dive there either.
+    if (wantSkim > 0 && (arch || onPavement(tx, surface + 0.4, tz))) wantSkim = 0
+    const skimRate = wantSkim > skim ? 1.35 : 1.6
+    skim += (wantSkim - skim) * (1 - Math.exp(-skimRate * dt))
+    const normalY = Math.max(carY + alt, surface + 6.4)
+    // Never under the truck, and never through the ground beside a drop.
+    const skimY = Math.max(surface + SKIM_ALT, carY + 6)
+    let ty = normalY + (Math.min(skimY, normalY) - normalY) * skim
+    if (arch) ty = Math.max(ty, surface + ARCH_CLEAR)
 
-    // Tighter spring when diving so he locks onto the car; looser up high.
+    // Stay with the truck sideways. On the way down, cap the sink so a drop
+    // builds and flares instead of getting reeled onto the target.
     const omega = 1.6 + low * 2.2
-    const zeta = 0.78
+    const zeta = 0.9
+    const descending = ty < py - 0.35
+    const yOmega = descending ? omega * 0.72 : omega * 1.45
+    const yZeta = descending ? 1.05 : 0.9
     ;[px, pvx] = damp(px, pvx, tx, omega, zeta, dt)
-    ;[py, pvy] = damp(py, pvy, ty, omega * 0.9, zeta, dt)
+    ;[py, pvy] = damp(py, pvy, ty, yOmega, yZeta, dt, -8, descending ? 9 : 16)
     ;[pz, pvz] = damp(pz, pvz, tz, omega, zeta, dt)
+    // Safety net if a fast arrival still has him low inside the arch.
+    if (nearStartArch(px, pz)) {
+      const safe = Math.max(terrainHeight(px, pz) + ARCH_CLEAR, carY + LOW_ALT)
+      if (py < safe) {
+        py = safe
+        pvy = 0
+      }
+    }
     root.position.set(px, py, pz)
 
     const bankT = clamp(-side * 0.01, -0.3, 0.3)
-    bank += (bankT - bank) * (1 - Math.exp(-2.8 * dt))
-    faceHeading(fx, fz, 0.05 + low * 0.04, bank)
+    bank += (bankT - bank) * (1 - Math.exp(-2.0 * dt))
+    // Nose dips with the sink and eases level as the drop flares out.
+    const sink = clamp(-pvy, 0, 16)
+    const noseT = clamp(0.04 + low * 0.02 - skim * 0.04 + sink * 0.006, -0.05, 0.16)
+    nose += (noseT - nose) * (1 - Math.exp(-1.5 * dt))
+    faceHeading(fx, fz, nose, bank)
     if (Number.isFinite(sample.s)) s = sample.s
   }
 
@@ -299,7 +372,15 @@ export async function createHelicopter(scene) {
       clock = 0
       bank = 0
       lowBlend = 0
+      skim = 0
+      hfx = 0
+      hfz = 1
+      wash = 0
+      hvx = 0
+      hvz = 0
       sideSign = 1
+      sideBlend = 1
+      nose = 0
       wasLow = false
       pvx = pvy = pvz = 0
       armedCine = true
@@ -315,11 +396,11 @@ export async function createHelicopter(scene) {
 
       spinRotors(step)
 
-      // Shots 5-3: soft idle hover, then peel onto the player follow.
+      // Shots 5-3: high moving pass, then peel onto the player follow.
       if (cineShot >= 3 && cineShot <= 5 && armedCine && sample.pack) {
         const u = sample.cineU ?? 0
         const yaw = sample.yaw || 0
-        const pose = cineHeliPose(cineShot, u, sample.pack, yaw)
+        const pose = cineHeliPose(cineShot, u, sample.pack, yaw, sample.cineTime || 0)
         if (!cineInit) {
           px = pose.x
           py = pose.y
@@ -327,16 +408,16 @@ export async function createHelicopter(scene) {
           pvx = pvy = pvz = 0
           cineInit = true
         }
-        // Gentle spring so he drifts, not teleports, between open beats.
-        const omega = cineShot === 5 ? 1.3 : 1.7
-        ;[px, pvx] = damp(px, pvx, pose.x, omega, 0.95, step || 1 / 60)
-        ;[py, pvy] = damp(py, pvy, pose.y, omega, 0.95, step || 1 / 60)
-        ;[pz, pvz] = damp(pz, pvz, pose.z, omega, 0.95, step || 1 / 60)
+        const omega = 2.6
+        ;[px, pvx] = damp(px, pvx, pose.x, omega, 1, step || 1 / 60)
+        ;[py, pvy] = damp(py, pvy, pose.y, omega, 1, step || 1 / 60)
+        ;[pz, pvz] = damp(pz, pvz, pose.z, omega, 1, step || 1 / 60)
         root.position.set(px, py, pz)
-        const bankT = cineShot === 5 ? -0.02 : cineShot === 4 ? -0.02 + smooth01(u) * 0.03 : -0.03 + smooth01(u) * 0.05
-        bank += (bankT - bank) * (1 - Math.exp(-2.2 * (step || 1 / 60)))
-        faceHeading(pose.fx, pose.fz, 0, bank)
+        const bankT = -0.12
+        bank += (bankT - bank) * (1 - Math.exp(-1.4 * (step || 1 / 60)))
+        faceHeading(pose.fx, pose.fz, 0.05, bank)
         s = sample.s ?? s
+        skim += (0 - skim) * (1 - Math.exp(-2.2 * (step || 1 / 60)))
       } else if (sample.follow && Number.isFinite(sample.carX)) {
         if (cineShot > 0 && cineShot < 3) armedCine = false
         followCar(sample, step || 1 / 60)
@@ -345,10 +426,32 @@ export async function createHelicopter(scene) {
         s = ((s % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH
         const side = HIGH_SIDE + 12 * Math.sin(clock * 0.17)
         const alt = HIGH_ALT + 6 * Math.sin(clock * 0.13)
-        poseCircuit(s, side, alt, step || 1 / 60)
+        poseCircuit(s, side, alt, step || 1 / 60, true)
+        skim += (0 - skim) * (1 - Math.exp(-2.2 * (step || 1 / 60)))
       }
 
+      const ground = terrainHeight(root.position.x, root.position.z)
+      const clearance = root.position.y - ground
+      wash = sample.paused ? 0 : clamp((10.6 - clearance) / 4.4, 0, 1)
+      hvx = pvx
+      hvz = pvz
+
       audio.update(root.position.x, root.position.z, sample.listenX, sample.listenZ, sample.paused || sample.silent)
+    },
+    get wash() {
+      return wash
+    },
+    get vx() {
+      return hvx
+    },
+    get vz() {
+      return hvz
+    },
+    get hx() {
+      return hfx
+    },
+    get hz() {
+      return hfz
     },
   }
 }

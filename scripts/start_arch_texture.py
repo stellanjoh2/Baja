@@ -109,8 +109,8 @@ def paste_center(img, layer, cx, cy, angle=0):
 
 
 def logo(height_px, mad=YELLOW, cup=WHITE, slashes=MAGENTA):
-    """MAD CUP /// lockup, heavy italic like the truck livery."""
-    parts = [text_layer('MAD', HEAVY, height_px, mad, italic=0.22), text_layer('CUP', HEAVY, height_px, cup, italic=0.22)]
+    """BAJA CUP /// lockup, heavy italic like the truck livery."""
+    parts = [text_layer('BAJA', HEAVY, height_px, mad, italic=0.22), text_layer('CUP', HEAVY, height_px, cup, italic=0.22)]
     gap = int(height_px * 0.28)
     slash_w = int(height_px * 0.85)
     cap = parts[0].height

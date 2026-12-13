@@ -50,6 +50,18 @@ const NITRO_FORCE = 10500
 const NITRO_POWER = 0.6
 
 export const SUSPENSION = { restLength: REST, maxTravel: TRAVEL }
+
+// Both front wheels share one angle. A light truck's mechanical stop is about
+// 42°. It stays available at hairpin speeds, which is what tightens a slow
+// turn, and blends into the smaller race rack once the truck is moving fast.
+const PARK_LOCK = 0.73
+export function steerLock(speed, drift = 0) {
+  const crawl = 1 / (1 + speed * 0.18)
+  const race = (0.46 + 0.18 * crawl) / (1 + speed * 0.04 * (1 - drift * 0.7))
+  const along = (speed * speed) / (speed * speed + 36)
+  return race + (PARK_LOCK - race) * (1 - along)
+}
+
 // delay: W is also nose-down, so a short hop over a bump must not get air control.
 export const AIR = { pitch: 1792, roll: 1344, gravity: 1.4, delay: 0.3 }
 
@@ -275,12 +287,10 @@ export function createVehicle(world, body, corners) {
     const carveSpeed = clamp((ground - CARVE_LOW) / (CARVE_HIGH - CARVE_LOW), 0, 1)
     const carve = 1 / (1 + CARVE_REAR_LOOSEN * Math.abs(steerIn) * carveSpeed * (1 - drift))
 
-    // Parking lock and a quick rack near standstill, like power steering; both settle
-    // toward race values with speed so high-speed corners stay stable. Drift still
-    // opens a little extra lock and rack so a slide can be caught with countersteer.
+    // Quick rack near standstill, like power steering; it settles with speed.
+    // Drift still speeds the rack so a slide can be caught with countersteer.
     const crawl = 1 / (1 + speed * 0.18)
-    const maxLock = 0.46 + 0.18 * crawl
-    const steerTarget = -steerIn * (maxLock / (1 + speed * 0.04 * (1 - drift * 0.7)))
+    const steerTarget = -steerIn * steerLock(speed, drift)
     // Rack speed. Writing the target in one step pops the front tires to the new angle.
     const steerRate = 1.4 + 1.8 * crawl + drift * 1.8
     steerAngle += clamp(steerTarget - steerAngle, -steerRate * dt, steerRate * dt)

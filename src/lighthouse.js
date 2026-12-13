@@ -5,9 +5,9 @@ import { nearestOnTrack, terrainHeight } from './track.js'
 // From scripts/lighthouse_blender.py: ~12.9k tris, base centered on the origin at y = 0.
 const MODEL_URL = '/models/lighthouse.glb'
 // Crest of the east island off the first big right turn, ~9 m above the sea and well past the reset line.
-const SPOT = { x: 205, z: 87 }
+export const SPOT = { x: 205, z: 87 }
 // Coastal towers run 20–30 m; the source is 12.3 m tall.
-const HEIGHT = 26
+export const HEIGHT = 26
 // Flora keeps out of this radius around the tower.
 const CLEAR = 14
 

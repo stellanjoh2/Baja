@@ -11,13 +11,18 @@ import {
   mix,
   normalMap,
   positionWorld,
+  reflectVector,
   smoothstep as smoothstepNode,
+  sqrt,
   texture,
+  uniform,
   uv,
   vec2,
   vec3,
 } from 'three/tsl'
 import { WORLD_GROUPS } from './vehicle.js'
+import { LOTS, PAD_BLEND, PATH_W, WALL_T, pathLinkZ } from './neighbourhood.js'
+import { dressSail } from './flagWind.js'
 
 const SAMPLES = 240
 
@@ -28,6 +33,13 @@ function clamp(v, a, b) {
 function smoothstep(t) {
   t = clamp(t, 0, 1)
   return t * t * (3 - 2 * t)
+}
+
+// Berm/wall ramps: pull 25% toward linear so the mid-slope is less cliff-like.
+function softBank(t) {
+  t = clamp(t, 0, 1)
+  const s = t * t * (3 - 2 * t)
+  return 0.25 * t + 0.75 * s
 }
 
 function lerp(a, b, t) {
@@ -421,24 +433,26 @@ const LIP_WIDTH = 2.6
 // The road rides a low berm: past the lip the ground falls DESERT_DROP down a
 // bank, and the desert below is scrubby enough that cutting across costs time.
 const BANK_START = ROAD_HALF + 1.2
-const BANK_WIDTH = 5.5
+const BANK_WIDTH = 7
 const DESERT_DROP = 1.8
 const SCRUB_HEIGHT = 0.28
-// Stretches where the berm turns dramatic. `drop` puts the road on a ridge;
-// `wall` runs it through a canyon whose walls stand `floor` meters past the
-// berm, with low desert between. Banks narrow to STEEP_BANK, too steep to climb.
+// Stretches where the berm turns dramatic. `drop` puts the road on a low ridge
+// that fans out over RIDGE_BANK; `wall` runs it through a canyon whose banks
+// rise over WALL_BANK past `floor`. Both use wide ramps so the desert reads as
+// soft hills instead of extruded cliffs.
 // Sections must not overlap in t: each blends only with the plain berm.
 const SECTIONS = [
-  { from: 0.045, to: 0.135, wall: 10, floor: 9 },
-  { from: 0.17, to: 0.245, wall: 7, floor: 0 },
-  { from: 0.3, to: 0.395, drop: 5.5 },
-  { from: 0.45, to: 0.505, wall: 8, floor: 5 },
-  { from: 0.515, to: 0.555, drop: 4 },
-  { from: 0.665, to: 0.72, wall: 5.5, floor: 0 },
-  { from: 0.835, to: 0.915, drop: 6.5 },
-  { from: 0.925, to: 0.985, wall: 6, floor: 0 },
+  { from: 0.045, to: 0.135, wall: 5.4, floor: 9 },
+  { from: 0.17, to: 0.245, wall: 4.8, floor: 0 },
+  { from: 0.3, to: 0.395, drop: 4.2 },
+  { from: 0.45, to: 0.505, wall: 5.1, floor: 5 },
+  { from: 0.515, to: 0.555, drop: 3.6 },
+  { from: 0.665, to: 0.72, wall: 4.2, floor: 0 },
+  { from: 0.835, to: 0.915, drop: 4.8 },
+  { from: 0.925, to: 0.985, wall: 4.5, floor: 0 },
 ]
-const STEEP_BANK = 3.5
+const RIDGE_BANK = 14
+const WALL_BANK = 15
 const OFF_LIMITS = 17
 
 function sectionAt(t) {
@@ -565,10 +579,52 @@ const BRIDGE_INNER = 5.9
 const BRIDGE_HALF = 6.4
 const DECK_LIFT = 0.04
 const RIVER_BED = -2.8
+// Asphalt through the finish, PAVE_BEFORE m before the line to PAVE_AFTER past it. Road008A's
+// edge lines sit at ±PAVE_HALF, the same width as the bridge deck.
+const PAVE_BEFORE = 110
+const PAVE_AFTER = 110
+const PAVE_HALF = BRIDGE_INNER
+// Asphalt on the straight before the bridge bend (meters before bridge center).
+// ~3× the original strip, grown only toward the early / far-from-bridge end.
+const APPROACH_PAVE_START = 208
+const APPROACH_PAVE_END = 88
+// Matches the deck's ROAD_GAIN (1.2 on sRGB values) in bridge_blender.py.
+const ASPHALT_GAIN = 1.5
+const ASPHALT_AVG = [0.0667, 0.0628, 0.0536]
+// Clearcoat in the sun's reflection. look.js sun (elevation 38, azimuth 66) until the live light copies in.
+const ASPHALT_SHINE = 0.15
+const ASPHALT_SHEEN = 0.22
+const asphaltSun = uniform(new THREE.Vector3(0.7198, 0.6157, 0.3205))
+
+export function setAsphaltSun(dir) {
+  asphaltSun.value.copy(dir).normalize()
+}
+
+// Full coat when the view reflection points at the sun, a faint coat when it doesn't.
+function asphaltCoat(mask) {
+  const align = max(dot(reflectVector, asphaltSun), 0)
+  const glint = mix(float(0.2), float(1), smoothstepNode(0.55, 0.94, align))
+  return mask.mul(glint).mul(ASPHALT_SHINE)
+}
 
 function bridgeAlong(q) {
   const d = Math.abs(q.s - bridgePt.s)
   return d > LENGTH / 2 ? LENGTH - d : d
+}
+
+// Signed meters from the finish line, continuous across it.
+function fromFinish(q) {
+  return q.s > LENGTH / 2 ? q.s - LENGTH : q.s
+}
+
+// Meters inside the paved stretch from its nearer end, and from its edge line.
+function paveInside(q) {
+  const s = fromFinish(q)
+  const finish = Math.min(s + PAVE_BEFORE, PAVE_AFTER - s)
+  // Only the inbound approach (s < bridge), not the far side of the river.
+  const along = q.s - bridgePt.s
+  const approach = Math.min(along + APPROACH_PAVE_START, -APPROACH_PAVE_END - along)
+  return [Math.max(finish, approach), PAVE_HALF - q.dist]
 }
 
 // River crossing under the bridge, in the bridge's straight frame: u along the road, v to its
@@ -621,7 +677,9 @@ function heightFrom(x, z, q) {
 
   const trough = -RUT_DEPTH * (1 - smoothstep(q.dist / ROAD_HALF))
   const lip = LIP_HEIGHT * (1 - smoothstep(Math.abs(q.dist - ROAD_HALF - LIP_WIDTH * 0.4) / LIP_WIDTH))
-  h += (trough + lip) * deckFade
+  // Asphalt is laid flat, so the ruts ease out with the sand→asphalt blend.
+  const paved = smoothstep(paveInside(q)[0] / 14)
+  h += (trough * (1 - paved) + lip) * deckFade
 
   const { w: steep, sec } = sectionAt(q.t)
   let drop = DESERT_DROP
@@ -629,19 +687,20 @@ function heightFrom(x, z, q) {
   let wall = 0
   if (sec?.drop) {
     drop = lerp(DESERT_DROP, sec.drop, steep)
-    bank = lerp(BANK_WIDTH, STEEP_BANK, steep)
+    bank = lerp(BANK_WIDTH, RIDGE_BANK, steep)
   } else if (sec?.wall) {
-    // Narrow canyons rise straight from the road; wide ones keep the low floor.
+    // Narrow canyons rise from the road; wide ones keep the low floor. Rise over
+    // WALL_BANK so the rim eases into the plateau instead of a sheer face.
     if (!sec.floor) drop = lerp(DESERT_DROP, 0, steep)
     const at = BANK_START + sec.floor
-    wall = sec.wall * steep * smoothstep((q.dist - at) / (STEEP_BANK + sec.floor * 0.25))
+    wall = sec.wall * steep * softBank((q.dist - at) / (WALL_BANK + sec.floor * 0.35))
   }
   // Far from the road the nearest section can flip between neighbors, so the
   // per-section shaping settles to the plain drop to keep the ground seamless.
   const far = smoothstep((q.dist - reachAt(q)) / 12)
   drop = lerp(drop, DESERT_DROP, far)
   wall *= (1 - far) * deckFade * pit
-  const below = smoothstep((q.dist - BANK_START) / bank) * lerp(deckFade * pit, 1, far)
+  const below = softBank((q.dist - BANK_START) / bank) * lerp(deckFade * pit, 1, far)
   const scrub =
     (Math.sin(x * 0.83 + z * 0.37) * 0.6 + Math.sin(z * 0.71 - x * 0.29 + 2.1) * 0.4) * SCRUB_HEIGHT
   h += (scrub - drop) * below + wall
@@ -654,9 +713,85 @@ function heightFrom(x, z, q) {
   h += country(x, z) * away
   // Other stretches of road keep their ground even if the river's footprint reaches them.
   if (fromBridge < 34 || q.dist > 20) h = Math.min(h, riverFloor(x, z))
+  h = villaTerrace(x, z, h)
+  h = walkwayGrade(x, z, h)
   const seabed = -7.5 + Math.sin(x * 0.038 + 0.5) * 1.5 + Math.cos(z * 0.044) * 1.2
   h = lerp(seabed, h, islandMask(x, z))
   return h
+}
+
+// Lot pads from neighbourhood.js. The nearest lot wins, so two pads never stack.
+function villaTerrace(x, z, h) {
+  let lot = null
+  let best = Infinity
+  for (const candidate of LOTS) {
+    const dx = Math.max(Math.abs(x - candidate.x) - candidate.hx, 0)
+    const dz = Math.max(Math.abs(z - candidate.z) - candidate.hz, 0)
+    const d = Math.hypot(dx, dz)
+    if (d < best) {
+      best = d
+      lot = candidate
+    }
+  }
+  if (!lot || best >= PAD_BLEND) return h
+  return lerp(h, lot.y, smoothstep(1 - best / PAD_BLEND))
+}
+
+// The footpath between gates is a straight grade from one pad to the next.
+// The flat band covers the path and the next 2 m ground vertex, so a hillside
+// triangle cannot rise through the slabs.
+const WALK_FLAT = PATH_W / 2 + 2.2
+const WALK_BLEND = 5
+let walkLinks = null
+
+function walkwayLinks() {
+  if (walkLinks) return walkLinks
+  const ordered = [...LOTS].sort((a, b) => a.x - b.x)
+  walkLinks = []
+  for (let i = 0; i < ordered.length - 1; i++) {
+    const a = ordered[i]
+    const b = ordered[i + 1]
+    const gateA = { x: a.x + a.drive.x, z: a.z + a.hz - WALL_T }
+    const gateB = { x: b.x + b.drive.x, z: b.z + b.hz - WALL_T }
+    const linkZ = pathLinkZ(a, b)
+    walkLinks.push({
+      xa: gateA.x,
+      xb: gateB.x,
+      za: gateA.z,
+      zb: gateB.z,
+      linkZ,
+      y0: a.y,
+      y1: b.y,
+    })
+  }
+  return walkLinks
+}
+
+function onLot(x, z) {
+  return LOTS.some((lot) => Math.abs(x - lot.x) <= lot.hx && Math.abs(z - lot.z) <= lot.hz)
+}
+
+function walkwayGrade(x, z, h) {
+  if (onLot(x, z)) return h
+  let best = Infinity
+  let grade = h
+  for (const link of walkwayLinks()) {
+    const x0 = Math.min(link.xa, link.xb) - WALK_FLAT
+    const x1 = Math.max(link.xa, link.xb) + WALK_FLAT
+    const z0 = Math.min(link.za, link.zb, link.linkZ)
+    const z1 = link.linkZ + WALK_FLAT
+    const ox = x < x0 ? x0 - x : x > x1 ? x - x1 : 0
+    const oz = z < z0 ? z0 - z : z > z1 ? z - z1 : 0
+    const d = Math.hypot(ox, oz)
+    if (d >= best) continue
+    best = d
+    const span = link.xb - link.xa || 1
+    const t = clamp((x - link.xa) / span, 0, 1)
+    grade = link.y0 + (link.y1 - link.y0) * t
+  }
+  if (best >= WALK_BLEND) return h
+  const influence = best <= 0 ? 1 : 1 - best / WALK_BLEND
+  return lerp(h, grade, smoothstep(influence))
 }
 
 // Drivable surface: the ground, or the bridge deck where it spans the river.
@@ -667,9 +802,12 @@ export function terrainHeight(x, z) {
   return h
 }
 
-// Asphalt on the bridge deck; tires there throw no dust. The height check keeps the riverbed below out.
+// Asphalt on the bridge deck and through the finish; tires there throw no dust. The height check
+// keeps the riverbed below the bridge out.
 export function onPavement(x, y, z) {
   const q = closest(x, z)
+  const [end, edge] = paveInside(q)
+  if (end > 3 && edge > 1.5) return true
   return bridgeAlong(q) < BRIDGE_END && Math.abs(q.lateral) < BRIDGE_INNER && y > BRIDGE_H - 1
 }
 
@@ -695,7 +833,7 @@ export function roadDistance(x, z) {
 
 // Water fills the low basins and bridge canyon. Kept under the lowest road
 // surface so shoreline shows without flooding the track.
-const WATER_CLEARANCE = 3
+const WATER_CLEARANCE = 3.25
 function lowestRoad() {
   let low = Infinity
   for (const p of line) {
@@ -713,7 +851,7 @@ export const TRACK_LENGTH = LENGTH
 export const TRACK_HALF = ROAD_HALF
 export const JUMP_S = jumpPeak.s
 export const BRIDGE_S = bridgePt.s
-export { BRIDGE_END }
+export { BRIDGE_END, WING_END }
 export { closest as nearestOnTrack, pointAtS, pointAtT }
 
 // Two columns behind the start line. Slot 0 is pole.
@@ -794,6 +932,8 @@ export function groundGrid() {
   const colors = new Float32Array((rows + 1) * stride * 3)
   const layers = new Float32Array((rows + 1) * stride * 4)
   const uvs = new Float32Array((rows + 1) * stride * 2)
+  // Asphalt UV (across the road, along it, one road width per repeat) and paveInside distances.
+  const road = new Float32Array((rows + 1) * stride * 4)
   const indices = new Uint32Array(rows * cols * 6)
 
   let v = 0
@@ -814,6 +954,8 @@ export function groundGrid() {
       layers.set(w, v * 4)
       uvs[v * 2] = x
       uvs[v * 2 + 1] = z
+      const [end, edge] = paveInside(q)
+      road.set([0.5 + q.lateral / (2 * PAVE_HALF), fromFinish(q) / (2 * PAVE_HALF), end, edge], v * 4)
       v++
     }
   }
@@ -833,7 +975,7 @@ export function groundGrid() {
       indices[t++] = d
     }
   }
-  return { positions, colors, layers, uvs, indices }
+  return { positions, colors, layers, uvs, road, indices }
 }
 
 export function addGroundCollider(world, RAPIER, positions, indices) {
@@ -907,16 +1049,31 @@ export function groundColorAt(x, z, out = [0, 0, 0]) {
     for (let i = 0; i < GROUND_LAYERS.length; i++) sum += w[i] * GROUND_LAYERS[i].avg[c] * GROUND_LAYERS[i].tint[c]
     out[c] = sum * tint[c] * variation
   }
+  const [end, edge] = paveInside(q)
+  const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
+  for (let c = 0; c < 3; c++) out[c] = lerp(out[c], ASPHALT_AVG[c] * ASPHALT_GAIN * tint[c] * variation, paved)
   return out
 }
 
+const groundTexCache = new Map()
 function loadGroundTexture(file, srgb) {
-  const tex = new THREE.TextureLoader().load(`/textures/ground/${file}.jpg`)
+  const key = `${file}:${srgb ? 1 : 0}`
+  let tex = groundTexCache.get(key)
+  if (tex) return tex
+  tex = new THREE.TextureLoader().load(`/textures/ground/${file}.jpg`)
   tex.wrapS = THREE.RepeatWrapping
   tex.wrapT = THREE.RepeatWrapping
   tex.anisotropy = 8
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+  groundTexCache.set(key, tex)
   return tex
+}
+
+// Packed <name>_nr.jpg stores normal X/Y in R/G and roughness in B.
+function decodePackedNormal(nr) {
+  const nxy = nr.rg.mul(2).sub(1)
+  const nz = sqrt(max(float(1).sub(dot(nxy, nxy)), 0))
+  return vec3(nxy, nz).mul(0.5).add(0.5)
 }
 
 function groundMaterial() {
@@ -926,10 +1083,11 @@ function groundMaterial() {
   const samples = GROUND_LAYERS.map((layer) => {
     const at = world.div(layer.tile)
     const color = texture(loadGroundTexture(`${layer.name}_color`, true), at).rgb
+    const nr = texture(loadGroundTexture(`${layer.name}_nr`, false), at).rgb
     return {
       color: color.mul(vec3(...layer.tint)),
-      normal: texture(loadGroundTexture(`${layer.name}_normal`, false), at).rgb,
-      rough: texture(loadGroundTexture(`${layer.name}_rough`, false), at).r,
+      normal: decodePackedNormal(nr),
+      rough: nr.b,
       height: dot(color, luma).sub(layer.mean).div(layer.std).mul(0.02),
     }
   })
@@ -944,14 +1102,37 @@ function groundMaterial() {
   const blend = (key) => samples.map((s, i) => s[key].mul(w[i])).reduce((a, v) => a.add(v))
 
   // Low-frequency brightness from a rotated, stretched desert lookup breaks up tiling.
+  const desert = loadGroundTexture('desert_color', true)
   const macroUv = vec2(world.x.mul(0.8).add(world.y.mul(0.6)), world.y.mul(0.8).sub(world.x.mul(0.6))).div(61)
-  const macro = dot(texture(loadGroundTexture('desert_color', true), macroUv).rgb, luma).div(0.111)
+  const macro = dot(texture(desert, macroUv).rgb, luma).div(0.111)
   const variation = mix(float(1), macro, 0.3)
 
-  const material = new THREE.MeshStandardNodeMaterial({ metalness: 0 })
-  material.colorNode = blend('color').mul(attribute('color', 'vec3')).mul(variation)
-  material.normalNode = normalMap(blend('normal'))
-  material.roughnessNode = blend('rough').mul(0.15).add(0.83)
+  // Finish-stretch asphalt under blown sand, as on the bridge deck: long frayed tongues from each
+  // end, sand drifting over the edge lines, and a faint dust haze further in.
+  const road = attribute('road', 'vec4')
+  const asphaltNr = texture(loadGroundTexture('asphalt_nr', false), road.xy).rgb
+  const asphalt = {
+    color: texture(loadGroundTexture('asphalt_color', true), road.xy).rgb.mul(ASPHALT_GAIN),
+    normal: decodePackedNormal(asphaltNr),
+    rough: asphaltNr.b,
+  }
+  const lobes = dot(texture(desert, world.div(17)).rgb, luma).div(0.111).sub(1)
+  const grain = blend('height').div(0.02)
+  const endReach = road.z.add(lobes.mul(-5.5)).add(grain.mul(0.35))
+  const sideReach = road.w.add(lobes.mul(-2.8)).add(grain.mul(0.2))
+  const tongue = float(1).sub(smoothstepNode(0, 8, endReach))
+  const drift = float(1).sub(smoothstepNode(0.3, 4.2, sideReach))
+  const dust = float(1).sub(smoothstepNode(3, 16, min(endReach, sideReach))).mul(0.22)
+  const cover = clampNode(max(max(tongue, drift), dust), 0, 1)
+  // Soft fade at the rim so asphalt does not hard-cut into sand; past the edge line sand wins.
+  const paved = float(1).sub(cover).mul(smoothstepNode(0, 1.4, road.w)).mul(smoothstepNode(0, 1.4, road.z))
+
+  const material = new THREE.MeshPhysicalNodeMaterial({ metalness: 0 })
+  material.colorNode = mix(blend('color'), asphalt.color, paved).mul(attribute('color', 'vec3')).mul(variation)
+  material.normalNode = normalMap(mix(blend('normal'), asphalt.normal, paved))
+  material.roughnessNode = mix(blend('rough').mul(0.15).add(0.83), asphalt.rough, paved)
+  material.clearcoatNode = asphaltCoat(paved)
+  material.clearcoatRoughnessNode = float(ASPHALT_SHEEN)
   return material
 }
 
@@ -995,7 +1176,7 @@ function bridgeDeckMaterial(src) {
   const drift = float(1).sub(smoothstepNode(0.1, 1.3, fromWall.add(lobes.mul(-0.9)).add(grain.mul(0.08)))).mul(0.45)
   const cover = clampNode(max(max(tongue, dust), drift), 0, 1)
 
-  const material = new THREE.MeshStandardNodeMaterial({ metalness: 0, side: src.side })
+  const material = new THREE.MeshPhysicalNodeMaterial({ metalness: 0, side: src.side })
   material.name = src.name
   material.colorNode = mix(texture(src.map).rgb.mul(src.color), sandColor, cover)
   material.normalNode = normalMap(
@@ -1007,12 +1188,14 @@ function bridgeDeckMaterial(src) {
     mix(sand.rough, clean.rough, line).mul(0.15).add(0.83),
     cover,
   )
+  material.clearcoatNode = asphaltCoat(float(1).sub(cover))
+  material.clearcoatRoughnessNode = float(ASPHALT_SHEEN)
   return material
 }
 
-// Built by scripts/start_arch_blender.py. Arch feet sit on the berm, a little above the rutted centerline.
+// Built by scripts/start_arch_blender.py. Arch feet sit on the berm, just below the paved centerline.
 const ARCH_URL = '/models/start_arch.glb'
-const ARCH_LIFT = 0.25
+const ARCH_LIFT = 0.25 - RUT_DEPTH
 const ARCH_FLAGS = [
   { design: 0, lateral: -13, fwd: -3 },
   { design: 1, lateral: -13.4, fwd: -5.4 },
@@ -1021,14 +1204,19 @@ const ARCH_FLAGS = [
   { design: 1, lateral: 13.4, fwd: -5.4 },
   { design: 0, lateral: 13.8, fwd: -7.8 },
 ]
+// Poles shipped at 4.5 m. This lifts them beside the arch; the sail still clears the guy ropes.
+const ARCH_FLAG_SCALE = 1.6
+// Sail in the GLB: hoist at x = 0.03, free edge at 0.88. Same flat-XY layout as the US flag.
+const SAIL_X0 = 0.03
+const SAIL_W = 0.85
 
-// Keeps spectators out of the arch legs, guy ropes and flags.
-export function nearStartArch(x, z) {
+// Keeps spectators out of the arch legs, guy ropes and flags. `pad` grows the box.
+export function nearStartArch(x, z, pad = 0) {
   const dx = x - startPt.x
   const dz = z - startPt.z
   const fwd = dx * startPt.fx + dz * startPt.fz
   const lateral = dx * startPt.fz - dz * startPt.fx
-  return fwd > -9.5 && fwd < 6 && Math.abs(lateral) < 16.5
+  return fwd > -9.5 - pad && fwd < 6 + pad && Math.abs(lateral) < 16.5 + pad
 }
 
 function fixedBox(world, RAPIER, obj, half) {
@@ -1065,7 +1253,13 @@ function buildStartArch(world, scene, RAPIER) {
       if (o.material.map) o.material.map.anisotropy = 8
     })
     const flags = [0, 1, 2].map((i) => root.getObjectByName(`Flag_${i}`))
-    for (const flag of flags) flag.removeFromParent()
+    for (const flag of flags) {
+      flag.removeFromParent()
+      flag.scale.setScalar(ARCH_FLAG_SCALE)
+      flag.traverse((o) => {
+        if (o.isMesh && o.name.startsWith('FlagSail')) dressSail(o, SAIL_X0, SAIL_W)
+      })
+    }
 
     placeYaw(root, startPt.x, startPt.z, startPt.yaw, baseY, 0)
     scene.add(root)
@@ -1083,6 +1277,39 @@ function buildStartArch(world, scene, RAPIER) {
 }
 
 const BRIDGE_URL = '/models/stone_bridge.glb'
+
+// Left of the first turn: footprint matches the old dodecahedron placeholders. Visuals are the
+// Megascans boulder instances in flora.js (same texture); these half-extents are for colliders.
+export function firstTurnRockSpots() {
+  const placeholder = new THREE.DodecahedronGeometry(1)
+  placeholder.computeBoundingBox()
+  const pb = placeholder.boundingBox
+  const phx = (pb.max.x - pb.min.x) / 2
+  const phy = (pb.max.y - pb.min.y) / 2
+  const phz = (pb.max.z - pb.min.z) / 2
+  const spots = []
+  for (let i = 0; i < 10; i++) {
+    const specT = 0.06 + i * 0.012
+    const lateral = ROAD_HALF + 3 + (i % 5) * 0.45
+    const scale = 1.05 + (i % 4) * 0.22
+    const pose = pointAtT(specT)
+    const x = pose.x + pose.fz * lateral
+    const z = pose.z - pose.fx * lateral
+    spots.push({
+      x,
+      z,
+      width: 2 * phx * scale,
+      lift: 1,
+      rx: ((i % 3) - 1) * 0.18,
+      ry: i * 0.9,
+      rz: ((i % 2) * 2 - 1) * 0.12,
+      hx: phx * scale,
+      hy: phy * scale,
+      hz: phz * scale,
+    })
+  }
+  return spots
+}
 
 // Deck and parapets as boxes laid along the centerline, so the curved bridge holds cars
 // without waiting on the model (the headless AI test never loads it).
@@ -1117,11 +1344,12 @@ export function addBridgeCollider(world, RAPIER) {
 }
 
 export function buildWorld(world, scene, RAPIER) {
-  const { positions, colors, layers, uvs, indices } = groundGrid()
+  const { positions, colors, layers, uvs, road, indices } = groundGrid()
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   geometry.setAttribute('layers', new THREE.BufferAttribute(layers, 4))
+  geometry.setAttribute('road', new THREE.BufferAttribute(road, 4))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geometry.setIndex(new THREE.BufferAttribute(indices, 1))
   geometry.computeVertexNormals()
@@ -1133,16 +1361,6 @@ export function buildWorld(world, scene, RAPIER) {
 
   const sandstone = new THREE.MeshStandardMaterial({ color: 0x7a5a46, roughness: 0.96, metalness: 0 })
   buildStartArch(world, scene, RAPIER)
-
-  const marker = new THREE.BoxGeometry(0.32, 3.6, 0.32)
-  const lime = new THREE.MeshBasicMaterial({ color: 0xd6e04a })
-  for (const gate of GATES.slice(1)) {
-    for (const [x, z] of [[gate.ax, gate.az], [gate.bx, gate.bz]]) {
-      const post = new THREE.Mesh(marker, lime)
-      post.position.set(x, terrainHeight(x, z) + 1.8, z)
-      scene.add(post)
-    }
-  }
 
   let towerY = terrainHeight(0, 0)
   for (const [wide, tall] of [[2.2, 5.5], [1.5, 4.2], [0.9, 3.4], [0.45, 2.4]]) {
@@ -1168,33 +1386,16 @@ export function buildWorld(world, scene, RAPIER) {
     scene.add(root)
   })
 
-  const rock = new THREE.DodecahedronGeometry(1)
-  rock.computeBoundingBox()
-  const bb = rock.boundingBox
-  const bhx = (bb.max.x - bb.min.x) / 2
-  const bhy = (bb.max.y - bb.min.y) / 2
-  const bhz = (bb.max.z - bb.min.z) / 2
-  for (let i = 0; i < 10; i++) {
-    const specT = 0.06 + i * 0.012
-    const lateral = ROAD_HALF + 3 + (i % 5) * 0.45
-    const scale = 1.05 + (i % 4) * 0.22
-    const pose = pointAtT(specT)
-    const bx = pose.x + pose.fz * lateral
-    const bz = pose.z - pose.fx * lateral
-    const by = terrainHeight(bx, bz) + bhy * scale * 0.7
-    const mesh = new THREE.Mesh(rock, sandstone)
-    mesh.position.set(bx, by, bz)
-    mesh.scale.setScalar(scale)
-    mesh.rotation.set(((i % 3) - 1) * 0.18, i * 0.9, ((i % 2) * 2 - 1) * 0.12)
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    scene.add(mesh)
+  // Colliders only — meshes are Megascans instances in flora.js so they share one texture.
+  for (const p of firstTurnRockSpots()) {
+    const y = terrainHeight(p.x, p.z) + p.hy * 0.45
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(p.rx, p.ry, p.rz))
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
     world.createCollider(
-      RAPIER.ColliderDesc.cuboid(bhx * scale, bhy * scale, bhz * scale)
+      RAPIER.ColliderDesc.cuboid(p.hx, p.hy, p.hz)
         .setCollisionGroups(WORLD_GROUPS)
-        .setTranslation(bx, by, bz)
-        .setRotation({ x: mesh.quaternion.x, y: mesh.quaternion.y, z: mesh.quaternion.z, w: mesh.quaternion.w }),
+        .setTranslation(p.x, y, p.z)
+        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }),
       body,
     )
   }

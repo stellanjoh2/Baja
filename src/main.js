@@ -4,19 +4,28 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import { LensflareMesh, LensflareElement } from 'three/addons/objects/LensflareMesh.js'
 import RAPIER from '@dimforge/rapier3d-compat'
+import { addStartBarriers } from './barriers.js'
+import { addRoadBarriers } from './roadBarriers.js'
 import { createBalloons } from './balloons.js'
 import { createCrowd } from './crowd.js'
-import { createFlora } from './flora.js'
+import { createFlag } from './flag.js'
+import { createFoodTruck } from './foodTruck.js'
+import { createFlora, setPalmBrightness } from './flora.js'
 import { createLook } from './grade.js'
 import { createLighthouse } from './lighthouse.js'
+import { createSeagulls } from './seagulls.js'
+import { createVistas } from './vistas.js'
+import { createYacht } from './yacht.js'
+import { addVillas } from './villas.js'
+import { createDrone } from './drone.js'
 import { cineHeliPose, createHelicopter } from './helicopter.js'
 import { createTuner } from './tuner.js'
 import { createHud } from './hud.js'
 import { createJuice } from './juice.js'
 import { advanceProgress, createProgress, observe, resetProgress } from './ai.js'
-import { begin, countdownLabel, createRace, crossedGate, formatTime, onGate, startLights, tick } from './race.js'
+import { MAP_FAR, MAP_INTRO, begin, countdownLabel, createRace, crossedGate, formatTime, onGate, startLights, tick } from './race.js'
 import { PLAYER_SLOT, createRivals } from './rivals.js'
-import { buildWorld, CENTERLINE, GATES, gridPose, groundColorAt, isOffLimits, onPavement, respawnPose, roadPose, terrainHeight, TRACK_HALF } from './track.js'
+import { buildWorld, CENTERLINE, GATES, gridPose, groundColorAt, isOffLimits, onPavement, respawnPose, roadPose, setAsphaltSun, terrainHeight, TRACK_HALF } from './track.js'
 import { CORNERS, poseWheels, rigTruck, setTruckBrightness } from './truck.js'
 import { createWater } from './water.js'
 import { AIR, airControl, applyDrag, createNitro, createTruckBody, createVehicle, forEachShellContact, placeBody, stepNitro, SUSPENSION } from './vehicle.js'
@@ -42,6 +51,8 @@ function setPaused(next, hudFree = false) {
   document.body.classList.toggle('hud-free', paused && hudFree)
 }
 
+let toggleWireframe = null
+
 window.addEventListener('keydown', (event) => {
   keys.add(event.code)
   if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault()
@@ -54,6 +65,11 @@ window.addEventListener('keydown', (event) => {
       setPaused(entering, true)
       if (entering) armFreeCam?.()
     }
+    return
+  }
+  if (event.code === 'F4') {
+    event.preventDefault()
+    if (!event.repeat) toggleWireframe?.()
     return
   }
   if (event.code === 'Escape' && !event.repeat) {
@@ -130,18 +146,84 @@ function smooth01(t) {
   return u * u * (3 - 2 * u)
 }
 
+// Wide establish on the desert, then a low push-in on the player's flank. u is 0..1 inside the shot.
+function mapIntroShot(shot, u, truck) {
+  const t = smooth01(u)
+  const fx = Math.sin(truck.yaw)
+  const fz = Math.cos(truck.yaw)
+  const rx = fz
+  const rz = -fx
+  if (shot === 1) {
+    // High and wide, south of the grid, drifting in. Horizon stays high; the straight leads past pole.
+    const back = 58 - t * 10
+    const rise = 16 - t * 3.5
+    const side = 44 - t * 12
+    const lead = 16 - t * 5
+    return {
+      x: truck.x - fx * back + rx * side,
+      y: truck.y + rise,
+      z: truck.z - fz * back + rz * side,
+      lx: truck.x + fx * lead,
+      ly: truck.y + 3.4,
+      lz: truck.z + fz * lead,
+      fov: 42 - t * 4,
+      roll: 0.022 - t * 0.012,
+      tilt: 0.04 - t * 0.07,
+    }
+  }
+  // Low, just behind the rear wheel, looking up the flank. Starts wide and closes in on the truck.
+  const back = 8 - t * 4.6
+  const side = -6.8 + t * 2.4
+  const rise = 0.62 - t * 0.18
+  const lead = 1.7 - t * 1.15
+  return {
+    x: truck.x - fx * back + rx * side,
+    y: truck.y + rise,
+    z: truck.z - fz * back + rz * side,
+    lx: truck.x + fx * lead,
+    ly: truck.y + 1.25 + t * 0.15,
+    lz: truck.z + fz * lead,
+    fov: 48 - t * 12,
+    roll: 0.016 - t * 0.008,
+    tilt: -0.01 - t * 0.02,
+    clearance: 0.28,
+  }
+}
+
+function mapIntroBlend(intro) {
+  const far = intro > MAP_INTRO - MAP_FAR
+  return {
+    shot: far ? 1 : 2,
+    u: far
+      ? clamp((MAP_INTRO - intro) / MAP_FAR, 0, 1)
+      : clamp((MAP_INTRO - MAP_FAR - intro) / (MAP_INTRO - MAP_FAR), 0, 1),
+  }
+}
+
+function poleSubject(list) {
+  const pole = list.find((r) => r.slot === 0) || list[0]
+  if (!pole) return null
+  const p = pole.model.position
+  return { x: p.x, y: p.y, z: p.z, yaw: gridPose(0).yaw }
+}
+
+function cineClock(race) {
+  return race.intro > 0 ? MAP_INTRO - race.intro : MAP_INTRO + (5 - race.countdown)
+}
+
 // 5-4 = clear look at the broadcast heli, 3 = high push-in, 2 = rake into the player.
-function startCineShot(shot, u, pack, yaw, player) {
+function startCineShot(shot, u, pack, yaw, player, heliPos, cineTime = 0) {
   const t = smooth01(u)
   const fx = Math.sin(yaw)
   const fz = Math.cos(yaw)
   const rx = fz
   const rz = -fx
   if (shot === 5) {
-    const heli = cineHeliPose(5, u, pack, yaw)
-    const back = 12 - t * 1.2
-    const rise = 1.8 + t * 0.4
-    const side = -13 + t * 1.5
+    const heli = heliPos ?? cineHeliPose(5, u, pack, yaw, cineTime)
+    // Pulled back so the larger ship still fits, rotors included.
+    const back = 22 - t * 2
+    const rise = 3.4 + t * 0.5
+    const side = -22 + t * 2.5
     return {
       x: heli.x - fx * back + rx * side,
       y: heli.y + rise - 0.8,
@@ -151,10 +233,11 @@ function startCineShot(shot, u, pack, yaw, player) {
       lz: heli.z + fz * 2,
       fov: 34 - t * 1.5,
       roll: 0.03 - t * 0.02,
+      tilt: 0.035 - t * 0.07,
     }
   }
   if (shot === 4) {
-    const heli = cineHeliPose(4, u, pack, yaw)
+    const heli = heliPos ?? cineHeliPose(4, u, pack, yaw, cineTime)
     const back = 15 - t * 1.5
     const rise = 8 + t * 3
     const side = -10 + t * 5
@@ -167,6 +250,7 @@ function startCineShot(shot, u, pack, yaw, player) {
       lz: heli.z * (1 - t * 0.4) + (pack.z + fz * 2) * (t * 0.4),
       fov: 38 + t * 3,
       roll: 0.02 - t * 0.04,
+      tilt: -0.028 + t * 0.08,
     }
   }
   if (shot === 3) {
@@ -182,6 +266,7 @@ function startCineShot(shot, u, pack, yaw, player) {
       lz: pack.z + fz * 1.5,
       fov: 46 - t * 8,
       roll: -0.05 + t * 0.11,
+      tilt: 0.045 - t * 0.1,
     }
   }
   const back = 8 - t * 2.5
@@ -196,6 +281,7 @@ function startCineShot(shot, u, pack, yaw, player) {
     lz: player.z + fz * 0.8,
     fov: 40 - t * 7,
     roll: 0.07 - t * 0.13,
+    tilt: -0.03 + t * 0.08,
   }
 }
 
@@ -264,6 +350,39 @@ async function main() {
 
   const scene = new THREE.Scene()
   scene.fog = new THREE.Fog(0xd5c2a4, 90, 240)
+  // F4: force every mesh through one wire material so density reads clearly.
+  let wireframeOn = false
+  const wireMat = new THREE.MeshBasicMaterial({ color: 0x9dffb0, wireframe: true })
+  const wireHud = document.createElement('div')
+  wireHud.className = 'wire-hud'
+  document.body.append(wireHud)
+  function countWorldPolys(root) {
+    let tris = 0
+    let meshes = 0
+    root.traverseVisible((obj) => {
+      if (!obj.isMesh || !obj.geometry) return
+      const geo = obj.geometry
+      const pos = geo.attributes.position
+      if (!pos) return
+      const verts = geo.index ? geo.index.count : pos.count
+      const instances = obj.isInstancedMesh ? obj.count : 1
+      tris += (verts / 3) * instances
+      meshes++
+    })
+    return { tris: Math.round(tris), meshes }
+  }
+  function refreshWireHud() {
+    if (!wireframeOn) return
+    const { tris, meshes } = countWorldPolys(scene)
+    const draw = renderer.info.render.drawCalls
+    wireHud.textContent = `WIREFRAME  F4\n${tris.toLocaleString()} tris · ${meshes} meshes\n${draw} draw calls`
+  }
+  toggleWireframe = () => {
+    wireframeOn = !wireframeOn
+    scene.overrideMaterial = wireframeOn ? wireMat : null
+    wireHud.classList.toggle('is-on', wireframeOn)
+    refreshWireHud()
+  }
   const hdri = await new HDRLoader().loadAsync('/textures/hdri/aarfontein_sunrise_2k.hdr')
   hdri.mapping = THREE.EquirectangularReflectionMapping
   // scene.background skips fog — blend the HDRI into fog color toward the horizon.
@@ -278,7 +397,8 @@ async function main() {
   const skyDiffuse = upwardDiffuse(hdri)
   const water = createWater(scene)
 
-  const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 500)
+  // The ranges sit past the old clip, still short of where the fog hides them.
+  const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 900)
   camera.position.set(0, 5, -12)
   const hemi = new THREE.HemisphereLight()
   scene.add(hemi)
@@ -286,44 +406,65 @@ async function main() {
   sun.castShadow = true
   sun.shadow.mapSize.set(2560, 2560)
   sun.shadow.camera.near = 0.5
-  sun.shadow.camera.far = 112
-  sun.shadow.camera.left = -45
-  sun.shadow.camera.right = 45
-  sun.shadow.camera.top = 45
-  sun.shadow.camera.bottom = -45
+  sun.shadow.camera.far = 142
+  sun.shadow.camera.left = -65
+  sun.shadow.camera.right = 65
+  sun.shadow.camera.top = 65
+  sun.shadow.camera.bottom = -65
   sun.shadow.bias = -0.0004
   scene.add(sun, sun.target)
-  const SUN_DISTANCE = 45
+  const SUN_DISTANCE = 65
   const SUN_OFFSET = new THREE.Vector3()
   const SHADOW_TEXEL = (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x
   const sunViewInverse = new THREE.Matrix4()
   const sunView = new THREE.Matrix4()
-  // Brightest texel in aarfontein_sunrise (horizon disc).
-  const HDRI_SUN_DIR = new THREE.Vector3().setFromSphericalCoords(
-    1,
-    THREE.MathUtils.degToRad(90 - 0.18),
-    THREE.MathUtils.degToRad(53.83),
-  )
   const flareTex = new THREE.TextureLoader()
   const flare0 = flareTex.load('/textures/lensflare/lensflare0.png')
   const flare3 = flareTex.load('/textures/lensflare/lensflare3.png')
   flare0.colorSpace = THREE.SRGBColorSpace
   flare3.colorSpace = THREE.SRGBColorSpace
+  // LensflareMesh converts element.color to linear once, when it first draws, and keeps that object.
+  const flareColor = new THREE.Color(LOOK.flareColor)
+  const convertFlare = flareColor.convertSRGBToLinear.bind(flareColor)
+  flareColor.convertSRGBToLinear = () => {
+    flareColor.claimed = true
+    return convertFlare()
+  }
+  const paintFlare = (hex) => {
+    flareColor.set(hex)
+    if (flareColor.claimed) flareColor.convertSRGBToLinear()
+  }
   const lensflare = new LensflareMesh()
-  lensflare.addElement(new LensflareElement(flare0, 560, 0, new THREE.Color(LOOK.sunColor)))
-  lensflare.addElement(new LensflareElement(flare3, 60, 0.6))
-  lensflare.addElement(new LensflareElement(flare3, 70, 0.7))
-  lensflare.addElement(new LensflareElement(flare3, 120, 0.9))
-  lensflare.addElement(new LensflareElement(flare3, 70, 1.0))
+  const flareMain = new LensflareElement(flare0, LOOK.flareSize, 0, flareColor)
+  const flareGhost1 = new LensflareElement(flare3, LOOK.flareGhost1Size, LOOK.flareGhost1Dist)
+  const flareGhost2 = new LensflareElement(flare3, LOOK.flareGhost2Size, LOOK.flareGhost2Dist)
+  const flareGhost3 = new LensflareElement(flare3, LOOK.flareGhost3Size, LOOK.flareGhost3Dist)
+  const flareGhost4 = new LensflareElement(flare3, LOOK.flareGhost4Size, LOOK.flareGhost4Dist)
+  lensflare.addElement(flareMain)
+  lensflare.addElement(flareGhost1)
+  lensflare.addElement(flareGhost2)
+  lensflare.addElement(flareGhost3)
+  lensflare.addElement(flareGhost4)
   scene.add(lensflare)
 
   let grade = null
   let truckModel = null
   function applyLook(s) {
     if (truckModel) setTruckBrightness(truckModel, s.carBrightness)
+    setPalmBrightness(s.palmBrightness)
     renderer.toneMappingExposure = s.exposure
     sun.color.set(s.sunColor)
     sun.intensity = s.sunIntensity
+    flareMain.size = s.flareSize
+    paintFlare(s.flareColor)
+    flareGhost1.size = s.flareGhost1Size
+    flareGhost1.distance = s.flareGhost1Dist
+    flareGhost2.size = s.flareGhost2Size
+    flareGhost2.distance = s.flareGhost2Dist
+    flareGhost3.size = s.flareGhost3Size
+    flareGhost3.distance = s.flareGhost3Dist
+    flareGhost4.size = s.flareGhost4Size
+    flareGhost4.distance = s.flareGhost4Dist
     SUN_OFFSET.setFromSphericalCoords(
       SUN_DISTANCE,
       THREE.MathUtils.degToRad(90 - s.sunElevation),
@@ -332,6 +473,7 @@ async function main() {
     sunViewInverse.lookAt(SUN_OFFSET, new THREE.Vector3(), new THREE.Vector3(0, 1, 0))
     sunView.copy(sunViewInverse).invert()
     water.setSun(SUN_OFFSET, s.sunColor)
+    setAsphaltSun(SUN_OFFSET)
     hemi.color.set(s.skyColor)
     hemi.groundColor.set(s.groundColor)
     hemi.intensity = s.hemiIntensity
@@ -353,15 +495,25 @@ async function main() {
   applyLook(tuner.settings)
   grade = createLook(renderer, scene, camera, tuner.settings)
   buildWorld(world, scene, RAPIER)
+  addVillas(world, scene, RAPIER)
+  const startBarriers = addStartBarriers(world, scene, RAPIER)
+  addRoadBarriers(world, scene, RAPIER)
   const crowd = await createCrowd(scene)
   createFlora(scene, crowd.spots)
   const heli = await createHelicopter(scene)
+  const drone = await createDrone(scene)
   const balloons = await createBalloons(scene)
+  const seagulls = await createSeagulls(scene)
   createLighthouse(scene)
+  createVistas(scene)
+  createYacht(scene)
+  const flag = await createFlag(scene, world, RAPIER)
+  await createFoodTruck(scene, world, RAPIER)
   const armAudio = () => {
     juice.resume()
     crowd.resume()
     heli.resume()
+    seagulls.resume()
   }
   window.addEventListener('pointerdown', armAudio)
   window.addEventListener('keydown', armAudio)
@@ -383,7 +535,9 @@ async function main() {
   const BUMP_REARM = 0.25
   const preStepVel = truckBodies.map(() => ({ x: 0, y: 0, z: 0 }))
   const lastBump = new Map()
+  const lastObjectBump = new Map()
   let touchingPairs = new Set()
+  let touchingObjects = new Set()
   let bumpClock = 0
   const nitro = createNitro(1)
   const playerView = { isPlayer: true, progress: 0 }
@@ -399,7 +553,8 @@ async function main() {
   let airTime = 0
   let hasLanded = false
   let appliedSteer = 0
-  let shake = 0
+  // Chase-cam landing thump. y/pitch/roll are angles; velocity is the spring kick.
+  const landCam = { y: 0, yV: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0 }
   let landingImpact = 0
   let resetNote = ''
   let resetNoteUntil = 0
@@ -413,10 +568,12 @@ async function main() {
     lx: 0, ly: 1, lz: 0,
     fov: 42,
     roll: 0,
+    tilt: 0,
     vx: 0, vy: 0, vz: 0,
     lvx: 0, lvy: 0, lvz: 0,
     fovV: 0,
     rollV: 0,
+    tiltV: 0,
   }
   hud = createHud()
   function startRace() {
@@ -435,7 +592,9 @@ async function main() {
     cine.lvx = cine.lvy = cine.lvz = 0
     cine.fovV = 0
     cine.rollV = 0
+    cine.tiltV = 0
     heli.reset(playerProgress.value || 0)
+    drone.reset()
     juice.engineStart()
   }
   hud.onPlay(startRace)
@@ -445,6 +604,11 @@ async function main() {
     const next = !hud.isMuted()
     hud.setMuted(next)
     juice.setMuted(next)
+  })
+  hud.onMusic(() => {
+    const next = !hud.isMusicOn()
+    hud.setMusicOn(next)
+    juice.setMusicOn(next)
   })
   hud.onRestart(() => {
     race.phase = 'menu'
@@ -469,7 +633,7 @@ async function main() {
     rig.accel = 0
     rig.fwd = 0
     rig.g = 0
-    shake = 0
+    landCam.y = landCam.yV = landCam.pitch = landCam.pitchV = landCam.roll = landCam.rollV = 0
     landingImpact = 0
     cameraSnap = true
     captureState(prevPos, prevQuat, prevVel)
@@ -595,8 +759,13 @@ async function main() {
 
     if (hasLanded && leftGround && grounded > 0 && velocity.y < -2.5) {
       const hit = -velocity.y
-      shake = Math.max(shake, clamp(hit * 0.045, 0, 0.45))
       landingImpact = Math.max(landingImpact, hit)
+      // Harder landings dip the chase cam further. The spring returns it, overshooting once.
+      const intensity = clamp((hit - 2.5) / 12, 0, 1.25)
+      const rollSign = Math.abs(landCam.roll) + Math.abs(landCam.rollV) > 0.002
+        ? Math.sign(landCam.rollV || landCam.roll)
+        : (Math.random() < 0.5 ? -1 : 1)
+      kickCam(intensity, rollSign)
     }
     if (grounded > 0) hasLanded = true
 
@@ -620,7 +789,13 @@ async function main() {
         if (!crossedGate(before.x, before.z, pos.x, pos.z, GATES[i])) continue
         // HUD-free driving uses checkpoints without starting a timed race.
         if (race.phase === 'menu') race.lastGate = i
-        else if (onGate(race, i).finished) finishPlace = 1 + rivals.finishedCount()
+        else {
+          const gate = onGate(race, i)
+          if (gate.finished) {
+            finishPlace = 1 + rivals.finishedCount()
+            juice.startLine()
+          }
+        }
       }
     }
 
@@ -666,8 +841,59 @@ async function main() {
       const pa = truckBodies[i].translation()
       const pb = truckBodies[j].translation()
       juice.bump(closing, (pa.x + pb.x) / 2, (pa.z + pb.z) / 2, i === 0)
+      if (i === 0) {
+        const right = bodyRight()
+        const side = (pb.x - pa.x) * right.x + (pb.z - pa.z) * right.z
+        kickCam(clamp((closing - 1) / 8, 0, 1.25), Math.sign(side) || 1)
+      }
     })
     touchingPairs = touchingNow
+    detectObjectHits()
+  }
+
+  // Chase-cam thump shared by landings and hits. intensity is 0..1.25.
+  function kickCam(intensity, rollSign) {
+    if (!(intensity > 0)) return
+    landCam.yV = Math.max(-3.28125, landCam.yV - intensity * 2.109375)
+    landCam.pitchV = Math.min(1.328125, landCam.pitchV + intensity * 0.8125)
+    landCam.rollV = clamp(landCam.rollV + rollSign * intensity * 0.5625, -0.9375, 0.9375)
+  }
+
+  function bodyRight() {
+    const q = body.rotation()
+    return {
+      x: 1 - 2 * (q.y * q.y + q.z * q.z),
+      z: 2 * (q.x * q.z - q.w * q.y),
+    }
+  }
+
+  // Hull is the first collider. Shells only meet other trucks, so barriers,
+  // rocks and walls show up here. Ground contacts point up and are ignored.
+  function detectObjectHits() {
+    const hull = body.collider(0)
+    const pre = preStepVel[0]
+    const post = body.linvel()
+    const dvx = post.x - pre.x
+    const dvz = post.z - pre.z
+    const hitSpeed = Math.hypot(dvx, dvz)
+    const touchingNow = new Set()
+    let struck = false
+    world.contactPairsWith(hull, (other) => {
+      if (other.parent()?.handle === body.handle) return
+      const handle = other.handle
+      touchingNow.add(handle)
+      if (struck || touchingObjects.has(handle)) return
+      if (bumpClock - (lastObjectBump.get(handle) ?? -Infinity) < BUMP_REARM) return
+      world.contactPair(hull, other, (manifold) => {
+        if (struck || Math.abs(manifold.normal().y) > 0.55 || hitSpeed < 1.5) return
+        struck = true
+        lastObjectBump.set(handle, bumpClock)
+        const right = bodyRight()
+        const side = dvx * right.x + dvz * right.z
+        kickCam(clamp((hitSpeed - 1.5) / 8, 0, 1.25), Math.sign(side) || 1)
+      })
+    })
+    touchingObjects = touchingNow
   }
 
   // Physics runs at a fixed 60 Hz but the display may not, so visuals blend the
@@ -727,6 +953,7 @@ async function main() {
     } else {
       accumulator = 0
     }
+    startBarriers.sync()
     const alpha = clamp(accumulator * 60, 0, 1)
     syncVisuals(appliedSteer, alpha)
     rivals.sync(alpha, paused ? 0 : dt, juice)
@@ -750,6 +977,7 @@ async function main() {
       contact.paved = onPavement(contact.x, contact.y, contact.z)
       groundColorAt(contact.x, contact.z, contact.color)
     })
+    juice.rotorWash(paused ? 0 : dt, heli)
     juice.update(dt, {
       paused,
       wheels: tireContacts,
@@ -770,9 +998,10 @@ async function main() {
     hud.setSpeed(kmh)
     hud.setBars(suspension)
 
-    // Countdown intro: shots on 3/2, lock chase on 1 so GO feels like real play.
+    // Map intro, then countdown shots on 3/2. The last second eases into the chase cam.
     const counting = race.phase === 'countdown' && cine.armed
-    const cineShot = counting ? Math.max(1, Math.ceil(race.countdown)) : 0
+    const introBlend = counting && race.intro > 0 ? mapIntroBlend(race.intro) : null
+    const cineShot = counting && !introBlend ? Math.max(1, Math.ceil(race.countdown)) : 0
     if (counting && cineShot === 1 && cine.shot !== 1) {
       cine.shot = 1
       cameraSnap = true
@@ -783,7 +1012,9 @@ async function main() {
 
     {
       let pack = null
-      if (counting && cineShot >= 2) {
+      const pole = introBlend ? poleSubject(rivals.list) : null
+      if (pole) pack = pole
+      else if (counting && cineShot >= 2) {
         let px = model.position.x
         let py = model.position.y
         let pz = model.position.z
@@ -797,6 +1028,12 @@ async function main() {
         pack = { x: px / n, y: py / n, z: pz / n }
       }
       balloons.update(paused ? 0 : dt)
+      seagulls.update(paused ? 0 : dt, {
+        listenX: camera.position.x,
+        listenZ: camera.position.z,
+        silent: hud.isMuted(),
+      })
+      flag.update(paused ? 0 : dt)
       heli.update(dt, {
         paused,
         silent: hud.isMuted(),
@@ -807,8 +1044,9 @@ async function main() {
         carZ: model.position.z,
         listenX: camera.position.x,
         listenZ: camera.position.z,
-        cineShot,
-        cineU: cineShot ? clamp(cineShot - race.countdown, 0, 1) : 0,
+        cineShot: introBlend ? 5 : cineShot,
+        cineU: introBlend ? clamp(1 - race.intro / MAP_INTRO, 0, 1) : cineShot ? clamp(cineShot - race.countdown, 0, 1) : 0,
+        cineTime: cineClock(race),
         pack,
         yaw: Math.atan2(forward.x, forward.z),
       })
@@ -915,6 +1153,7 @@ async function main() {
         rig.avx = velocity.x
         rig.avy = velocity.y
         rig.avz = velocity.z
+        landCam.y = landCam.yV = landCam.pitch = landCam.pitchV = landCam.roll = landCam.rollV = 0
         cameraSnap = false
       } else {
         const yawErr = Math.atan2(Math.sin(targetYaw - rig.yaw), Math.cos(targetYaw - rig.yaw))
@@ -930,6 +1169,9 @@ async function main() {
         ;[rig.ax, rig.avx] = dampFollow(rig.ax, rig.avx, model.position.x, velocity.x, high ? 4.6 : 6.2, high ? 0.6 : 0.68, dt)
         ;[rig.ay, rig.avy] = dampFollow(rig.ay, rig.avy, model.position.y, velocity.y, high ? 3.3 : 4.6, high ? 0.54 : 0.62, dt)
         ;[rig.az, rig.avz] = dampFollow(rig.az, rig.avz, model.position.z, velocity.z, high ? 4.6 : 6.2, high ? 0.6 : 0.68, dt)
+        ;[landCam.y, landCam.yV] = damp(landCam.y, landCam.yV, 0, 11.2, 0.36, dt)
+        ;[landCam.pitch, landCam.pitchV] = damp(landCam.pitch, landCam.pitchV, 0, 11.2, 0.36, dt)
+        ;[landCam.roll, landCam.rollV] = damp(landCam.roll, landCam.rollV, 0, 11.2, 0.36, dt)
       }
 
       lookIdle = Math.min(2, lookIdle + dt)
@@ -950,16 +1192,15 @@ async function main() {
         rig.az - Math.cos(yaw) * trail + Math.sin(yaw) * side,
       )
       camera.position.copy(camIdeal)
-      if (shake > 0.002) {
-        camera.position.x += (Math.random() - 0.5) * shake
-        camera.position.y += (Math.random() - 0.5) * shake * 0.65
-        shake *= Math.exp(-6 * dt)
-      }
+      // Same angle on both cameras: the rig drops, nods down a little, then springs back up.
+      const thump = landCam.y * rig.dist
+      camera.position.y += thump
 
       const lookAhead = rig.ahead * (1 - orbit)
+      const viewRoll = rig.roll + landCam.roll
       look.set(
         model.position.x + Math.sin(rig.yaw) * lookAhead,
-        model.position.y + (high ? 0.2 : 1.1),
+        model.position.y + (high ? 0.2 : 1.1) + thump - landCam.pitch * rig.dist,
         model.position.z + Math.cos(rig.yaw) * lookAhead,
       )
       camera.up.set(0, 1, 0)
@@ -969,7 +1210,7 @@ async function main() {
         tmpB.set(0, 1, 0).cross(tmpA)
         if (tmpB.lengthSq() > 1e-6) {
           tmpB.normalize()
-          up.crossVectors(tmpA, tmpB).multiplyScalar(Math.cos(rig.roll)).addScaledVector(tmpB, Math.sin(rig.roll))
+          up.crossVectors(tmpA, tmpB).multiplyScalar(Math.cos(viewRoll)).addScaledVector(tmpB, Math.sin(viewRoll))
           camera.up.copy(up)
         }
       }
@@ -977,7 +1218,22 @@ async function main() {
       camera.fov = rig.fov
       camera.updateProjectionMatrix()
 
-      if (counting && cineShot >= 2) {
+      // Last second only: a short dolly-in that has finished by GO, so the race starts on the real chase cam.
+      if (counting && cineShot === 1) {
+        const pull = smooth01(clamp(race.countdown, 0, 1))
+        if (pull > 0.001) {
+          tmpA.subVectors(camera.position, look)
+          const len = tmpA.length()
+          if (len > 0.25) {
+            camera.position.copy(look).addScaledVector(tmpA, 1 + (rig.dist * 0.13 * pull) / len)
+            camera.lookAt(look)
+            camera.fov = rig.fov + pull * 3.4
+            camera.updateProjectionMatrix()
+          }
+        }
+      }
+
+      if (introBlend || (counting && cineShot >= 2)) {
         let px = model.position.x
         let py = model.position.y
         let pz = model.position.z
@@ -989,11 +1245,21 @@ async function main() {
           n++
         }
         const pack = { x: px / n, y: py / n, z: pz / n }
-        const u = clamp(cineShot - race.countdown, 0, 1)
-        const target = startCineShot(cineShot, u, pack, targetYaw, model.position)
-        const floorY = terrainHeight(target.x, target.z) + 3.2
+        const pole = introBlend ? poleSubject(rivals.list) : null
+        const u = introBlend ? introBlend.u : clamp(cineShot - race.countdown, 0, 1)
+        const shotId = introBlend ? 10 + introBlend.shot : cineShot
+        const subject = !introBlend
+          ? null
+          : introBlend.shot === 2
+            ? { x: model.position.x, y: model.position.y, z: model.position.z, yaw: gridPose(PLAYER_SLOT).yaw }
+            : pole
+        const target = subject
+          ? mapIntroShot(introBlend.shot, u, subject)
+          : startCineShot(cineShot, u, pack, targetYaw, model.position, heli.root.position, cineClock(race))
+        const clearance = target.clearance ?? 3.2
+        const floorY = terrainHeight(target.x, target.z) + clearance
         target.y = Math.max(target.y, floorY)
-        if (cine.shot !== cineShot) {
+        if (cine.shot !== shotId) {
           cine.x = target.x
           cine.y = target.y
           cine.z = target.z
@@ -1002,22 +1268,27 @@ async function main() {
           cine.lz = target.lz
           cine.fov = target.fov
           cine.roll = target.roll
+          cine.tilt = target.tilt
           cine.vx = cine.vy = cine.vz = 0
           cine.lvx = cine.lvy = cine.lvz = 0
           cine.fovV = 0
           cine.rollV = 0
-          cine.shot = cineShot
+          cine.tiltV = 0
+          cine.shot = shotId
         } else {
-          ;[cine.x, cine.vx] = damp(cine.x, cine.vx, target.x, 5.2, 0.92, dt)
-          ;[cine.y, cine.vy] = damp(cine.y, cine.vy, target.y, 5.2, 0.92, dt)
-          ;[cine.z, cine.vz] = damp(cine.z, cine.vz, target.z, 5.2, 0.92, dt)
-          ;[cine.lx, cine.lvx] = damp(cine.lx, cine.lvx, target.lx, 5.8, 0.9, dt)
-          ;[cine.ly, cine.lvy] = damp(cine.ly, cine.lvy, target.ly, 5.8, 0.9, dt)
-          ;[cine.lz, cine.lvz] = damp(cine.lz, cine.lvz, target.lz, 5.8, 0.9, dt)
-          ;[cine.fov, cine.fovV] = damp(cine.fov, cine.fovV, target.fov, 4.4, 0.9, dt)
-          ;[cine.roll, cine.rollV] = damp(cine.roll, cine.rollV, target.roll, 3.6, 0.95, dt)
+          const glide = introBlend ? 4.2 : 5.2
+          const lookGlide = introBlend ? 4.4 : 5.8
+          ;[cine.x, cine.vx] = damp(cine.x, cine.vx, target.x, glide, 0.92, dt)
+          ;[cine.y, cine.vy] = damp(cine.y, cine.vy, target.y, glide, 0.92, dt)
+          ;[cine.z, cine.vz] = damp(cine.z, cine.vz, target.z, glide, 0.92, dt)
+          ;[cine.lx, cine.lvx] = damp(cine.lx, cine.lvx, target.lx, lookGlide, 0.9, dt)
+          ;[cine.ly, cine.lvy] = damp(cine.ly, cine.lvy, target.ly, lookGlide, 0.9, dt)
+          ;[cine.lz, cine.lvz] = damp(cine.lz, cine.lvz, target.lz, lookGlide, 0.9, dt)
+          ;[cine.fov, cine.fovV] = damp(cine.fov, cine.fovV, target.fov, introBlend ? 3.2 : 4.4, 0.9, dt)
+          ;[cine.roll, cine.rollV] = damp(cine.roll, cine.rollV, target.roll, introBlend ? 2.8 : 3.6, 0.95, dt)
+          ;[cine.tilt, cine.tiltV] = damp(cine.tilt, cine.tiltV, target.tilt, introBlend ? 2.6 : 4.6, 0.95, dt)
         }
-        cine.y = Math.max(cine.y, terrainHeight(cine.x, cine.z) + 3.2)
+        cine.y = Math.max(cine.y, terrainHeight(cine.x, cine.z) + clearance)
         camera.position.set(cine.x, cine.y, cine.z)
         look.set(cine.lx, cine.ly, cine.lz)
         camera.up.set(0, 1, 0)
@@ -1032,10 +1303,23 @@ async function main() {
           }
         }
         camera.lookAt(look)
+        camera.rotateX(cine.tilt)
         camera.fov = cine.fov
         camera.updateProjectionMatrix()
       }
     }
+
+    drone.update(dt, {
+      paused,
+      live: (race.phase === 'racing' || race.phase === 'finished') && !counting,
+      carX: model.position.x,
+      carY: model.position.y,
+      carZ: model.position.z,
+      velX: velocity.x,
+      velY: velocity.y,
+      velZ: velocity.z,
+      yaw: Math.atan2(forward.x, forward.z),
+    })
 
     // Moving the shadow camera by less than a texel makes every shadow edge crawl.
     tmpA.copy(model.position).applyMatrix4(sunView)
@@ -1044,8 +1328,8 @@ async function main() {
     tmpA.applyMatrix4(sunViewInverse)
     sun.target.position.copy(tmpA)
     sun.position.copy(tmpA).add(SUN_OFFSET)
-    // Keep the flare locked to the HDRI sun disc (far along that sky direction).
-    lensflare.position.copy(camera.position).addScaledVector(HDRI_SUN_DIR, 400)
+    // Same direction as the sun light, far enough that it sits on the sky.
+    lensflare.position.copy(camera.position).addScaledVector(SUN_OFFSET, 400 / SUN_DISTANCE)
 
     const pad = latestInput.padName ? `Controller: ${latestInput.padName}` : 'No controller — click the page, then press a button'
     const air = grounded === 0 ? 'In the air' : `${grounded}/4 wheels down`
@@ -1056,7 +1340,10 @@ async function main() {
     const startLabel = countdownLabel(race)
     if (startLabel !== lastStartLabel) {
       if (startLabel) juice.beep(startLabel === 'GO')
-      if (startLabel === 'GO') juice.startMusic()
+      if (startLabel === 'GO') {
+        juice.startMusic()
+        juice.startLine()
+      }
       lastStartLabel = startLabel
     }
     hud.setRace({
@@ -1084,6 +1371,7 @@ async function main() {
       hud.setStatus(error.message || String(error))
       return
     }
+    refreshWireHud()
     requestAnimationFrame(frame)
   }
 

@@ -1,7 +1,9 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { attribute, clamp, cos, float, floor, fract, int, ivec2, mix, mod, select, sin, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
-import { nearestOnTrack, nearStartArch, pointAtS, pointAtT, terrainHeight, WATER_LEVEL } from './track.js'
+import { CROWD_BEHIND } from './barriers.js'
+import { foodTruckGuests } from './foodTruck.js'
+import { BRIDGE_S, nearestOnTrack, nearStartArch, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL, WING_END } from './track.js'
 
 const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
 const CHEER_URLS = ['/sounds/crowd-cheer.wav', '/sounds/crowd-cheer-2.wav']
@@ -23,6 +25,12 @@ const OUCH_HEAR_DIST = 60
 // Plowing through a crowd hits many people in one step; cap the yelps so they don't stack into noise.
 const OUCH_MAX_VOICES = 3
 const OUCH_GAP = 0.09
+// Body thud under the yelps. Its own gap so plowing a crowd stays one impact, not a drum roll.
+const THUMP_URL = '/sounds/crowd-thump.wav'
+const THUMP_LEVEL = 1.05
+const THUMP_HEAR_DIST = 60
+const THUMP_MAX_VOICES = 2
+const THUMP_GAP = 0.14
 // Camera flashes from spectators as a truck passes. Rate is flashes per second for a whole
 // cluster with the truck on top of it at FLASH_FULL_SPEED; it thins out with distance and pace.
 const FLASH_URL = '/sounds/camera-flash.wav'
@@ -63,8 +71,8 @@ const PALETTE_BRIGHTNESS = 0.75
 
 // Spectator spots: t along the lap, side (+1 right of travel), people, meters along the road, rows deep.
 const SPOTS = [
-  { t: 0.0, side: -1, count: 110, spread: 46, depth: 9 },
-  { t: 0.0, side: 1, count: 110, spread: 46, depth: 9 },
+  { t: 0.0, side: -1, count: 110, spread: 46, depth: 9, lip: CROWD_BEHIND },
+  { t: 0.0, side: 1, count: 110, spread: 46, depth: 9, lip: CROWD_BEHIND },
   { t: 0.06, side: 1, count: 45, spread: 24, depth: 6 },
   { t: 0.11, side: -1, count: 70, spread: 30, depth: 8 },
   { t: 0.2, side: 1, count: 50, spread: 26, depth: 7 },
@@ -84,6 +92,26 @@ const SPOTS = [
 const MIN_ROW = 8.5
 const FRONT_ROW = 13
 const SPACING = 0.62
+// Open fringe stands on the dirt, about 2 m deep, so the front is a ragged band
+// instead of one file. The inner edge is ~2 m onto the road from the old 6.4 m lip
+// (the strip edge is 5.75 m). The start uses its own lip, behind the barriers.
+const EDGE = 4.4
+const DANGER_LINE = 6.55
+const CLOSE_SHARE = 0.34
+// Meters of retreat: longest for whoever is furthest onto the road. Kept to 1–2 m.
+const RETREAT_EDGE = 2
+const RETREAT_LINE = 1
+// Inside APPROACH they start back; past RELEASE they creep toward the road again.
+// A truck slower than CRAWL is parked (the grid), not closing in, so it does not flinch them.
+const APPROACH = 18
+const RELEASE = 26
+const CRAWL = 3
+const STEP_RATE = 5.2
+const RETURN_RATE = 1.7
+// Spectators face the player inside LOOK_NEAR and settle back to the road by LOOK_FAR.
+const LOOK_NEAR = 28
+const LOOK_FAR = 52
+const LOOK_RATE = 4.2
 // Unscaled hip height, the tumble pivot; a person's box is HIP tall either side of it.
 const HIP = 0.8
 const PERSON_HALF = 0.3
@@ -298,6 +326,42 @@ function crowdMaterial(baked, time) {
   return material
 }
 
+// Front-row step, or null when backing up would drop them off a lip or into the arch.
+// `edge`/`danger` are the stand band on the open dirt. Crowds behind the barriers never call this.
+function shyStep(x, y, z, seat, rand, edge, danger) {
+  if (seat.dist >= danger || seat.dist < edge - 0.15) return null
+  const outX = (x - seat.x) / seat.dist
+  const outZ = (z - seat.z) / seat.dist
+  const span = danger - edge
+  const closeness = span > 0.05 ? Math.min(1, (danger - seat.dist) / span) : 1
+  let retreat = RETREAT_LINE + (RETREAT_EDGE - RETREAT_LINE) * closeness + (rand() - 0.5) * 0.2
+  retreat = Math.min(RETREAT_EDGE, Math.max(RETREAT_LINE, retreat))
+  for (let i = 0; i < 3; i++) {
+    const farX = x + outX * retreat
+    const farZ = z + outZ * retreat
+    if (nearStartArch(farX, farZ)) return null
+    const farY = terrainHeight(farX, farZ) - 0.04
+    if (farY > y - 0.85 && farY < y + 1.3) {
+      // The lip flinches first; the back of the fringe follows a beat later.
+      const delay = (1 - closeness) * 0.1 + rand() * 0.1
+      return { outX, outZ, retreat, farY, delay }
+    }
+    retreat = Math.max(RETREAT_LINE, retreat - 0.35)
+  }
+  return null
+}
+
+function angDelta(from, to) {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from))
+}
+
+// Deck and wing walls. Approaches on either side are fine.
+function onBridge(s) {
+  let ds = Math.abs(s - BRIDGE_S)
+  if (ds > TRACK_LENGTH / 2) ds = TRACK_LENGTH - ds
+  return ds < WING_END
+}
+
 function placeSpot(spot, rand) {
   const center = pointAtT(spot.t)
   const people = []
@@ -312,23 +376,42 @@ function placeSpot(spot, rand) {
     return false
   }
   const maxRow = FRONT_ROW + spot.depth + 18
+  const closeGoal = Math.round(spot.count * CLOSE_SHARE)
+  // The start stands behind the barriers, so that crowd stays put. Open sections step aside.
+  const sheltered = spot.lip != null
+  let close = 0
   // Extra tries: ridge/view filters reject bank bottoms and bowls.
-  for (let tries = 0; tries < spot.count * 16 && people.length < spot.count; tries++) {
+  // The first stretch only accepts the lip fringe; after that the berm fills as before.
+  const fringeTries = spot.count * 8
+  for (let tries = 0; tries < spot.count * 20 && people.length < spot.count; tries++) {
+    const bold = close < closeGoal && tries < fringeTries
     const along = (rand() - 0.5) * spot.spread
     const p = pointAtS(center.s + along)
+    if (onBridge(p.s)) continue
     const roadY = terrainHeight(p.x, p.z)
-    // Denser near the berm; climb outward when that seat sits below the racing line.
-    let latAbs = MIN_ROW + (maxRow - MIN_ROW) * rand() ** 1.55
+    // Denser near the road, but the front is a band with a sideways wobble, not a ruled line.
+    // The start lip sits behind the barriers. Everywhere else the fringe is up on the dirt.
+    const edge = spot.lip ?? EDGE
+    const danger = edge + (DANGER_LINE - EDGE)
+    let latAbs = bold
+      ? edge + (danger - edge) * (0.08 + 0.92 * rand() ** 1.12)
+      : MIN_ROW + (maxRow - MIN_ROW) * rand() ** 1.4
+    latAbs += (rand() - 0.5) * (bold ? 0.95 : 1.35)
+    if (bold) latAbs = Math.min(danger - 0.08, Math.max(edge + 0.05, latAbs))
+    else if (latAbs < MIN_ROW - 0.15) latAbs = MIN_ROW - 0.15 + rand() * 0.9
+    const minStand = bold ? edge - 0.2 : MIN_ROW - 0.7
     let x = 0
     let z = 0
     let y = 0
+    let seat = null
     let seated = false
     for (let climb = 0; climb < 12; climb++) {
       const lateral = latAbs * spot.side
       x = p.x + p.fz * lateral
       z = p.z - p.fx * lateral
       if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) break
-      if (nearestOnTrack(x, z).dist < MIN_ROW - 0.3 || nearStartArch(x, z)) {
+      seat = nearestOnTrack(x, z)
+      if (seat.dist < minStand || nearStartArch(x, z)) {
         latAbs += 1.2
         continue
       }
@@ -372,11 +455,16 @@ function placeSpot(spot, rand) {
       seated = true
       break
     }
-    if (!seated || crowded(x, z)) continue
+    if (!seated || crowded(x, z) || onBridge(seat.s)) continue
+    const homeY = y - 0.04
+    const step = bold && !sheltered ? shyStep(x, homeY, z, seat, rand, edge, danger) : null
+    // A lip try that climbed into the safe rows is not the fringe. Leave the slot open.
+    if (bold && !sheltered && !step) continue
     taken.add(cellOf(x, z))
+    if (bold) close++
     // Face the road, loosely.
     const yaw = Math.atan2(-p.fz * spot.side, p.fx * spot.side) + (rand() - 0.5) * 1.1
-    people.push({ x, y: y - 0.04, z, yaw })
+    people.push(step ? { x, y: homeY, z, yaw, ...step } : { x, y: homeY, z, yaw })
   }
   return { center, people }
 }
@@ -414,8 +502,9 @@ function clusterGeometry(base, people, data) {
 
   const box = new THREE.Box3()
   for (const person of people) box.expandByPoint(new THREE.Vector3(person.x, person.y, person.z))
-  box.min.addScalar(-1.5)
-  box.max.addScalar(1.5)
+  // The lip fringe steps back up to 2 m, so the cull box has to cover that plus the body.
+  box.min.addScalar(-3.5)
+  box.max.addScalar(3.5)
   box.max.y += 2
   geometry.boundingBox = box
   geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
@@ -454,14 +543,18 @@ async function createCheer(clusters) {
   let click = null
   let clickVoices = 0
   let lastClick = -Infinity
+  let thud = null
+  let thumpVoices = 0
+  let lastThump = -Infinity
   const load = (url) =>
     fetch(url)
       .then((res) => (res.ok ? res.arrayBuffer() : null))
       .catch(() => null)
-  const [raws, ouchRaws, clickRaw] = await Promise.all([
+  const [raws, ouchRaws, clickRaw, thumpRaw] = await Promise.all([
     Promise.all(CHEER_URLS.map(load)),
     Promise.all(OUCH_URLS.map(load)),
     load(FLASH_URL),
+    load(THUMP_URL),
   ])
   if (raws.every((raw) => !raw)) failed = true
 
@@ -481,6 +574,7 @@ async function createCheer(clusters) {
         )
         ouches = decoded.filter(Boolean)
         click = clickRaw ? await ctx.decodeAudioData(clickRaw.slice(0)).catch(() => null) : null
+        thud = thumpRaw ? await ctx.decodeAudioData(thumpRaw.slice(0)).catch(() => null) : null
       }
       gains = []
       for (const buffer of buffers) {
@@ -538,6 +632,30 @@ async function createCheer(clusters) {
         voices++
         source.onended = () => {
           voices--
+          gain.disconnect()
+        }
+        source.start()
+      } catch (err) {}
+    },
+    thump(x, z) {
+      if (!ctx || muted || !thud || thumpVoices >= THUMP_MAX_VOICES) return
+      const now = ctx.currentTime
+      if (now - lastThump < THUMP_GAP) return
+      const d = Math.hypot(x - listenerX, z - listenerZ)
+      if (d >= THUMP_HEAR_DIST) return
+      const fade = 1 - d / THUMP_HEAR_DIST
+      lastThump = now
+      try {
+        const source = ctx.createBufferSource()
+        source.buffer = thud
+        source.playbackRate.value = 0.94 + Math.random() * 0.1
+        const gain = ctx.createGain()
+        gain.gain.value = THUMP_LEVEL * fade * fade * (0.85 + Math.random() * 0.15)
+        source.connect(gain)
+        gain.connect(ctx.destination)
+        thumpVoices++
+        source.onended = () => {
+          thumpVoices--
           gain.disconnect()
         }
         source.start()
@@ -690,9 +808,8 @@ export async function createCrowd(scene) {
   let bodies = []
   let total = 0
   const spots = []
-  for (const spot of SPOTS) {
-    const { people } = placeSpot(spot, rand)
-    if (people.length === 0) continue
+  const addCluster = (people) => {
+    if (people.length === 0) return
     for (const p of people) spots.push({ x: p.x, z: p.z })
     const data = fillInstances(people, baked.clips, rand)
     const geometry = clusterGeometry(baked.geometry, people, data)
@@ -700,7 +817,23 @@ export async function createCrowd(scene) {
     mesh.castShadow = true
     mesh.receiveShadow = true
     scene.add(mesh)
-    const cluster = { mesh, data, buffer: geometry.attributes.crowdPose.data, airborne: 0 }
+    const cx = people.reduce((sum, p) => sum + p.x, 0) / people.length
+    const cz = people.reduce((sum, p) => sum + p.z, 0) / people.length
+    let radius = 0
+    for (const p of people) radius = Math.max(radius, Math.hypot(p.x - cx, p.z - cz))
+    const cluster = {
+      mesh,
+      data,
+      buffer: geometry.attributes.crowdPose.data,
+      airborne: 0,
+      shy: [],
+      moving: 0,
+      looking: 0,
+      x: cx,
+      z: cz,
+      reach: radius + RELEASE,
+      lookReach: radius + LOOK_FAR,
+    }
     const members = []
     people.forEach((p, i) => {
       const person = {
@@ -708,22 +841,30 @@ export async function createCrowd(scene) {
         cluster,
         o: i * STRIDE,
         scale: data[i * STRIDE + LOOK],
+        face: p.yaw,
         px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0, spin: 0, tilt: 0, tumble: 0, down: 0,
+      }
+      if (p.retreat) {
+        person.homeX = p.x
+        person.homeY = p.y
+        person.homeZ = p.z
+        person.back = 0
+        person.seen = 0
+        cluster.shy.push(person)
       }
       const key = hitKey(p.x, p.z)
       if (!grid.has(key)) grid.set(key, [])
       grid.get(key).push(person)
       members.push(person)
     })
-    clusters.push({
-      x: people.reduce((sum, p) => sum + p.x, 0) / people.length,
-      z: people.reduce((sum, p) => sum + p.z, 0) / people.length,
-      size: people.length,
-      cheer: clusters.length % CHEER_URLS.length,
-      people: members,
-    })
+    cluster.size = people.length
+    cluster.cheer = clusters.length % CHEER_URLS.length
+    cluster.people = members
+    clusters.push(cluster)
     total += people.length
   }
+  for (const spot of SPOTS) addCluster(placeSpot(spot, rand).people)
+  addCluster(foodTruckGuests())
   const cheer = await createCheer(clusters)
   const flashes = createFlashes(scene)
   let lastX = null
@@ -790,7 +931,7 @@ export async function createCrowd(scene) {
     person.vx = v.x * carry + (dx / len) * kick
     person.vz = v.z * carry + (dz / len) * kick
     person.vy = 2 + speed * (0.2 + Math.random() * 0.2)
-    person.heading = person.yaw
+    person.heading = person.face
     person.spin = (Math.random() - 0.5) * (4 + speed * 0.4)
     person.tilt = 0
     person.tumble = (Math.random() < 0.5 ? -1 : 1) * (3 + speed * 0.35)
@@ -868,7 +1009,10 @@ export async function createCrowd(scene) {
       person.vz = pointVel.z + tz + normal.z * bounced
       person.spin = person.spin * 0.9 + (Math.random() - 0.5) * -vn * 0.8
       person.tumble = person.tumble * 0.9 + (Math.random() - 0.5) * -vn * 1.2
-      if (-vn > BODY_OUCH_SPEED) cheer.ouch(person.px, person.pz)
+      if (-vn > BODY_OUCH_SPEED) {
+        cheer.ouch(person.px, person.pz)
+        cheer.thump(person.px, person.pz)
+      }
     }
   }
 
@@ -906,6 +1050,113 @@ export async function createCrowd(scene) {
     write(person, person.px, person.py, person.pz, person.heading, person.tilt)
   }
 
+  // Lip crowds ease 1–2 m back as a truck closes in, then creep forward once it has passed.
+  // Threat is measured from where they stand, so stepping away does not cancel the flinch.
+  const truckXZ = []
+  function giveWay(dt) {
+    if (bodies.length === 0) return
+    truckXZ.length = 0
+    let rolling = false
+    for (const truck of bodies) {
+      const t = truck.translation()
+      const v = truck.linvel()
+      const speed = Math.hypot(v.x, v.z)
+      if (speed >= CRAWL) rolling = true
+      truckXZ.push(t.x, t.z, speed)
+    }
+    if (!rolling && clusters.every((c) => c.moving === 0)) return
+    for (const cluster of clusters) {
+      if (cluster.shy.length === 0) continue
+      let near = cluster.moving > 0
+      if (!near) {
+        for (let i = 0; i < truckXZ.length; i += 3) {
+          if (truckXZ[i + 2] < CRAWL) continue
+          if (Math.hypot(cluster.x - truckXZ[i], cluster.z - truckXZ[i + 1]) < cluster.reach) {
+            near = true
+            break
+          }
+        }
+      }
+      if (!near) continue
+      let moving = 0
+      let moved = false
+      for (const person of cluster.shy) {
+        if (flying.has(person)) {
+          if (person.back > 0.02) moving++
+          continue
+        }
+        let approach = Infinity
+        let beside = Infinity
+        for (let i = 0; i < truckXZ.length; i += 3) {
+          const d = Math.hypot(person.homeX - truckXZ[i], person.homeZ - truckXZ[i + 1])
+          if (truckXZ[i + 2] >= CRAWL) {
+            if (d < approach) approach = d
+          } else if (d < beside) beside = d
+        }
+        // A car that slows beside them keeps them back; a parked car never starts it.
+        const holding = person.back > 0.05 || person.seen > person.delay
+        const threat = Math.min(approach, holding ? beside : Infinity)
+        if (threat < APPROACH) person.seen = Math.min(person.seen + dt, person.delay + 0.4)
+        else if (threat > RELEASE) person.seen = 0
+        const want = person.seen > person.delay ? person.retreat : 0
+        const rate = want > person.back ? STEP_RATE : RETURN_RATE
+        let next = person.back + (want - person.back) * (1 - Math.exp(-rate * dt))
+        if (Math.abs(want - next) < 0.02) next = want
+        if (Math.abs(next - person.back) >= 1e-4) {
+          person.back = next
+          const x = person.homeX + person.outX * person.back
+          const z = person.homeZ + person.outZ * person.back
+          const y = person.homeY + (person.farY - person.homeY) * (person.back / person.retreat)
+          person.x = x
+          person.y = y
+          person.z = z
+          cluster.data[person.o + POSE] = x
+          cluster.data[person.o + POSE + 1] = y
+          cluster.data[person.o + POSE + 2] = z
+          moved = true
+        }
+        if (person.back > 0.02 || person.seen > 0) moving++
+      }
+      cluster.moving = moving
+      if (moved) cluster.buffer.needsUpdate = true
+    }
+  }
+
+  // Whole body, since a person is one baked mesh. Eases back to the road-facing yaw once the car leaves.
+  function watch(dt, carX, carZ) {
+    for (const cluster of clusters) {
+      let near = cluster.looking > 0
+      if (!near && Math.hypot(cluster.x - carX, cluster.z - carZ) < cluster.lookReach) near = true
+      if (!near) continue
+      let looking = 0
+      let moved = false
+      for (const person of cluster.people) {
+        if (flying.has(person)) {
+          if (Math.abs(angDelta(person.face, person.yaw)) > 0.05) looking++
+          continue
+        }
+        const dx = carX - person.x
+        const dz = carZ - person.z
+        const d = Math.hypot(dx, dz)
+        let target = person.yaw
+        if (d < LOOK_FAR && d > 0.25) {
+          const aim = Math.atan2(dx, dz)
+          const w = d <= LOOK_NEAR ? 1 : (LOOK_FAR - d) / (LOOK_FAR - LOOK_NEAR)
+          target = person.yaw + angDelta(person.yaw, aim) * w
+        }
+        let next = person.face + angDelta(person.face, target) * (1 - Math.exp(-LOOK_RATE * dt))
+        if (Math.abs(angDelta(next, target)) < 0.02) next = target
+        if (Math.abs(angDelta(next, person.yaw)) > 0.05) looking++
+        if (Math.abs(angDelta(person.face, next)) < 1e-3) continue
+        person.face = next
+        cluster.data[person.o + POSE + 3] = next
+        moved = true
+      }
+      cluster.looking = looking
+      if (moved) cluster.buffer.needsUpdate = true
+    }
+  }
+
   return {
     count: total,
     spots,
@@ -938,6 +1189,7 @@ export async function createCrowd(scene) {
               v ??= truck.linvel()
               launch(person, truckCenter, v, truck)
               cheer.ouch(person.x, person.z)
+              cheer.thump(person.x, person.z)
             }
           }
         }
@@ -947,6 +1199,7 @@ export async function createCrowd(scene) {
       time.value += dt
       cheer.update(x, z, silent)
       if (dt === 0) return
+      giveWay(dt)
       shoot(dt, x, z)
       flashes.update(dt)
       if (flying.size > 0) poseTrucks()
@@ -955,6 +1208,7 @@ export async function createCrowd(scene) {
         if (person.down > DOWN_TIME) land(person)
         else fly(person, dt)
       }
+      watch(dt, x, z)
     },
   }
 }
