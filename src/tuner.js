@@ -1,7 +1,7 @@
 import { TONE_MAPPINGS } from './grade.js'
 import { LOOK } from './look.js'
 
-const STORAGE_KEY = 'mad-cup-look-v2'
+const STORAGE_KEY = 'mad-cup-look-v4'
 
 const SECTIONS = [
   ['Exposure', [
@@ -40,6 +40,7 @@ const SECTIONS = [
   ['Atmosphere', [
     ['background', 'Sky'],
     ['fogColor', 'Fog color'],
+    ['fogOpacity', 'Opacity', 0, 1, 0.01],
     ['fogNear', 'Fog start', 0, 400, 1],
     ['fogFar', 'Fog end', 10, 600, 1],
   ]],

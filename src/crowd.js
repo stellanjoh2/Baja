@@ -3,7 +3,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { attribute, clamp, cos, float, floor, fract, int, ivec2, mix, mod, select, sin, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
 import { CROWD_BEHIND } from './barriers.js'
 import { foodTruckGuests } from './foodTruck.js'
-import { BRIDGE_S, nearestOnTrack, nearStartArch, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL, WING_END } from './track.js'
+import { LOTS } from './neighbourhood.js'
+import { BRIDGE_S, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL, WING_END } from './track.js'
+import { paddockCrew } from './paddock.js'
+import { yachtGuests } from './yacht.js'
 
 const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
 const CHEER_URLS = ['/sounds/crowd-cheer.wav', '/sounds/crowd-cheer-2.wav']
@@ -355,6 +358,13 @@ function angDelta(from, to) {
   return Math.atan2(Math.sin(to - from), Math.cos(to - from))
 }
 
+// Walled yards by the finish. A body this far outside the wall stays on the roadside.
+const VILLA_PAD = 0.6
+
+function inVillaLot(x, z) {
+  return LOTS.some((lot) => Math.abs(x - lot.x) < lot.hx + VILLA_PAD && Math.abs(z - lot.z) < lot.hz + VILLA_PAD)
+}
+
 // Deck and wing walls. Approaches on either side are fine.
 function onBridge(s) {
   let ds = Math.abs(s - BRIDGE_S)
@@ -410,7 +420,11 @@ function placeSpot(spot, rand) {
       x = p.x + p.fz * lateral
       z = p.z - p.fx * lateral
       if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) break
+      // Stepping further out walks into the yards. Drop the try and stand nearer the road.
+      if (inVillaLot(x, z) || nearVillaLane(x, z, 0.9)) break
       seat = nearestOnTrack(x, z)
+      // The lot blocks the view. Walking further out would line them up behind the tents.
+      if (nearPaddock(x, z, 2)) break
       if (seat.dist < minStand || nearStartArch(x, z)) {
         latAbs += 1.2
         continue
@@ -865,6 +879,8 @@ export async function createCrowd(scene) {
   }
   for (const spot of SPOTS) addCluster(placeSpot(spot, rand).people)
   addCluster(foodTruckGuests())
+  addCluster(paddockCrew())
+  for (const group of yachtGuests()) addCluster(group)
   const cheer = await createCheer(clusters)
   const flashes = createFlashes(scene)
   let lastX = null

@@ -15,6 +15,8 @@ const HEAR_DIST = 150
 const FULL_DIST = 28
 // Sparse cries. Squared so a pass swells, then drops out on the open lap.
 const GULL_LEVEL = 0.5
+// One take, then silence of the same length, so cries come half as often as a loop.
+const CRY_REST = 1
 // The baked flock is ~10 m tall. Drawn smaller so the birds read at a distance.
 const FLOCK_SCALE = 0.75
 // Clear air between the lamp and the bottom of the flock.
@@ -214,14 +216,21 @@ function createGullAudio(spots) {
     try {
       if (!ctx) ctx = new Ctor()
       const buffer = await ctx.decodeAudioData(raw.slice(0))
-      const source = ctx.createBufferSource()
-      source.buffer = buffer
-      source.loop = true
       gain = ctx.createGain()
       gain.gain.value = 0
-      source.connect(gain)
       gain.connect(ctx.destination)
-      source.start()
+      const restMs = buffer.duration * CRY_REST * 1000
+      const play = () => {
+        if (!gain || !ctx) return
+        const source = ctx.createBufferSource()
+        source.buffer = buffer
+        source.connect(gain)
+        source.onended = () => {
+          window.setTimeout(play, restMs)
+        }
+        source.start()
+      }
+      play()
     } catch (err) {
       try {
         ctx?.close()

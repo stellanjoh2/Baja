@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { equirectUV, float, mix, positionWorldDirection, smoothstep, texture, uniform } from 'three/tsl'
+import { equirectUV, float, fog, mix, positionWorldDirection, rangeFogFactor, smoothstep, texture, uniform } from 'three/tsl'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import { LensflareMesh, LensflareElement } from 'three/addons/objects/LensflareMesh.js'
@@ -15,17 +15,21 @@ import { createLook } from './grade.js'
 import { createLighthouse } from './lighthouse.js'
 import { createSeagulls } from './seagulls.js'
 import { createVistas } from './vistas.js'
+import { createJetskis } from './jetski.js'
 import { createYacht } from './yacht.js'
 import { addVillas } from './villas.js'
 import { createDrone } from './drone.js'
-import { cineHeliPose, createHelicopter } from './helicopter.js'
+import { createHelicopter } from './helicopter.js'
 import { createTuner } from './tuner.js'
+import { createPlacer } from './placer.js'
 import { createHud } from './hud.js'
 import { createJuice } from './juice.js'
 import { advanceProgress, createProgress, observe, resetProgress } from './ai.js'
-import { MAP_FAR, MAP_INTRO, begin, countdownLabel, createRace, crossedGate, formatTime, onGate, startLights, tick } from './race.js'
+import { MAP_INTRO, begin, countdownLabel, createRace, crossedGate, formatTime, onGate, startLights, tick } from './race.js'
 import { PLAYER_SLOT, createRivals } from './rivals.js'
+import { addPaddock } from './paddock.js'
 import { buildWorld, CENTERLINE, GATES, gridPose, groundColorAt, isOffLimits, onPavement, respawnPose, roadPose, setAsphaltSun, terrainHeight, TRACK_HALF } from './track.js'
+import { seatDrivers } from './driver.js'
 import { CORNERS, poseWheels, rigTruck, setTruckBrightness } from './truck.js'
 import { createWater } from './water.js'
 import { AIR, airControl, applyDrag, createNitro, createTruckBody, createVehicle, forEachShellContact, placeBody, stepNitro, SUSPENSION } from './vehicle.js'
@@ -39,6 +43,7 @@ let cameraSnap = true
 let paused = false
 let tunerToggledAt = -Infinity
 let unlockPausedAt = -Infinity
+let placeMode = false
 
 const suspension = [0, 0, 0, 0]
 let hud = null
@@ -56,6 +61,10 @@ let toggleWireframe = null
 window.addEventListener('keydown', (event) => {
   keys.add(event.code)
   if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault()
+  if (placeMode && (event.code === 'F3' || event.code === 'F4' || event.code === 'Escape')) {
+    event.preventDefault()
+    return
+  }
   if (event.code === 'KeyC' && !event.repeat) cameraHigh = !cameraHigh
   if (event.code === 'KeyP') tunerToggledAt = performance.now()
   if (event.code === 'F3') {
@@ -89,6 +98,7 @@ let startFromMenu = null
 // While the mouse is captured the browser keeps Esc for itself and only reports the
 // unlock. The tuner (P) also releases the mouse, and that must not pause.
 document.addEventListener('pointerlockchange', () => {
+  if (placeMode) return
   if (document.pointerLockElement || !document.hasFocus()) return
   if (performance.now() - tunerToggledAt < 300) return
   if (document.body.classList.contains('hud-free')) return
@@ -146,58 +156,40 @@ function smooth01(t) {
   return u * u * (3 - 2 * u)
 }
 
-// Wide establish on the desert, then a low push-in on the player's flank. u is 0..1 inside the shot.
-function mapIntroShot(shot, u, truck) {
+// High and wide, south of the grid, drifting in across the whole intro.
+// Horizon stays high; the straight leads past pole. u is 0..1.
+function mapIntroShot(u, truck) {
   const t = smooth01(u)
   const fx = Math.sin(truck.yaw)
   const fz = Math.cos(truck.yaw)
   const rx = fz
   const rz = -fx
-  if (shot === 1) {
-    // High and wide, south of the grid, drifting in. Horizon stays high; the straight leads past pole.
-    const back = 58 - t * 10
-    const rise = 16 - t * 3.5
-    const side = 44 - t * 12
-    const lead = 16 - t * 5
-    return {
-      x: truck.x - fx * back + rx * side,
-      y: truck.y + rise,
-      z: truck.z - fz * back + rz * side,
-      lx: truck.x + fx * lead,
-      ly: truck.y + 3.4,
-      lz: truck.z + fz * lead,
-      fov: 42 - t * 4,
-      roll: 0.022 - t * 0.012,
-      tilt: 0.04 - t * 0.07,
-    }
-  }
-  // Low, just behind the rear wheel, looking up the flank. Starts wide and closes in on the truck.
-  const back = 8 - t * 4.6
-  const side = -6.8 + t * 2.4
-  const rise = 0.62 - t * 0.18
-  const lead = 1.7 - t * 1.15
+  const back = 64 - t * 16
+  const rise = 19 - t * 6.5
+  const side = 52 - t * 20
+  const lead = 20 - t * 9
   return {
     x: truck.x - fx * back + rx * side,
     y: truck.y + rise,
     z: truck.z - fz * back + rz * side,
     lx: truck.x + fx * lead,
-    ly: truck.y + 1.25 + t * 0.15,
+    ly: truck.y + 3.4,
     lz: truck.z + fz * lead,
-    fov: 48 - t * 12,
-    roll: 0.016 - t * 0.008,
-    tilt: -0.01 - t * 0.02,
-    clearance: 0.28,
+    fov: 45 - t * 7,
+    roll: 0.022 - t * 0.012,
+    tilt: 0.04 - t * 0.07,
   }
 }
 
 function mapIntroBlend(intro) {
-  const far = intro > MAP_INTRO - MAP_FAR
-  return {
-    shot: far ? 1 : 2,
-    u: far
-      ? clamp((MAP_INTRO - intro) / MAP_FAR, 0, 1)
-      : clamp((MAP_INTRO - MAP_FAR - intro) / (MAP_INTRO - MAP_FAR), 0, 1),
-  }
+  return { u: clamp((MAP_INTRO - intro) / MAP_INTRO, 0, 1) }
+}
+
+// Seconds 5 and 4 share one overview. 3, 2, and 1 stay a second each.
+function countdownShot(countdown) {
+  const sec = Math.max(1, Math.ceil(countdown))
+  if (sec >= 4) return { shot: 4, u: clamp((5 - countdown) / 2, 0, 1) }
+  return { shot: sec, u: clamp(sec - countdown, 0, 1) }
 }
 
 function poleSubject(list) {
@@ -211,46 +203,29 @@ function cineClock(race) {
   return race.intro > 0 ? MAP_INTRO - race.intro : MAP_INTRO + (5 - race.countdown)
 }
 
-// 5-4 = clear look at the broadcast heli, 3 = high push-in, 2 = rake into the player.
-function startCineShot(shot, u, pack, yaw, player, heliPos, cineTime = 0) {
+// 4 = overview of the grid and the start, 3 = high push-in, 2 = rake into the player.
+function startCineShot(shot, u, pack, yaw, player) {
   const t = smooth01(u)
   const fx = Math.sin(yaw)
   const fz = Math.cos(yaw)
   const rx = fz
   const rz = -fx
-  if (shot === 5) {
-    const heli = heliPos ?? cineHeliPose(5, u, pack, yaw, cineTime)
-    // Pulled back so the larger ship still fits, rotors included.
-    const back = 22 - t * 2
-    const rise = 3.4 + t * 0.5
-    const side = -22 + t * 2.5
-    return {
-      x: heli.x - fx * back + rx * side,
-      y: heli.y + rise - 0.8,
-      z: heli.z - fz * back + rz * side,
-      lx: heli.x + fx * 2,
-      ly: heli.y - 0.2,
-      lz: heli.z + fz * 2,
-      fov: 34 - t * 1.5,
-      roll: 0.03 - t * 0.02,
-      tilt: 0.035 - t * 0.07,
-    }
-  }
   if (shot === 4) {
-    const heli = heliPos ?? cineHeliPose(4, u, pack, yaw, cineTime)
-    const back = 15 - t * 1.5
-    const rise = 8 + t * 3
-    const side = -10 + t * 5
+    // Elevated three-quarter. The cars, the arch, and the straight all stay in frame.
+    const back = 30 - t * 6
+    const rise = 14 - t * 2
+    const side = -18 + t * 5
+    const lead = 14 - t * 4
     return {
       x: pack.x - fx * back + rx * side,
       y: pack.y + rise,
       z: pack.z - fz * back + rz * side,
-      lx: heli.x * (1 - t * 0.4) + (pack.x + fx * 2) * (t * 0.4),
-      ly: heli.y * (1 - t * 0.4) + (pack.y + 0.6) * (t * 0.4),
-      lz: heli.z * (1 - t * 0.4) + (pack.z + fz * 2) * (t * 0.4),
-      fov: 38 + t * 3,
-      roll: 0.02 - t * 0.04,
-      tilt: -0.028 + t * 0.08,
+      lx: pack.x + fx * lead,
+      ly: pack.y + 1.6,
+      lz: pack.z + fz * lead,
+      fov: 48 - t * 4,
+      roll: 0.02 - t * 0.028,
+      tilt: 0.025 - t * 0.05,
     }
   }
   if (shot === 3) {
@@ -386,11 +361,16 @@ async function main() {
   const hdri = await new HDRLoader().loadAsync('/textures/hdri/aarfontein_sunrise_2k.hdr')
   hdri.mapping = THREE.EquirectangularReflectionMapping
   // scene.background skips fog — blend the HDRI into fog color toward the horizon.
+  // Opacity scales that blend and the mesh fog, so 0 is clear and 1 is the full haze.
   const fogSky = uniform(new THREE.Color(LOOK.fogColor))
+  const fogNear = uniform(LOOK.fogNear)
+  const fogFar = uniform(LOOK.fogFar)
+  const fogOpacity = uniform(LOOK.fogOpacity)
+  scene.fogNode = fog(fogSky, rangeFogFactor(fogNear, fogFar).mul(fogOpacity))
   const skyIntensity = uniform(0.18)
   const skySample = texture(hdri, equirectUV()).rgb.mul(skyIntensity)
   const skyClear = smoothstep(float(-0.02), float(0.42), positionWorldDirection.y)
-  scene.backgroundNode = mix(fogSky, skySample, skyClear)
+  scene.backgroundNode = mix(fogSky, skySample, mix(float(1), skyClear, fogOpacity))
   scene.backgroundIntensity = 1
   scene.environment = hdri
   scene.environmentIntensity = 0.28
@@ -481,6 +461,9 @@ async function main() {
     fogSky.value.set(s.fogColor)
     scene.fog.near = s.fogNear
     scene.fog.far = Math.max(s.fogFar, s.fogNear + 1)
+    fogNear.value = scene.fog.near
+    fogFar.value = scene.fog.far
+    fogOpacity.value = s.fogOpacity
     grade?.apply(s)
     // Diffuse light on flat sunlit ground, matching three's Lambert (albedo / π per light).
     const up = Math.max(Math.sin(THREE.MathUtils.degToRad(s.sunElevation)), 0)
@@ -495,6 +478,7 @@ async function main() {
   applyLook(tuner.settings)
   grade = createLook(renderer, scene, camera, tuner.settings)
   buildWorld(world, scene, RAPIER)
+  addPaddock(world, scene, RAPIER)
   addVillas(world, scene, RAPIER)
   const startBarriers = addStartBarriers(world, scene, RAPIER)
   addRoadBarriers(world, scene, RAPIER)
@@ -507,6 +491,7 @@ async function main() {
   createLighthouse(scene)
   createVistas(scene)
   createYacht(scene)
+  const jetskis = await createJetskis(scene)
   const flag = await createFlag(scene, world, RAPIER)
   await createFoodTruck(scene, world, RAPIER)
   const armAudio = () => {
@@ -527,6 +512,7 @@ async function main() {
   const wheels = truck.wheels
   truckModel = model
   setTruckBrightness(model, tuner.settings.carBrightness)
+  await seatDrivers(model, rivals.list)
 
   const body = createTruckBody(world)
   const vehicle = createVehicle(world, body, truck.corners)
@@ -691,9 +677,21 @@ async function main() {
     freeCam.on = true
     renderer.domElement.requestPointerLock()
   }
+  const placer = import.meta.env.DEV
+    ? createPlacer(scene, camera, renderer.domElement, (on) => {
+      placeMode = on
+      setPaused(on, true)
+      if (on) {
+        if (document.pointerLockElement) document.exitPointerLock()
+      } else {
+        cameraSnap = true
+      }
+    })
+    : null
   let lookIdle = 1
   let draggingLook = false
   renderer.domElement.addEventListener('pointerdown', (event) => {
+    if (placeMode) return
     if (event.button !== 0) return
     draggingLook = true
     renderer.domElement.setPointerCapture(event.pointerId)
@@ -701,6 +699,7 @@ async function main() {
   })
   window.addEventListener('pointerup', () => { draggingLook = false })
   window.addEventListener('pointermove', (event) => {
+    if (placeMode) return
     const locked = document.pointerLockElement === renderer.domElement
     if (!locked && !draggingLook) return
     if (freeCam.on) {
@@ -998,7 +997,7 @@ async function main() {
     hud.setSpeed(kmh)
     hud.setBars(suspension)
 
-    // Map intro, then countdown shots on 3/2. The last second eases into the chase cam.
+    // Wide map shot, then one grid overview, then countdown shots on 3/2. The last second eases into the chase cam.
     const counting = race.phase === 'countdown' && cine.armed
     const introBlend = counting && race.intro > 0 ? mapIntroBlend(race.intro) : null
     const cineShot = counting && !introBlend ? Math.max(1, Math.ceil(race.countdown)) : 0
@@ -1028,6 +1027,7 @@ async function main() {
         pack = { x: px / n, y: py / n, z: pz / n }
       }
       balloons.update(paused ? 0 : dt)
+      jetskis.update(paused ? 0 : dt)
       seagulls.update(paused ? 0 : dt, {
         listenX: camera.position.x,
         listenZ: camera.position.z,
@@ -1054,7 +1054,9 @@ async function main() {
 
     const hudFree = document.body.classList.contains('hud-free')
     const targetYaw = Math.atan2(forward.x, forward.z)
-    if (hudFree) {
+    if (placeMode) {
+      placer.update(dt, keys)
+    } else if (hudFree) {
       if (!freeCam.on) armFreeCam()
       freeEuler.set(freeCam.pitch, freeCam.yaw, 0)
       camera.quaternion.setFromEuler(freeEuler)
@@ -1246,16 +1248,12 @@ async function main() {
         }
         const pack = { x: px / n, y: py / n, z: pz / n }
         const pole = introBlend ? poleSubject(rivals.list) : null
-        const u = introBlend ? introBlend.u : clamp(cineShot - race.countdown, 0, 1)
-        const shotId = introBlend ? 10 + introBlend.shot : cineShot
-        const subject = !introBlend
-          ? null
-          : introBlend.shot === 2
-            ? { x: model.position.x, y: model.position.y, z: model.position.z, yaw: gridPose(PLAYER_SLOT).yaw }
-            : pole
-        const target = subject
-          ? mapIntroShot(introBlend.shot, u, subject)
-          : startCineShot(cineShot, u, pack, targetYaw, model.position, heli.root.position, cineClock(race))
+        const view = introBlend ? null : countdownShot(race.countdown)
+        const u = introBlend ? introBlend.u : view.u
+        const shotId = introBlend ? 11 : view.shot
+        const target = introBlend && pole
+          ? mapIntroShot(u, pole)
+          : startCineShot(view ? view.shot : 4, u, pack, targetYaw, model.position)
         const clearance = target.clearance ?? 3.2
         const floorY = terrainHeight(target.x, target.z) + clearance
         target.y = Math.max(target.y, floorY)
@@ -1335,8 +1333,9 @@ async function main() {
     const air = grounded === 0 ? 'In the air' : `${grounded}/4 wheels down`
     const view = hudFree ? 'freecam (WASD QE, shift fast)' : cameraHigh ? 'race camera' : 'close camera'
     const lookHint = document.pointerLockElement ? '' : ' · click to look around'
+    const placeHint = import.meta.env.DEV ? ' · M move' : ''
     const note = performance.now() < resetNoteUntil ? `\n${resetNote}` : ''
-    if (!hudFree) hud.setStatus(`${pad}\n${air} · ${view} · ${backend}${lookHint}${note}`)
+    if (!hudFree) hud.setStatus(`${pad}\n${air} · ${view} · ${backend}${lookHint}${placeHint}${note}`)
     const startLabel = countdownLabel(race)
     if (startLabel !== lastStartLabel) {
       if (startLabel) juice.beep(startLabel === 'GO')

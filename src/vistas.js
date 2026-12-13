@@ -54,14 +54,16 @@ function rangeHeight(x, z) {
 }
 
 function bayHeight(x, z) {
-  const m = coast(x, z, 96, 52, 36)
+  // North is seaward. A short radius sliced the hill into a one-cell wall.
+  const m = coast(x, z, 96, 52, 72)
   if (m <= 0) return -8
   const y = 2 + gauss(x, z, -30, 2, 32, 26, 18) + gauss(x, z, 26, -6, 24, 22, 16)
   return y * m - 1.3
 }
 
 function eastHeight(x, z) {
-  const m = coast(x, z, 52, 36, 32)
+  // North is seaward. A short radius sliced the hill into a one-cell wall.
+  const m = coast(x, z, 52, 36, 64)
   if (m <= 0) return -8
   const y = 2 + gauss(x, z, -6, 2, 22, 20, 14) + gauss(x, z, 14, -4, 12, 14, 10)
   return y * m - 1.2
@@ -138,6 +140,8 @@ function buildIsland(name, height, cx, cz, yaw, step, reach) {
 
   const mesh = new THREE.Mesh(geometry, vistaMaterial())
   mesh.name = name
+  mesh.userData.placeable = true
+  mesh.userData.placeAnchor = { x: cx, y: 0, z: cz, yaw }
   mesh.castShadow = false
   mesh.receiveShadow = false
   return mesh

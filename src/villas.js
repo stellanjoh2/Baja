@@ -16,7 +16,6 @@ const mats = {
   pole: new THREE.MeshStandardMaterial({ color: 0x2a2a28, roughness: 0.6, metalness: 0.15 }),
   soil: new THREE.MeshStandardMaterial({ color: 0x6a5a3e, roughness: 0.96, metalness: 0 }),
   pave: new THREE.MeshStandardMaterial({ color: 0xc4b49a, roughness: 0.9, metalness: 0 }),
-  shrub: new THREE.MeshStandardMaterial({ color: 0x3d6b45, roughness: 0.85, metalness: 0 }),
 }
 
 const VILLAS = { azul: casaAzul, palma: casaPalma, sol: casaSol, brisa: casaBrisa, nube: casaNube }
@@ -241,16 +240,6 @@ function addGarden(parent, lot, y) {
     soil.position.set(bed.x, top - 0.03, bed.z)
     soil.receiveShadow = true
     group.add(soil)
-    const spots = [[bed.x, bed.z, 0.7]]
-    if (bed.w > 2) {
-      spots.push([bed.x - bed.w * 0.28, bed.z - bed.d * 0.22, 0.95], [bed.x + bed.w * 0.26, bed.z + bed.d * 0.18, 1.15])
-    }
-    for (const [x, z, h] of spots) {
-      const shrub = new THREE.Mesh(new THREE.ConeGeometry(0.38, h, 5), mats.shrub)
-      shrub.position.set(x, top + h / 2, z)
-      shrub.castShadow = true
-      group.add(shrub)
-    }
   }
   parent.add(group)
 }
@@ -511,6 +500,7 @@ export function addVillas(world, scene, RAPIER) {
     const y = terrainHeight(lot.x, lot.z)
     const lotGroup = new THREE.Group()
     lotGroup.name = `Lot_${lot.id}`
+    lotGroup.userData.placeable = true
     lotGroup.position.set(lot.x, y, lot.z)
     neighbourhood.add(lotGroup)
 

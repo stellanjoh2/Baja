@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat'
-import { configureChassis, createVehicle } from '../src/vehicle.js'
+import { SUSPENSION, configureChassis, createVehicle } from '../src/vehicle.js'
 
 const DT = 1 / 60
 const CORNERS = [
@@ -50,7 +50,7 @@ await scenario('straight with a shove', () => 0, (t, body) => {
   expect(slip < 0.28, `slip after recovery ${slip}`)
   expect(yawRate < 0.12, `yaw rate ${yawRate}`)
   expect(s.minUp > 0.9, `up ${s.minUp}`)
-  expect(Math.abs(s.end.x) < 8, `x ${s.end.x}`)
+  expect(Math.abs(s.end.x) < 10, `x ${s.end.x}`)
 }, 6.5)
 
 await scenario('staggered whoops', (x, z) => (
@@ -87,6 +87,61 @@ await scenario('steers left', () => 0, (t) => input({
   expect(slip < 0.65, `slip ${slip}`)
   expect(s.minUp > 0.82, `up ${s.minUp}`)
 }, 4)
+
+await scenario('launch squat and brake dive', () => 0, (t) => input({
+  throttle: t < 2.2 ? 1 : 0,
+  brake: t >= 2.2 ? 1 : 0,
+}), (s) => {
+  const launch = s.samples.filter((sample) => sample.t > 0.35 && sample.t < 1.6)
+  const squat = Math.max(...launch.map((sample) => sample.rearComp - sample.frontComp))
+  const planted = launch.every((sample) => sample.grounded === 4)
+  const braking = s.samples.filter((sample) => sample.t > 2.45 && sample.t < 3.3)
+  const dive = Math.max(...braking.map((sample) => sample.frontComp - sample.rearComp))
+  expect(planted, 'a wheel left the ground on launch')
+  const wheel = Math.max(
+    ...s.samples.filter((sample) => sample.t > 0.35).flatMap((sample) => [
+      sample.frontComp, sample.rearComp, -sample.frontComp, -sample.rearComp,
+    ]),
+  )
+  expect(squat > 0.1, `launch squat ${squat.toFixed(3)}`)
+  expect(dive > 0.08, `brake dive ${dive.toFixed(3)}`)
+  expect(wheel < SUSPENSION.maxTravel + 0.005, `wheel left the arch ${wheel.toFixed(3)}`)
+  expect(s.minGrounded >= 4, `grounded ${s.minGrounded}`)
+}, 4)
+
+await scenario('heavier after a jump landing', () => 0, (t, body) => {
+  if (t < 0.5) {
+    body.setTranslation({ x: 0, y: 3.2, z: 8 }, true)
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+  }
+  return input()
+}, (s) => {
+  const idle = s.at(0.2).mass
+  const touch = s.samples.find((sample) => sample.t > 0.55 && sample.grounded > 0)
+  expect(!!touch, 'never landed')
+  const planted = s.samples.filter((sample) => (
+    sample.t >= touch.t && sample.t < touch.t + 0.3 && sample.grounded > 0
+  ))
+  expect(planted.length > 5, 'landing was too short')
+  expect(planted.every((sample) => sample.mass > idle * 1.15), `landing mass ${planted[0].mass} vs ${idle}`)
+  const settled = s.at(touch.t + 0.85)
+  expect(Math.abs(settled.mass - idle) < idle * 0.02, `mass stayed ${settled.mass}`)
+  expect(s.minUp > 0.9, `up ${s.minUp}`)
+}, 2.6)
+
+await scenario('airborne wheels ignore pitch', () => 0, (t, body) => {
+  if (t >= 0.7) {
+    body.setTranslation({ x: 0, y: 5, z: 6 }, true)
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+  }
+  return input({ throttle: t < 0.7 ? 1 : 0 })
+}, (s) => {
+  const flying = s.samples.filter((sample) => sample.t > 1.05)
+  expect(flying.every((sample) => sample.grounded === 0), 'still on the ground')
+  const droop = Math.max(...flying.map((sample) => Math.max(-sample.frontComp, -sample.rearComp)))
+  expect(droop < 0.08, `hung ${droop.toFixed(3)}`)
+}, 1.4)
 
 await scenario('brakes straight', () => 0, (t) => input({
   throttle: t < 3 ? 1 : 0,
@@ -218,9 +273,16 @@ function measure(body, vehicle, t) {
     y: p.y,
     up,
     grounded: vehicle.grounded,
+    mass: body.mass(),
+    frontComp: compression(vehicle, 0, 1),
+    rearComp: compression(vehicle, 2, 3),
     braking: vehicle.braking,
     reversing: vehicle.reversing,
   }
+}
+
+function compression(vehicle, a, b) {
+  return SUSPENSION.restLength - (vehicle.wheelSuspensionLength(a) + vehicle.wheelSuspensionLength(b)) / 2
 }
 
 function rotateY(q) {

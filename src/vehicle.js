@@ -6,15 +6,31 @@ import RAPIER from '@dimforge/rapier3d-compat'
 const MASS = 2720
 const GRAVITY = 9.81
 const REST = 0.34
-const TRAVEL = 0.22
+// Ground articulation. Past this the tire tucks through the fender.
+const TRAVEL = 0.18
+// In the air the wheel returns here, just off ride height, instead of hanging
+// at full travel. Accel and brake pitch stay on the ground.
+const AIR_HANG = 0.04
+const AIR_RETURN = 12
 const STATIC = (MASS * GRAVITY) / 4
-const SPRING = 44800
+const SPRING = 32000
+// Extra spring on the average of all four wheels, so the nose can still pitch
+// while the body stays at ride height.
+const HEAVE = 30000
 const PRELOAD = STATIC
 const BUMP = 272000
 const ARB_FRONT = 24000
 const ARB_REAR = 16000
 const POWER = 224000
 const MAX_AXLE = 10240
+// Low gear while the truck is slow: more axle torque, and enough extra rear
+// grip to put it down. Full below LOW_FULL m/s, gone by LOW_END, so a crawl
+// up a hill or a reverse has pull without raising speed on the straights.
+const LOW_FULL = 4
+const LOW_END = 8
+const LOW_TORQUE = 0.7
+const LOW_GRIP = 0.38
+const REVERSE = 0.62
 const CORNER_F = 7.2
 const CORNER_R = 8.6
 const LONG_STIFF = 10.5
@@ -26,8 +42,16 @@ const RELAX_LAT = 0.42
 // weight; a spike above that at the rear kicks the tail up and flips the truck forward.
 const SUSP_CAP = STATIC * 5
 const DAMPER_RATE = 3
-// Grounded pitch-rate damping so a bump nods the truck instead of launching the tail.
-const PITCH_DAMP = 12000
+// Soft at the slow speeds of weight transfer, firm once a wheel is moving
+// fast enough to be a landing or a whoop. The nose can rise on throttle and
+// dive on the brakes, then settle, without pogoing off bumps.
+const BUMP_LOW = 1050
+const BUMP_HIGH = 8000
+const REBOUND_LOW = 1500
+const REBOUND_HIGH = 11200
+const DAMPER_KNEE = 0.55
+// A little extra pitch damping so a bump nods the truck instead of launching the tail.
+const PITCH_DAMP = 1600
 // Drift: handbrake or trail braking into a turn unloads the rear and lets it step out.
 // Throttle with steering holds the slide; past MAX_BETA the rear grips again.
 const DRIFT_REAR_GRIP = 0.55
@@ -64,6 +88,12 @@ export function steerLock(speed, drift = 0) {
 
 // delay: W is also nose-down, so a short hop over a bump must not get air control.
 export const AIR = { pitch: 1792, roll: 1344, gravity: 1.4, delay: 0.3 }
+// A real jump lands heavier, so the impact settles the truck instead of kicking
+// a wheel up and flipping it. The extra mass drops off once the landing is done.
+const LAND_MASS = 1.2
+const LAND_HOLD = 0.5
+const COM = { x: 0, y: 0.6, z: 0.1 }
+const INERTIA = { x: 3360, y: 6400, z: 1440 }
 
 // Rapier's addTorque persists after landing, so air input goes in as this step's impulse.
 export function airControl(body, pitch, roll, dt) {
@@ -192,10 +222,14 @@ export function configureChassis(body) {
   // Yaw inertia is the heavy one so a bump cannot whip the nose around.
   // The mass sits just above the axle, forward of center, so the truck leans
   // and dives but the front still has the grip that keeps a straight line stable.
+  setChassisMass(body, 1)
+}
+
+function setChassisMass(body, scale) {
   body.setAdditionalMassProperties(
-    MASS,
-    { x: 0, y: 0.6, z: 0.1 },
-    { x: 3360, y: 6400, z: 1440 },
+    MASS * scale,
+    COM,
+    { x: INERTIA.x * scale, y: INERTIA.y * scale, z: INERTIA.z * scale },
     { x: 0, y: 0, z: 0, w: 1 },
     true,
   )
@@ -228,6 +262,15 @@ export function createVehicle(world, body, corners) {
   let braking = false
   let brakePedal = 0
   let reverseGear = false
+  let airTime = 0
+  let plant = 0
+  let massScale = 1
+
+  function setMassScale(scale) {
+    if (scale === massScale) return
+    massScale = scale
+    setChassisMass(body, scale)
+  }
 
   function reset() {
     drive = 0
@@ -238,6 +281,9 @@ export function createVehicle(world, body, corners) {
     reverseGear = false
     steerAngle = 0
     grounded = 0
+    airTime = 0
+    plant = 0
+    setMassScale(1)
     for (const wheel of wheels) {
       wheel.length = REST
       wheel.rotation = 0
@@ -319,7 +365,8 @@ export function createVehicle(world, body, corners) {
       const planted = !!hit && ny > 0.42 && raw <= REST + TRAVEL + 0.02
       wheel.grounded = planted
       if (!planted) {
-        wheel.length = REST + TRAVEL
+        const hang = REST + AIR_HANG
+        wheel.length += (hang - wheel.length) * (1 - Math.exp(-dt * AIR_RETURN))
         wheel.susp = 0
         wheel.slip = 0
         wheel.fx = 0
@@ -334,7 +381,7 @@ export function createVehicle(world, body, corners) {
       wheel.length = clamp(raw, REST - TRAVEL, REST + TRAVEL)
       const compression = REST - Math.min(raw, REST + TRAVEL)
       let susp = PRELOAD + SPRING * compression
-      susp += (rate >= 0 ? 5440 : 8640) * rate
+      susp += damperForce(rate)
       if (raw < REST - TRAVEL) susp += (REST - TRAVEL - raw) * BUMP
       wheel.susp = susp
       const nlen = Math.hypot(nx, ny, nz) || 1
@@ -353,6 +400,17 @@ export function createVehicle(world, body, corners) {
 
     couple(wheels[0], wheels[1], ARB_FRONT)
     couple(wheels[2], wheels[3], ARB_REAR)
+    let heaveSum = 0
+    let heaveN = 0
+    for (const wheel of wheels) {
+      if (!wheel.grounded) continue
+      heaveSum += REST - wheel.length
+      heaveN++
+    }
+    if (heaveN > 0) {
+      const heave = (HEAVE * heaveSum) / heaveN
+      for (const wheel of wheels) if (wheel.grounded) wheel.susp += heave
+    }
     for (const wheel of wheels) wheel.susp = clamp(wheel.susp, 0, SUSP_CAP)
 
     const throttle = throttleIn * (1 - Math.min(1, brakeIn))
@@ -361,22 +419,31 @@ export function createVehicle(world, body, corners) {
     // like a real gearbox it stays there until the driver accelerates or it rolls forward.
     const along = dot(lin, fwd)
     if (throttleIn > 0.2 || along > 0.5) reverseGear = false
+    const low = 1 - clamp((Math.abs(along) - LOW_FULL) / (LOW_END - LOW_FULL), 0, 1)
+    // Gear off road speed while crawling, so a spinning tire on a hill stays in the low gear.
+    // At speed, gear off the wheels, which is the constant-power curve.
+    const wheelOmega = Math.max(Math.abs(rearOmega), 7)
+    const roadGear = Math.max(Math.abs(along) / (wheels[2].radius || 0.56), 7)
+    const gearOmega = wheelOmega + (Math.min(wheelOmega, roadGear) - wheelOmega) * low
+    const powered = (POWER * (1 + NITRO_POWER * nitro)) / gearOmega
+    const axleCap = MAX_AXLE * (1 + LOW_TORQUE * low)
+    const urge = Math.min(axleCap, powered)
     let driveTarget = 0
     if (brakeIn > 0.15 && speed < 1.35 && throttleIn < 0.2) {
       if (along < -0.3) reverseGear = true
-      driveTarget = -brakeIn * MAX_AXLE * 0.45
+      driveTarget = -brakeIn * urge * REVERSE
       brakeIn = 0
     } else {
       if (throttle > 0.02) {
-        const powered = (POWER * (1 + NITRO_POWER * nitro)) / Math.max(Math.abs(rearOmega), 7)
-        driveTarget = throttle * Math.min(MAX_AXLE, powered)
+        driveTarget = throttle * urge
       } else if (brakeIn < 0.08) {
         driveTarget = -clamp(rearOmega * 22, -768, 768)
       }
       driveTarget *= 1 - pull
     }
     drive += (driveTarget - drive) * (1 - Math.exp(-dt * 6))
-    const [torqueL, torqueR] = splitAxle(drive, wheels[2], wheels[3])
+    const grip = 1 + LOW_GRIP * low * (1 - drift)
+    const [torqueL, torqueR] = splitAxle(drive, wheels[2], wheels[3], grip)
     // The pedal lights the brake lamps, the handbrake does not. Backing up on the pedal is reverse, not braking.
     brakePedal = clamp(input.brake ?? 0, 0, 1)
     braking = brakePedal > 0.05 && !reverseGear
@@ -426,7 +493,8 @@ export function createVehicle(world, body, corners) {
       const load = Math.max(wheel.susp, 0)
       const sens = Math.pow(clamp(load / STATIC, 0.25, 3.5), -0.12)
       let muLat = MU_LAT * sens
-      const muLong = MU_LONG * sens
+      let muLong = MU_LONG * sens
+      if (!wheel.front) muLong *= 1 + LOW_GRIP * low * (1 - drift)
       let corner = (wheel.front ? CORNER_F : CORNER_R) * load
       if (!wheel.front) {
         muLat *= 1 - DRIFT_REAR_GRIP * drift
@@ -525,6 +593,18 @@ export function createVehicle(world, body, corners) {
     if (nitro > 0 && grounded >= 2) {
       body.addForce(scale(fwd, NITRO_FORCE * nitro * (grounded / 4)), true)
     }
+
+    // Weight only while the wheels are on the ground. A bounce mid-landing
+    // keeps the timer, so the next touch is heavy too.
+    if (grounded === 0) airTime += dt
+    else {
+      if (airTime > AIR.delay) plant = LAND_HOLD
+      airTime = 0
+    }
+    if (plant > 0) {
+      setMassScale(grounded > 0 ? LAND_MASS : 1)
+      plant = Math.max(0, plant - dt)
+    } else setMassScale(1)
   }
 
   return {
@@ -552,11 +632,11 @@ export function createVehicle(world, body, corners) {
   }
 }
 
-function splitAxle(axleTorque, left, right) {
+function splitAxle(axleTorque, left, right, muScale = 1) {
   const sign = Math.sign(axleTorque)
   const mag = Math.abs(axleTorque)
   if (mag < 1 || !sign) return [0, 0]
-  const cap = (wheel) => (wheel.grounded ? MU_LONG * wheel.susp * wheel.radius : 0)
+  const cap = (wheel) => (wheel.grounded ? MU_LONG * muScale * wheel.susp * wheel.radius : 0)
   const capL = cap(left)
   const capR = cap(right)
   // An open diff cannot send more torque than the lighter wheel can hold,
@@ -569,6 +649,15 @@ function splitAxle(axleTorque, left, right) {
     else bias = Math.max(bias, -(capR - share), -share)
   }
   return [sign * (share + bias), sign * (share - bias)]
+}
+
+function damperForce(rate) {
+  const bump = rate >= 0
+  const low = bump ? BUMP_LOW : REBOUND_LOW
+  const high = bump ? BUMP_HIGH : REBOUND_HIGH
+  const v = Math.abs(rate)
+  const force = v <= DAMPER_KNEE ? low * v : low * DAMPER_KNEE + high * (v - DAMPER_KNEE)
+  return Math.sign(rate) * force
 }
 
 function couple(left, right, rate) {

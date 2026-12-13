@@ -1,23 +1,72 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { WATER_LEVEL } from './track.js'
 
 const MODEL_URL = '/models/yacht.glb'
-// In the bay just north of the lighthouse, broadside to the beach.
-export const SPOT = { x: 198, z: 134 }
+// In the water by the lighthouse.
+export const SPOT = { x: 216.86, z: -26.68 }
+const HULL_Y = 7.32
 // Half the diagonal of the 70 m hull, so scenery stays off the deck and the bow.
 const HULL_R = 38
 
+// Open water on the sea side of the stone bridge, broadside to the span.
+export const BRIDGE = { x: -193.78, z: -55.25, yaw: -1.602 }
+
 export function nearYacht(x, z, pad = 0) {
-  return Math.hypot(x - SPOT.x, z - SPOT.z) < HULL_R + pad
+  const reach = HULL_R + pad
+  return Math.hypot(x - SPOT.x, z - SPOT.z) < reach || Math.hypot(x - BRIDGE.x, z - BRIDGE.z) < reach
 }
-// Bow points east-northeast, along the shore toward the point.
-export const YAW = 1.15
+
+// Broadside to that approach, so the side of the hull faces the hill.
+export const YAW = -0.6
+
+// Hull frame once the boat is floated: +Z toward the bow, +X to starboard, Y up from the waterline.
+// Feet sit on open deck, inset from the rails. The side walks are too narrow to stand in,
+// and the radar arch covers the back of the flybridge.
+// The lighthouse yacht watches the track off the bow; the bridge yacht watches it off the stern.
+const BOW_WATCH = { x: -0.636, z: 0.771 }
+const STERN_WATCH = { x: 0.443, z: -0.897 }
+const GUESTS = [
+  {
+    boat: { x: SPOT.x, z: SPOT.z, yaw: YAW },
+    watch: BOW_WATCH,
+    people: [
+      { x: -2.6, y: 0.873, z: 20.6, lean: -0.08 },
+      { x: -2.8, y: 0.873, z: 22.4, lean: 0.1 },
+      { x: -2.6, y: 9.146, z: -0.5, lean: -0.06 },
+      { x: -0.8, y: 9.174, z: -0.6, lean: 0.12 },
+    ],
+  },
+  {
+    boat: { x: BRIDGE.x, z: BRIDGE.z, yaw: BRIDGE.yaw },
+    watch: STERN_WATCH,
+    people: [
+      { x: 3.6, y: 4.037, z: -24.6, lean: 0.08 },
+      { x: 1.6, y: 4.037, z: -23.6, lean: -0.05 },
+      { x: -0.2, y: 4.037, z: -24.4, lean: 0.14 },
+    ],
+  },
+]
+
+export function yachtGuests() {
+  return GUESTS.map(({ boat, watch, people }) => {
+    const c = Math.cos(boat.yaw)
+    const s = Math.sin(boat.yaw)
+    const fx = watch.x * c + watch.z * s
+    const fz = -watch.x * s + watch.z * c
+    const yaw = Math.atan2(fx, fz)
+    return people.map((p) => ({
+      x: boat.x + p.x * c + p.z * s,
+      y: HULL_Y + p.y,
+      z: boat.z - p.x * s + p.z * c,
+      yaw: yaw + p.lean,
+    }))
+  })
+}
+
 // Source is a 40 m motor yacht in centimeters, scaled up so it reads from the beach.
 const LENGTH = 70
 // Deck sits near local y = -6. Waterline is 1.2 m under that, then lifted so the hull isn't sunk.
 const WATERLINE = -7.2
-const LIFT = 7.5
 
 export async function createYacht(scene) {
   const gltf = await new GLTFLoader().loadAsync(MODEL_URL)
@@ -38,11 +87,20 @@ export async function createYacht(scene) {
   root.scale.setScalar(scale)
   root.position.set(-center.x * scale, -WATERLINE * scale, -center.z * scale)
 
-  const pivot = new THREE.Group()
-  pivot.name = 'Yacht'
-  pivot.rotation.y = YAW
-  pivot.position.set(SPOT.x, WATER_LEVEL + LIFT, SPOT.z)
-  pivot.add(root)
-  scene.add(pivot)
-  return pivot
+  const spots = [
+    { name: 'Yacht', x: SPOT.x, z: SPOT.z, yaw: YAW, boat: root },
+    { name: 'YachtBridge', x: BRIDGE.x, z: BRIDGE.z, yaw: BRIDGE.yaw, boat: root.clone() },
+  ]
+  let first = null
+  for (const spot of spots) {
+    const pivot = new THREE.Group()
+    pivot.name = spot.name
+    pivot.userData.placeable = true
+    pivot.rotation.y = spot.yaw
+    pivot.position.set(spot.x, HULL_Y, spot.z)
+    pivot.add(spot.boat)
+    scene.add(pivot)
+    first ??= pivot
+  }
+  return first
 }

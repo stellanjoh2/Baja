@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { terrainHeight } from './track.js'
+import { nearStartArch, terrainHeight } from './track.js'
 
 const MODEL_URL = '/models/low_poly_drone.glb'
 // Longest axis after the file's own node scale. Much smaller than the 20 m helicopter.
@@ -20,6 +20,12 @@ const WAIT_VAR = 16
 const TRACK_MIN = 7
 const TRACK_VAR = 4
 const MIN_ALT = 1.8
+// Finish arch crown is 9.1 m and the beam crosses the road. Cruise height is
+// under it, so the drone has to be above the crown, rotors included.
+const ARCH_CLEAR = 11
+// ~11.5 rev/s. Fast enough to read as a buzz, and not a multiple of the
+// 3-blade repeat, so the blades don't strobe into looking stopped.
+const ROTOR_SPIN = 72
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
@@ -35,6 +41,16 @@ function dampFollow(pos, vel, target, lead, omega, zeta, dt) {
   const accel = omega * omega * (target - pos) - 2 * zeta * omega * (vel - lead)
   vel += accel * dt
   return [pos + vel * dt, vel]
+}
+
+// The beam is thin, and the climb takes a fraction of a second, so the rise
+// starts while the arch is still ahead.
+function archAhead(x, z, fx, fz) {
+  if (nearStartArch(x, z)) return true
+  for (let d = 12; d <= 36; d += 12) {
+    if (nearStartArch(x + fx * d, z + fz * d)) return true
+  }
+  return false
 }
 
 export async function createDrone(scene) {
@@ -66,6 +82,11 @@ export async function createDrone(scene) {
   root.visible = false
   root.add(visual)
   scene.add(root)
+
+  const rotors = []
+  visual.traverse((object) => {
+    if (object.name.startsWith('Rotor')) rotors.push(object)
+  })
 
   let phase = 'wait'
   let phaseT = 0
@@ -197,6 +218,10 @@ export async function createDrone(scene) {
 
       const step = sample.paused ? 0 : clamp(dt, 0, 0.05)
       clock += step
+      const spin = clock * ROTOR_SPIN
+      for (const rotor of rotors) {
+        rotor.rotation.y = rotor.name.startsWith('RotorCCW') ? -spin : spin
+      }
       if (!sample.paused) {
         phaseT += step
         if (phaseT >= phaseDur) advance()
@@ -211,6 +236,8 @@ export async function createDrone(scene) {
       let ty = sample.carY + slot.alt
       const ground = terrainHeight(tx, tz)
       if (ty < ground + MIN_ALT) ty = ground + MIN_ALT
+      const clearing = archAhead(tx, tz, fx, fz) || nearStartArch(px, pz)
+      if (clearing) ty = Math.max(ty, ground + ARCH_CLEAR)
 
       if (step > 0) {
         const omega = phase === 'track' ? 8 : 5.5
@@ -218,13 +245,22 @@ export async function createDrone(scene) {
         const vx = sample.velX || 0
         const vy = sample.velY || 0
         const vz = sample.velZ || 0
+        // Quicker on the way up so a fast arrival is already over the beam.
+        const yOmega = clearing && py < ty - 0.4 ? omega * 1.6 : omega * 0.85
         ;[px, pvx] = dampFollow(px, pvx, tx, vx, omega, zeta, step)
-        ;[py, pvy] = dampFollow(py, pvy, ty, vy, omega * 0.85, 1, step)
+        ;[py, pvy] = dampFollow(py, pvy, ty, vy, yOmega, 1, step)
         ;[pz, pvz] = dampFollow(pz, pvz, tz, vz, omega, zeta, step)
         const floorY = terrainHeight(px, pz) + MIN_ALT
         if (py < floorY) {
           py = floorY
           if (pvy < 0) pvy = 0
+        }
+        if (nearStartArch(px, pz)) {
+          const safe = terrainHeight(px, pz) + ARCH_CLEAR
+          if (py < safe) {
+            py = safe
+            if (pvy < 0) pvy = 0
+          }
         }
         const dx = px - sample.carX
         const dz = pz - sample.carZ

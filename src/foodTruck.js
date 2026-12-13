@@ -20,8 +20,8 @@ const CLEAR = 5.6
 const SINK = 0.04
 // Scaled height, wheels on y = 0. The source mesh is 2.65 m before SCALE.
 const ROOF = 3.81
-// A short queue at the serving window of the north truck. The hatch is local +X.
-const GUESTS = 6
+// Two people at the serving window of the north truck, on the road side of the body.
+const GUESTS = 2
 
 function poseOf(park) {
   const finish = pointAtT(0)
@@ -64,13 +64,15 @@ export function foodTruckGuests() {
   const along = Math.sin(ry)
   const across = Math.cos(ry)
   const gap = width / 2 + 1.15
-  const span = length * 0.5
+  // Shoulder to shoulder at the window, not strung along the whole side.
+  const span = 1.15
   const people = []
   for (let i = 0; i < GUESTS; i++) {
-    const u = (i / (GUESTS - 1) - 0.5) * span
-    const wobble = ((i * 3) % 5 - 2) * 0.16
-    const x = park.x + along * u + rx * (gap + wobble)
-    const z = park.z + across * u + rz * (gap + wobble)
+    const u = (i - (GUESTS - 1) / 2) * span
+    const wobble = ((i * 3) % 5 - 2) * 0.12
+    // Local +X points away from the road, so the queue stands on -X.
+    const x = park.x + along * u - rx * (gap + wobble)
+    const z = park.z + across * u - rz * (gap + wobble)
     people.push({
       x,
       y: terrainHeight(x, z) - 0.04,

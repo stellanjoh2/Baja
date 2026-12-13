@@ -9,8 +9,12 @@ from PIL import Image
 
 GROUND = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'public', 'textures', 'ground')
 
-for name in ['desert', 'dirt', 'sand', 'cleansand', 'asphalt']:
-    normal = Image.open(os.path.join(GROUND, f'{name}_normal.jpg')).convert('RGB')
-    rough = Image.open(os.path.join(GROUND, f'{name}_rough.jpg')).convert('L').resize(normal.size)
+for name in ['desert', 'dirt', 'sand', 'cleansand', 'asphalt', 'gravel', 'roadgravel']:
+    normal_path = os.path.join(GROUND, f'{name}_normal.jpg')
+    rough_path = os.path.join(GROUND, f'{name}_rough.jpg')
+    if not (os.path.exists(normal_path) and os.path.exists(rough_path)):
+        continue
+    normal = Image.open(normal_path).convert('RGB')
+    rough = Image.open(rough_path).convert('L').resize(normal.size)
     r, g, _ = normal.split()
     Image.merge('RGB', (r, g, rough)).save(os.path.join(GROUND, f'{name}_nr.jpg'), quality=95)

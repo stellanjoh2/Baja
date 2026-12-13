@@ -40,6 +40,8 @@ export async function createLighthouse(scene) {
     const a = (k / 12) * Math.PI * 2
     y = Math.min(y, terrainHeight(SPOT.x + Math.cos(a) * radius, SPOT.z + Math.sin(a) * radius))
   }
+  root.name = 'Lighthouse'
+  root.userData.placeable = true
   root.scale.setScalar(scale)
   root.position.set(SPOT.x, y - 0.15, SPOT.z)
   scene.add(root)

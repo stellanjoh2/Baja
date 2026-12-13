@@ -1,9 +1,8 @@
 const BEST_KEY = 'madcup-best-lap'
 const EPS = 1e-8
 
-// Map mood piece before the start lights. Wide establish, then the low push-in.
+// Wide look at the map before the start lights.
 export const MAP_INTRO = 5
-export const MAP_FAR = 2
 
 function cross(ax, az, bx, bz) {
   return ax * bz - az * bx
@@ -74,7 +73,7 @@ export function createRace() {
 export function begin(state) {
   if (state.phase !== 'menu' && state.phase !== 'finished') return
   state.phase = 'countdown'
-  // Landscape beats first, then the broadcast heli, then the usual 3-2-1 lights.
+  // Wide map shot, then an overview of the grid, then the usual 3-2-1 lights.
   state.intro = MAP_INTRO
   state.countdown = 5
   state.lap = 1

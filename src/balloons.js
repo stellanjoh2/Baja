@@ -14,16 +14,19 @@ const ENVELOPE = new THREE.Color(0x18a3f9)
 // Checker rows up the envelope. The lower bulb is one long face, so those cuts
 // are closer together and the squares stay square instead of turning into stripes.
 const RING_V = [0.12, 0.16, 0.2, 0.24, 0.28, 0.325, 0.417, 0.5, 0.583, 0.667, 0.75, 0.828, 0.917]
-// Same lightness and saturation as the original blue, hue only. Pinks and oranges,
-// paired so a checker still reads.
+// Cool pairs keep the original blue's lightness and saturation, about 55° apart
+// so a checker still reads. Odd count: five Baja flag balloons, four cool.
+const FLAG = [0xe21678, 0xf2ba16]
 const PAIRS = [
-  [0xf91881, 0xf98118], // pink / orange
-  [0xf9184c, 0xf9cc18], // rose / gold
-  [0xf95b18, 0xf918b5], // coral / pink
-  [0xf9b618, 0xf9182f], // gold / red
-  [0xf97218, 0xf91872], // orange / pink
-  [0xf91881, 0xf9b618], // pink / gold
-  [0xf91890, 0xf96318], // pink / tangerine
+  [0x18f9d3, 0x184cf9], // turquoise / blue
+  [0x18f9b5, 0x186af9], // teal / azure
+  [0x8118f9, 0x1863f9], // violet / blue
+  FLAG, // flag red / yellow
+  FLAG,
+  FLAG,
+  FLAG,
+  FLAG,
+  [0x3d18f9, 0xe618f9], // indigo / purple
 ]
 
 // Spread along the lap, pushed off to alternating sides of the road.

@@ -82,6 +82,7 @@ export async function createFlag(scene, world, RAPIER) {
   flags.forEach((flag, i) => {
     const side = i === 0 ? SIDE : -SIDE
     flag.name = side > 0 ? 'FinishFlagRight' : 'FinishFlagLeft'
+    flag.userData.placeable = true
     flag.getObjectByName('Flag').material = sailMaterial
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
     world.createCollider(

@@ -10,7 +10,7 @@ function clamp(v, a, b) {
 
 // Dev-menu gain on the truck color maps. Rival clones share the GLB materials, so one pass over
 // the player's model reaches every truck; repainted panels read the uniform instead.
-const COLOR_GAIN = uniform(1)
+export const COLOR_GAIN = uniform(1)
 
 export function setTruckBrightness(model, gain) {
   COLOR_GAIN.value = gain
@@ -170,7 +170,7 @@ export function poseWheels(rig, vehicle, steer, travels) {
     spec.hub.position.copy(spec.rest)
     spec.hub.position.y += delta
     spec.hub.rotation.set(0, spec.front ? steer : 0, 0)
-    const spin = -(vehicle.wheelRotation(i) ?? 0)
+    const spin = vehicle.wheelRotation(i) ?? 0
     spec.wheel.rotation.set(0, 0, 0)
     spec.wheel.rotation[spec.axle] = spin
 

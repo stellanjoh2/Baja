@@ -12,6 +12,7 @@ import {
   normalMap,
   positionWorld,
   reflectVector,
+  sin,
   smoothstep as smoothstepNode,
   sqrt,
   texture,
@@ -592,8 +593,12 @@ const APPROACH_PAVE_END = 88
 const ASPHALT_GAIN = 1.5
 const ASPHALT_AVG = [0.0667, 0.0628, 0.0536]
 // Clearcoat in the sun's reflection. look.js sun (elevation 38, azimuth 66) until the live light copies in.
-const ASPHALT_SHINE = 0.15
+// Shine is a bit above the old 0.15 because asphaltGloss sits near 0.7 on typical tar,
+// so that tar still lands on the tuned coat. The paint goes brighter and the stones fall off.
+const ASPHALT_SHINE = 0.2
 const ASPHALT_SHEEN = 0.22
+// Road008A's normal is only a few degrees. Without a lift the sun coat is one smooth disk.
+const ASPHALT_NORMAL = 2.4
 const asphaltSun = uniform(new THREE.Vector3(0.7198, 0.6157, 0.3205))
 
 export function setAsphaltSun(dir) {
@@ -607,6 +612,26 @@ function asphaltCoat(mask) {
   return mask.mul(glint).mul(ASPHALT_SHINE)
 }
 
+// Road008A roughness barely leaves 0.65–0.82, except the paint near 0.4, so a constant
+// coat reads as one flat shine. These follow that map: paint glints, stones stay dull.
+function asphaltWear(rough) {
+  return smoothstepNode(0.42, 0.86, rough)
+}
+
+function asphaltRoughness(rough) {
+  return mix(float(0.48), float(0.9), asphaltWear(rough))
+}
+
+function asphaltGloss(rough) {
+  return mix(float(1.55), float(0.3), asphaltWear(rough))
+}
+
+function amplifyNormal(n, scale) {
+  const xy = n.xy.mul(2).sub(1).mul(scale)
+  const z = sqrt(max(float(1).sub(dot(xy, xy)), 0))
+  return vec3(xy, z).mul(0.5).add(0.5)
+}
+
 function bridgeAlong(q) {
   const d = Math.abs(q.s - bridgePt.s)
   return d > LENGTH / 2 ? LENGTH - d : d
@@ -615,6 +640,108 @@ function bridgeAlong(q) {
 // Signed meters from the finish line, continuous across it.
 function fromFinish(q) {
   return q.s > LENGTH / 2 ? q.s - LENGTH : q.s
+}
+
+// Pit paddock on the open side of the finish (negative lateral: driver's left,
+// the desert opposite the villas, screen-right of the finish aerial).
+// Two slip lanes leave the shoulder outside the grandstand and widen into the lot.
+// They stay off the racing line: narrow where they meet the road, broad at the tents.
+const PAD_LOT = { fwd0: -19, fwd1: 19, lat0: -34, lat1: -20 }
+const PAD_ENTRY = {
+  p0: { f: -56, l: -7.6 },
+  p1: { f: -42, l: -7.6 },
+  p2: { f: -30, l: -16 },
+  p3: { f: -19, l: -22 },
+  r0: 2.6,
+  r1: 5.2,
+}
+const PAD_EXIT = {
+  p0: { f: 19, l: -22 },
+  p1: { f: 30, l: -16 },
+  p2: { f: 42, l: -7.6 },
+  p3: { f: 56, l: -7.6 },
+  r0: 5.2,
+  r1: 2.6,
+}
+const PADDOCK_BLEND = 8
+
+function finishFrame(x, z) {
+  const dx = x - startPt.x
+  const dz = z - startPt.z
+  return {
+    fwd: dx * startPt.fx + dz * startPt.fz,
+    lat: dx * startPt.fz - dz * startPt.fx,
+  }
+}
+
+// Meters inside the lot or either connector. Negative outside the paint.
+function paddockInside(x, z) {
+  const { fwd, lat } = finishFrame(x, z)
+  if (lat > 12 || lat < -78 || fwd < -78 || fwd > 78) return -1e6
+  const dx = Math.max(PAD_LOT.fwd0 - fwd, fwd - PAD_LOT.fwd1, 0)
+  const dy = Math.max(PAD_LOT.lat0 - lat, lat - PAD_LOT.lat1, 0)
+  const ox = Math.max(fwd - PAD_LOT.fwd1, PAD_LOT.fwd0 - fwd)
+  const oy = Math.max(lat - PAD_LOT.lat1, PAD_LOT.lat0 - lat)
+  const rect = -(Math.hypot(dx, dy) + Math.min(Math.max(ox, oy), 0))
+  return Math.max(rect, curveInside(fwd, lat, PAD_ENTRY), curveInside(fwd, lat, PAD_EXIT))
+}
+
+// Cubic slip lane. The ends run with the road; the radius grows from the road (r0) to the lot (r1).
+function curveInside(fwd, lat, spur) {
+  const n = 18
+  let best = -1e6
+  let ax = spur.p0.f
+  let ay = spur.p0.l
+  for (let i = 1; i <= n; i++) {
+    const t = i / n
+    const u = 1 - t
+    const bx =
+      u * u * u * spur.p0.f + 3 * u * u * t * spur.p1.f + 3 * u * t * t * spur.p2.f + t * t * t * spur.p3.f
+    const by =
+      u * u * u * spur.p0.l + 3 * u * u * t * spur.p1.l + 3 * u * t * t * spur.p2.l + t * t * t * spur.p3.l
+    const abF = bx - ax
+    const abL = by - ay
+    const len2 = abF * abF + abL * abL || 1
+    let s = ((fwd - ax) * abF + (lat - ay) * abL) / len2
+    s = s < 0 ? 0 : s > 1 ? 1 : s
+    const d = Math.hypot(fwd - (ax + abF * s), lat - (ay + abL * s))
+    const r = spur.r0 + (spur.r1 - spur.r0) * ((i - 1 + s) / n)
+    const inside = r - d
+    if (inside > best) best = inside
+    ax = bx
+    ay = by
+  }
+  return best
+}
+
+export function nearPaddock(x, z, pad = 0) {
+  return paddockInside(x, z) > -pad
+}
+
+// Finish-frame point. yaw matches the arch; local +X of that yaw faces the road.
+export function framePoint(fwd, lat) {
+  return {
+    x: startPt.x + startPt.fx * fwd + startPt.fz * lat,
+    z: startPt.z + startPt.fz * fwd - startPt.fx * lat,
+    yaw: startPt.yaw,
+  }
+}
+
+function paddockGrade(x, z, h, q) {
+  const inside = paddockInside(x, z)
+  if (inside < -PADDOCK_BLEND) return h
+  const cover = smoothstep(inside >= 0 ? 1 : 1 + inside / PADDOCK_BLEND)
+  // The racing line keeps its own grade. The slip lane only settles once it has left the lane.
+  const offLane = smoothstep((q.dist - (PAVE_HALF + 0.4)) / 8)
+  const flat = cover * offLane
+  // The road climbs away from the finish. The slip was pinned to the finish
+  // height, which cut a step. Lift the vertices beside that climb a little.
+  const along = Math.abs(fromFinish(q))
+  const mouth = smoothstep((along - 18) / 24)
+  const nearLane = 1 - smoothstep((q.dist - 6.4) / 8)
+  const rise = Math.max(0, h - START_H)
+  const target = START_H + rise * mouth * (0.9 + 0.08 * nearLane)
+  return lerp(h, target, flat)
 }
 
 // Meters inside the paved stretch from its nearer end, and from its edge line.
@@ -635,7 +762,13 @@ function riverFloor(x, z) {
   const dz = z - bridgePt.z
   const u = dx * bridgePt.fx + dz * bridgePt.fz
   const v = dx * bridgePt.fz - dz * bridgePt.fx
-  if (v < -70 || v > 80 || Math.abs(u) > 75) return Infinity
+  // Ease off before the footprint edge. A hard stop left single grid vertices
+  // standing in the sea, a few meters above the bed.
+  const sea = 1 - smoothstep((v - 58) / 24)
+  const inlandFade = 1 - smoothstep((-v - 48) / 22)
+  const side = 1 - smoothstep((Math.abs(u) - 52) / 24)
+  const w = sea * inlandFade * side
+  if (w <= 0) return null
   const inland = smoothstep((-v - 10) / 25)
   const meander = Math.sin((v + 10) * 0.07) * 5 * inland
   const half = 12.5 + 8 * smoothstep((v - 6.4) / 4) + Math.max(0, v - 7) * 0.6 - 3 * inland
@@ -645,7 +778,7 @@ function riverFloor(x, z) {
   const slope = lerp(0.45, 3, 1 - (v > 0 ? smoothstep((v - 5.8) / 1.2) : smoothstep((-v - 7) / 5)))
   const bed = RIVER_BED + Math.sin(x * 0.09 + z * 0.05) * 0.4
   const floor = d < 4.2 ? lerp(bed, 2.2, smoothstep(d / 4.2)) : 2.2 + (d - 4.2) * slope
-  return floor + Math.max(0, -v - 55) * 0.6
+  return { y: floor + Math.max(0, -v - 55) * 0.6, w }
 }
 
 function heightFrom(x, z, q) {
@@ -712,9 +845,12 @@ function heightFrom(x, z, q) {
   const away = smoothstep((q.dist - 12) / 28)
   h += country(x, z) * away
   // Other stretches of road keep their ground even if the river's footprint reaches them.
-  if (fromBridge < 34 || q.dist > 20) h = Math.min(h, riverFloor(x, z))
+  const river = riverFloor(x, z)
+  if (river && (fromBridge < 34 || q.dist > 20)) h = lerp(h, Math.min(h, river.y), river.w)
   h = villaTerrace(x, z, h)
   h = walkwayGrade(x, z, h)
+  h = laneGrade(x, z, h, q)
+  h = paddockGrade(x, z, h, q)
   const seabed = -7.5 + Math.sin(x * 0.038 + 0.5) * 1.5 + Math.cos(z * 0.044) * 1.2
   h = lerp(seabed, h, islandMask(x, z))
   return h
@@ -794,6 +930,91 @@ function walkwayGrade(x, z, h) {
   return lerp(h, grade, smoothstep(influence))
 }
 
+// Thin sand lane from the asphalt edge down to the street gate nearest the finish.
+// That slope is already a steady descent, so the lane stays on the surface.
+// The flat is one ground vertex wide; the banks ease back into the hillside.
+const LANE_HALF = 1.15
+const LANE_BLEND = 4.2
+const LANE_SAND = 1.15
+let laneMemo = null
+let laneLock = false
+
+function laneSpan() {
+  if (laneMemo) return laneMemo
+  const ordered = [...LOTS].sort((a, b) => a.x - b.x)
+  const finish = pointAtT(0)
+  let gate = null
+  for (let i = 0; i < ordered.length; i++) {
+    const lot = ordered[i]
+    const prev = ordered[i - 1]
+    const next = ordered[i + 1]
+    const x = lot.x + lot.drive.x
+    const z = prev ? pathLinkZ(prev, lot) : pathLinkZ(lot, next)
+    const away = Math.hypot(x - finish.x, z - finish.z)
+    if (!gate || away < gate.away) gate = { x, z, q: closest(x, z), away }
+  }
+  const dx = gate.x - gate.q.x
+  const dz = gate.z - gate.q.z
+  const len = Math.hypot(dx, dz) || 1
+  const startAt = PAVE_HALF + 2.2
+  const start = { x: gate.q.x + (dx / len) * startAt, z: gate.q.z + (dz / len) * startAt }
+  const end = { x: gate.x, z: gate.z }
+  laneLock = true
+  const h0 = heightFrom(start.x, start.z, closest(start.x, start.z))
+  const h1 = heightFrom(end.x, end.z, closest(end.x, end.z))
+  laneLock = false
+  laneMemo = { start, end, h0, h1, len: Math.hypot(end.x - start.x, end.z - start.z) || 1 }
+  return laneMemo
+}
+
+function laneQuery(x, z) {
+  const { start, end, h0, h1, len } = laneSpan()
+  const abx = end.x - start.x
+  const abz = end.z - start.z
+  const along = ((x - start.x) * abx + (z - start.z) * abz) / (len * len)
+  const s = clamp(along, 0, 1)
+  const px = start.x + abx * s
+  const pz = start.z + abz * s
+  return { along, d: Math.hypot(x - px, z - pz), h0, h1, len }
+}
+
+// Flora stays off the walking surface. `pad` grows the exclusion.
+export function nearVillaLane(x, z, pad = 0) {
+  if (laneLock) return false
+  const { along, d, len } = laneQuery(x, z)
+  if (along < -2 / len || along > 1 + 2 / len) return false
+  return d < LANE_HALF + pad
+}
+
+function laneGrade(x, z, h, q) {
+  if (laneLock || onLot(x, z) || q.dist < ROAD_HALF + 0.4) return h
+  const { along, d, h0, h1 } = laneQuery(x, z)
+  if (along < 0 || along > 1 || d >= LANE_HALF + LANE_BLEND) return h
+  const u = along * along * (3 - 2 * along)
+  const target = lerp(h0, h1, u)
+  const inf = d <= LANE_HALF ? 1 : 1 - (d - LANE_HALF) / LANE_BLEND
+  return lerp(h, target, smoothstep(inf))
+}
+
+// Lot pads are sand. A short feather keeps the cut from ringing the walls.
+function yardSand(x, z) {
+  let best = Infinity
+  for (const lot of LOTS) {
+    const dx = Math.max(Math.abs(x - lot.x) - lot.hx, 0)
+    const dz = Math.max(Math.abs(z - lot.z) - lot.hz, 0)
+    best = Math.min(best, Math.hypot(dx, dz))
+  }
+  return 1 - smoothstep(best / 4)
+}
+
+function laneSand(x, z) {
+  if (laneLock) return 0
+  const { along, d, len } = laneQuery(x, z)
+  if (along < -2.6 / len || along > 1.05) return 0
+  const wobble = Math.sin(x * 0.41 + z * 0.27) * 0.35
+  return 1 - smoothstep((d + wobble - LANE_HALF) / LANE_SAND)
+}
+
 // Drivable surface: the ground, or the bridge deck where it spans the river.
 export function terrainHeight(x, z) {
   const q = closest(x, z)
@@ -813,8 +1034,9 @@ export function onPavement(x, y, z) {
 
 export function isOffLimits(x, y, z) {
   const q = closest(x, z)
-  if (q.dist > reachAt(q)) return true
-  if (Math.hypot(x, z) < 52 && q.dist > 10) return true
+  const inPad = paddockInside(x, z) >= -2
+  if (!inPad && q.dist > reachAt(q)) return true
+  if (!inPad && Math.hypot(x, z) < 52 && q.dist > 10) return true
   if (y < heightFrom(x, z, q) - 8) return true
   if (y < WATER_LEVEL - 0.5) return true
   return false
@@ -823,7 +1045,7 @@ export function isOffLimits(x, y, z) {
 // Meters past the reset line; negative inside the drivable band.
 export function pastReach(x, z) {
   const q = closest(x, z)
-  return q.dist - reachAt(q)
+  return Math.min(q.dist - reachAt(q), -paddockInside(x, z))
 }
 
 // Meters from the centerline.
@@ -895,6 +1117,81 @@ function groundTint(x, z, h) {
   return [col[0] * shade, col[1] * shade, col[2] * shade]
 }
 
+// Distance to the nearest water, in meters. One chamfer pass over the terrain,
+// so every shoreline — coast and river — can pick up sand without a search per vertex.
+const SHORE_STEP = 4
+let shoreField = null
+
+function shoreDistance(x, z) {
+  if (!shoreField) shoreField = buildShoreField()
+  const { dist, cols, rows, x0, z0 } = shoreField
+  const u = (x - x0) / SHORE_STEP
+  const v = (z - z0) / SHORE_STEP
+  if (u < 0 || v < 0 || u > cols - 1 || v > rows - 1) return 0
+  const i = Math.floor(u)
+  const j = Math.floor(v)
+  const tx = u - i
+  const ty = v - j
+  const at = (ii, jj) => dist[Math.min(jj, rows - 1) * cols + Math.min(ii, cols - 1)]
+  const cell =
+    at(i, j) * (1 - tx) * (1 - ty) +
+    at(i + 1, j) * tx * (1 - ty) +
+    at(i, j + 1) * (1 - tx) * ty +
+    at(i + 1, j + 1) * tx * ty
+  return cell * SHORE_STEP
+}
+
+function buildShoreField() {
+  const x0 = -272
+  const z0 = -212
+  const cols = 136
+  const rows = 106
+  const dist = new Float32Array(cols * rows)
+  dist.fill(1e6)
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      if (terrainHeight(x0 + i * SHORE_STEP, z0 + j * SHORE_STEP) < WATER_LEVEL + 0.2) dist[j * cols + i] = 0
+    }
+  }
+  const ortho = 1
+  const diag = Math.SQRT2
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const n = j * cols + i
+      let d = dist[n]
+      if (i > 0) d = Math.min(d, dist[n - 1] + ortho)
+      if (j > 0) d = Math.min(d, dist[n - cols] + ortho)
+      if (i > 0 && j > 0) d = Math.min(d, dist[n - cols - 1] + diag)
+      if (i + 1 < cols && j > 0) d = Math.min(d, dist[n - cols + 1] + diag)
+      dist[n] = d
+    }
+  }
+  for (let j = rows - 1; j >= 0; j--) {
+    for (let i = cols - 1; i >= 0; i--) {
+      const n = j * cols + i
+      let d = dist[n]
+      if (i + 1 < cols) d = Math.min(d, dist[n + 1] + ortho)
+      if (j + 1 < rows) d = Math.min(d, dist[n + cols] + ortho)
+      if (i + 1 < cols && j + 1 < rows) d = Math.min(d, dist[n + cols + 1] + diag)
+      if (i > 0 && j + 1 < rows) d = Math.min(d, dist[n + cols - 1] + diag)
+      dist[n] = d
+    }
+  }
+  return { dist, cols, rows, x0, z0 }
+}
+
+// Beach sand where land meets water. A low apron stays sand well inland; a steep
+// bank only gets a strip at the water, so the rock above it stays put. Underwater
+// the sand stops once the bottom drops out of the shallows.
+function beachCover(x, z, h) {
+  const rise = h - WATER_LEVEL
+  const reach = lerp(36, 14, smoothstep(Math.max(0, rise) / 6))
+  const wobble = Math.sin(x * 0.09 + z * 0.07) * 2.2 + Math.sin(z * 0.16 - x * 0.05) * 1.4
+  let cover = 1 - smoothstep((shoreDistance(x, z) - reach + 8 + wobble) / 10)
+  if (rise < 0) cover *= 1 - smoothstep((-0.6 - rise) / 2.2)
+  return cover
+}
+
 // Texture layer weights (desert, road edge, road center, racing line), in GROUND_LAYERS order.
 // Edges wander so the bands do not read as parallel stripes along the centerline.
 function groundLayers(x, z, q, h) {
@@ -909,7 +1206,32 @@ function groundLayers(x, z, q, h) {
   // Packed clean sand down the middle, with its own wander so it drifts off-center.
   const drift = Math.sin(x * 0.13 - z * 0.19 + 0.7) * 0.8 + Math.sin(z * 0.27 + x * 0.09 + 2.1) * 0.5
   const line = center * (1 - smoothstep((q.dist + drift - 1.4) / 2.4))
-  return [1 - center - edge, edge, center - line, line]
+  const desert = 1 - center - edge
+  // Beach sand replaces rock and dirt along the water. The shader height-blend
+  // frays that seam, so stone still grains through where the two meet.
+  const beach = beachCover(x, z, h)
+  const taken = (desert + edge) * beach
+  const weights = [desert * (1 - beach), edge * (1 - beach), center - line + taken, line]
+  // Fine sand on the pit and the lanes into it. The racing line stays asphalt.
+  const reach = paddockInside(x, z)
+  if (reach > -2.4) {
+    const cover = smoothstep(reach >= 0 ? 1 : 1 + reach / 2.4)
+    const offLane = smoothstep((q.dist - PAVE_HALF) / 2)
+    const t = cover * offLane
+    weights[0] *= 1 - t
+    weights[1] *= 1 - t
+    weights[2] *= 1 - t
+    weights[3] = weights[3] * (1 - t) + t
+  }
+  // Building pads and the lane down from the road are sand, not the rock desert.
+  const sand = Math.max(yardSand(x, z), laneSand(x, z))
+  if (sand > 0) {
+    const rock = (weights[0] + weights[1]) * sand
+    weights[0] *= 1 - sand
+    weights[1] *= 1 - sand
+    weights[2] += rock
+  }
+  return weights
 }
 
 function placeYaw(mesh, x, z, yaw, y, lateral) {
@@ -955,7 +1277,8 @@ export function groundGrid() {
       uvs[v * 2] = x
       uvs[v * 2 + 1] = z
       const [end, edge] = paveInside(q)
-      road.set([0.5 + q.lateral / (2 * PAVE_HALF), fromFinish(q) / (2 * PAVE_HALF), end, edge], v * 4)
+      const tile = 2 * PAVE_HALF
+      road.set([0.5 + q.lateral / tile, fromFinish(q) / tile, end, edge], v * 4)
       v++
     }
   }
@@ -995,6 +1318,50 @@ const GROUND_LAYERS = [
   { name: 'sand', tile: 7.5, tint: [0.56, 0.47, 0.44], mean: 0.492, std: 0.021, avg: [0.6005, 0.4792, 0.2942] },
   { name: 'cleansand', tile: 4, tint: [0.78, 0.75, 0.78], mean: 0.342, std: 0.067, avg: [0.4648, 0.3219, 0.1766] },
 ]
+
+// ambientCG CC0 extras, masked in as soft patches rather than new ground bands.
+// Ground062S (gravel) breaks up desert and dirt. Gravel036S (roadgravel) breaks up
+// some asphalt stretches. Edge thresholds match worldGravelMask / roadGravelMask.
+const GRAVEL = {
+  name: 'gravel',
+  tile: 4.2,
+  tint: [0.78, 0.68, 0.55],
+  mean: 0.2803,
+  std: 0.0339,
+  avg: [0.3709, 0.2668, 0.1472],
+  // Color only. The packed normal would push the ground shader over WebGPU's
+  // 16 sampled textures, and the pebble color is what breaks up the soil.
+  packed: false,
+  roughBias: 0.9,
+}
+const ROAD_GRAVEL = {
+  name: 'roadgravel',
+  tile: 5.2,
+  tint: [0.85, 0.8, 0.72],
+  mean: 0.2366,
+  std: 0.0332,
+  avg: [0.257, 0.2356, 0.1863],
+  normal: 1.7,
+  packed: true,
+  roughScale: 0.22,
+  roughBias: 0.76,
+}
+const WORLD_GRAVEL_EDGE = [0.35, 0.75]
+const ROAD_GRAVEL_EDGE = [0.88, 0.97]
+const WORLD_GRAVEL_WEIGHT = 0.62
+const ROAD_GRAVEL_WEIGHT = 0.7
+
+function worldGravelMask(x, z) {
+  const blob = Math.sin(x * 0.041) * Math.sin(z * 0.033 + 1.7)
+  const [a, b] = WORLD_GRAVEL_EDGE
+  return smoothstep((blob - a) / (b - a))
+}
+
+function roadGravelMask(x, z) {
+  const sec = Math.sin(x * 0.031 + z * 0.017) * 0.5 + 0.5
+  const [a, b] = ROAD_GRAVEL_EDGE
+  return smoothstep((sec - a) / (b - a))
+}
 
 // CPU copy of desert_color's linear luminance, for the shader's macro brightness term.
 const macroLuma = { data: null, width: 0, height: 0 }
@@ -1051,7 +1418,12 @@ export function groundColorAt(x, z, out = [0, 0, 0]) {
   }
   const [end, edge] = paveInside(q)
   const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
-  for (let c = 0; c < 3; c++) out[c] = lerp(out[c], ASPHALT_AVG[c] * ASPHALT_GAIN * tint[c] * variation, paved)
+  const gravelAmt = worldGravelMask(x, z) * (w[0] + w[1]) * (1 - paved) * 0.28
+  for (let c = 0; c < 3; c++) {
+    out[c] = lerp(out[c], GRAVEL.avg[c] * GRAVEL.tint[c] * tint[c] * variation, gravelAmt)
+    out[c] = lerp(out[c], ASPHALT_AVG[c] * ASPHALT_GAIN * tint[c] * variation, paved)
+    out[c] = lerp(out[c], ROAD_GRAVEL.avg[c] * ROAD_GRAVEL.tint[c] * tint[c] * variation, roadGravelMask(x, z) * paved * 0.32)
+  }
   return out
 }
 
@@ -1074,6 +1446,44 @@ function decodePackedNormal(nr) {
   const nxy = nr.rg.mul(2).sub(1)
   const nz = sqrt(max(float(1).sub(dot(nxy, nxy)), 0))
   return vec3(nxy, nz).mul(0.5).add(0.5)
+}
+
+function samplePacked(world, spec, luma) {
+  const at = world.div(spec.tile)
+  const color = texture(loadGroundTexture(`${spec.name}_color`, true), at).rgb
+  const sample = {
+    color: color.mul(vec3(...spec.tint)),
+    height: dot(color, luma).sub(spec.mean).div(spec.std).mul(0.02),
+  }
+  if (spec.packed) {
+    const nr = texture(loadGroundTexture(`${spec.name}_nr`, false), at).rgb
+    sample.normal = amplifyNormal(decodePackedNormal(nr), spec.normal)
+    sample.rough = nr.b.mul(spec.roughScale).add(spec.roughBias)
+  } else {
+    sample.rough = float(spec.roughBias)
+  }
+  return sample
+}
+
+// Same deep height cutoff as the layer blend. The patch opens a region; the grain
+// frays the mix so stones and the ground underneath trade off instead of a hard edge.
+function fray(patch, over, under) {
+  const a = patch.add(over)
+  const b = float(1).sub(patch).add(under)
+  const cut = max(a, b).sub(0.35)
+  const g = max(a.sub(cut), 0)
+  const o = max(b.sub(cut), 0)
+  return g.div(g.add(o))
+}
+
+function worldGravelPatch(world, lobes) {
+  const blob = sin(world.x.mul(0.041)).mul(sin(world.y.mul(0.033).add(1.7))).add(lobes.mul(0.18))
+  return smoothstepNode(WORLD_GRAVEL_EDGE[0], WORLD_GRAVEL_EDGE[1], blob)
+}
+
+function roadGravelPatch(world, lobes) {
+  const sec = sin(world.x.mul(0.031).add(world.y.mul(0.017))).mul(0.5).add(0.5)
+  return smoothstepNode(ROAD_GRAVEL_EDGE[0], ROAD_GRAVEL_EDGE[1], sec.add(lobes.mul(0.12)))
 }
 
 function groundMaterial() {
@@ -1110,11 +1520,16 @@ function groundMaterial() {
   // Finish-stretch asphalt under blown sand, as on the bridge deck: long frayed tongues from each
   // end, sand drifting over the edge lines, and a faint dust haze further in.
   const road = attribute('road', 'vec4')
-  const asphaltNr = texture(loadGroundTexture('asphalt_nr', false), road.xy).rgb
+  const roadUv = road.xy
+  const asphaltNr = texture(loadGroundTexture('asphalt_nr', false), roadUv).rgb
+  const asphaltRoughSample = asphaltNr.b
+  const asphaltColor = texture(loadGroundTexture('asphalt_color', true), roadUv).rgb
   const asphalt = {
-    color: texture(loadGroundTexture('asphalt_color', true), road.xy).rgb.mul(ASPHALT_GAIN),
-    normal: decodePackedNormal(asphaltNr),
-    rough: asphaltNr.b,
+    color: asphaltColor.mul(ASPHALT_GAIN),
+    normal: amplifyNormal(decodePackedNormal(asphaltNr), ASPHALT_NORMAL),
+    rough: asphaltRoughness(asphaltRoughSample),
+    gloss: asphaltGloss(asphaltRoughSample),
+    height: dot(asphaltColor, luma).sub(0.0625).div(0.0165).mul(0.02),
   }
   const lobes = dot(texture(desert, world.div(17)).rgb, luma).div(0.111).sub(1)
   const grain = blend('height').div(0.02)
@@ -1127,11 +1542,30 @@ function groundMaterial() {
   // Soft fade at the rim so asphalt does not hard-cut into sand; past the edge line sand wins.
   const paved = float(1).sub(cover).mul(smoothstepNode(0, 1.4, road.w)).mul(smoothstepNode(0, 1.4, road.z))
 
+  const gravel = samplePacked(world, GRAVEL, luma)
+  const roadRocks = samplePacked(world, ROAD_GRAVEL, luma)
+  const soil = w[0].add(w[1])
+  const gravelAmt = fray(
+    worldGravelPatch(world, lobes).mul(soil).mul(float(1).sub(paved)).mul(WORLD_GRAVEL_WEIGHT),
+    gravel.height,
+    blend('height'),
+  )
+  const roadAmt = fray(
+    roadGravelPatch(world, lobes).mul(paved).mul(ROAD_GRAVEL_WEIGHT),
+    roadRocks.height,
+    asphalt.height,
+  )
+  const soilColor = mix(blend('color'), gravel.color, gravelAmt)
+  const soilNormal = blend('normal')
+  const soilRough = mix(blend('rough').mul(0.15).add(0.83), gravel.rough, gravelAmt)
+
   const material = new THREE.MeshPhysicalNodeMaterial({ metalness: 0 })
-  material.colorNode = mix(blend('color'), asphalt.color, paved).mul(attribute('color', 'vec3')).mul(variation)
-  material.normalNode = normalMap(mix(blend('normal'), asphalt.normal, paved))
-  material.roughnessNode = mix(blend('rough').mul(0.15).add(0.83), asphalt.rough, paved)
-  material.clearcoatNode = asphaltCoat(paved)
+  material.colorNode = mix(mix(soilColor, asphalt.color, paved), roadRocks.color, roadAmt)
+    .mul(attribute('color', 'vec3'))
+    .mul(variation)
+  material.normalNode = normalMap(mix(mix(soilNormal, asphalt.normal, paved), roadRocks.normal, roadAmt))
+  material.roughnessNode = mix(mix(soilRough, asphalt.rough, paved), roadRocks.rough, roadAmt)
+  material.clearcoatNode = asphaltCoat(paved.mul(asphalt.gloss).mul(float(1).sub(roadAmt)))
   material.clearcoatRoughnessNode = float(ASPHALT_SHEEN)
   return material
 }
@@ -1176,19 +1610,24 @@ function bridgeDeckMaterial(src) {
   const drift = float(1).sub(smoothstepNode(0.1, 1.3, fromWall.add(lobes.mul(-0.9)).add(grain.mul(0.08)))).mul(0.45)
   const cover = clampNode(max(max(tongue, dust), drift), 0, 1)
 
+  const deckRough = texture(src.roughnessMap).g.mul(src.roughness)
   const material = new THREE.MeshPhysicalNodeMaterial({ metalness: 0, side: src.side })
   material.name = src.name
   material.colorNode = mix(texture(src.map).rgb.mul(src.color), sandColor, cover)
   material.normalNode = normalMap(
-    mix(texture(src.normalMap).rgb, mix(sand.normal, clean.normal, line), cover),
+    mix(
+      amplifyNormal(texture(src.normalMap).rgb, ASPHALT_NORMAL),
+      mix(sand.normal, clean.normal, line),
+      cover,
+    ),
     vec2(src.normalScale.x, src.normalScale.y),
   )
   material.roughnessNode = mix(
-    texture(src.roughnessMap).g.mul(src.roughness),
+    asphaltRoughness(deckRough),
     mix(sand.rough, clean.rough, line).mul(0.15).add(0.83),
     cover,
   )
-  material.clearcoatNode = asphaltCoat(float(1).sub(cover))
+  material.clearcoatNode = asphaltCoat(float(1).sub(cover).mul(asphaltGloss(deckRough)))
   material.clearcoatRoughnessNode = float(ASPHALT_SHEEN)
   return material
 }
@@ -1261,6 +1700,8 @@ function buildStartArch(world, scene, RAPIER) {
       })
     }
 
+    root.name = 'StartArch'
+    root.userData.placeable = true
     placeYaw(root, startPt.x, startPt.z, startPt.yaw, baseY, 0)
     scene.add(root)
 
@@ -1382,6 +1823,8 @@ export function buildWorld(world, scene, RAPIER) {
       if (o.material.map) o.material.map.anisotropy = 8
       if (o.material.name === 'BridgeDeck') o.material = bridgeDeckMaterial(o.material)
     })
+    root.name = 'StoneBridge'
+    root.userData.placeable = true
     placeYaw(root, bridgePt.x, bridgePt.z, bridgePt.yaw, BRIDGE_H, 0)
     scene.add(root)
   })
