@@ -131,6 +131,30 @@ export function createTruckBody(world) {
   return body
 }
 
+// Calls touching(i, j) for each pair of bodies (i < j) whose shells are in contact after the last step.
+export function forEachShellContact(world, bodies, touching) {
+  const index = new Map(bodies.map((body, i) => [body.handle, i]))
+  const seen = new Set()
+  for (let i = 0; i < bodies.length; i++) {
+    const body = bodies[i]
+    for (let k = 0; k < body.numColliders(); k++) {
+      const shell = body.collider(k)
+      if (shell.collisionGroups() !== SHELL_GROUPS) continue
+      world.contactPairsWith(shell, (other) => {
+        const j = index.get(other.parent()?.handle)
+        if (j === undefined || j <= i) return
+        const key = i * bodies.length + j
+        if (seen.has(key)) return
+        world.contactPair(shell, other, (manifold) => {
+          if (seen.has(key) || manifold.numContacts() === 0) return
+          seen.add(key)
+          touching(i, j)
+        })
+      })
+    }
+  }
+}
+
 export function applyDrag(body, dt) {
   const v = body.linvel()
   const horiz = Math.hypot(v.x, v.z)

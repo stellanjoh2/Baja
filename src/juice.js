@@ -8,6 +8,8 @@ const WIND_URL = '/sounds/desert-wind.wav'
 const NITRO_URL = '/sounds/nitro.mp3'
 const START_URL = '/sounds/engine-start.wav'
 const MUSIC_URL = '/sounds/soundtrack.mp3'
+const LAND_URL = '/sounds/landing.wav'
+const BUMP_URLS = ['/sounds/car-bump-1.wav', '/sounds/car-bump-2.wav']
 // Under the master bus (~0.2), so this sits behind engine and cheer.
 // +10 dB vs the first pass (× ~3.16).
 const WIND_LEVEL = 0.55 * 10 ** (10 / 20)
@@ -18,8 +20,11 @@ const NITRO_NEAR = 16
 const NITRO_HEAR = 90
 const START_LEVEL = 0.85
 const MUSIC_LEVEL = 0.42
-// The sprites are unlit, so ground albedo is scaled by the sun plus sky the ground receives.
-const LIGHT = [0.74, 0.62, 0.44]
+const LAND_LEVEL = 1.1
+const BUMP_LEVEL = 1.2
+// Bumps between two rivals: full volume nearby, silent past HEAR.
+const BUMP_NEAR = 12
+const BUMP_HEAR = 70
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
@@ -70,6 +75,8 @@ export function createJuice(scene) {
   dust.renderOrder = 2
   scene.add(dust)
 
+  // The sprites are unlit, so ground albedo is scaled by the light flat sunlit ground receives (setLight).
+  const light = [0.77, 0.48, 0.24]
   const emit = [0, 0, 0, 0]
   let cursor = 0
   let alive = 0
@@ -93,6 +100,18 @@ export function createJuice(scene) {
   let musicGain = null
   let musicStarting = null
   const bursts = []
+  const listener = { x: 0, z: 0 }
+  // One-shot samples: { raw, buffer, decoding } per file.
+  const landSample = { raw: null, buffer: null, decoding: null }
+  const bumpSamples = BUMP_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
+  ;[[LAND_URL, landSample], ...BUMP_URLS.map((url, i) => [url, bumpSamples[i]])].forEach(([url, sample]) => {
+    fetch(url)
+      .then((res) => res.arrayBuffer())
+      .then((data) => {
+        sample.raw = data
+      })
+      .catch(() => {})
+  })
   fetch(WIND_URL)
     .then((res) => res.arrayBuffer())
     .then((data) => {
@@ -137,9 +156,9 @@ export function createJuice(scene) {
     m.spin = Math.random() * Math.PI * 2
     m.spinRate = rand(-0.6, 0.6)
     shades[slot] = Math.random()
-    tints[slot * 3] = color[0] * LIGHT[0]
-    tints[slot * 3 + 1] = color[1] * LIGHT[1]
-    tints[slot * 3 + 2] = color[2] * LIGHT[2]
+    tints[slot * 3] = color[0] * light[0]
+    tints[slot * 3 + 1] = color[1] * light[1]
+    tints[slot * 3 + 2] = color[2] * light[2]
   }
 
   function tireDust(step, sample, emit) {
@@ -334,6 +353,61 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  function decodeSample(sample) {
+    if (sample.buffer || sample.decoding || !sample.raw || !ctx) return
+    sample.decoding = ctx.decodeAudioData(sample.raw.slice(0))
+      .then((buffer) => { sample.buffer = buffer })
+      .catch(() => {})
+      .finally(() => { sample.decoding = null })
+  }
+
+  function playSample(buffer, level, rate) {
+    const now = ctx.currentTime
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.playbackRate.value = rate
+    const gain = ctx.createGain()
+    gain.gain.value = level
+    source.connect(gain)
+    gain.connect(nodes.master)
+    source.start(now)
+    bursts.push(gain)
+    source.onended = () => {
+      try { source.disconnect(); gain.disconnect() } catch (err) {}
+      const index = bursts.indexOf(gain)
+      if (index >= 0) bursts.splice(index, 1)
+    }
+  }
+
+  function landing(impact) {
+    if (!landSample.buffer) {
+      thump(impact)
+      return
+    }
+    if (muted) return
+    const hard = clamp((impact - 2.5) / 12, 0, 1)
+    // Big drops play a little lower so they sound heavier.
+    playSample(landSample.buffer, LAND_LEVEL * (0.25 + 0.75 * hard), (1.12 - hard * 0.22) * rand(0.96, 1.04))
+  }
+
+  // strength: closing speed in m/s. Position is only used when the player is not involved.
+  function bump(strength, x, z, involvesPlayer) {
+    if (!nodes || muted || !ctx || strength < 1) return
+    try {
+      const ready = bumpSamples.filter((s) => s.buffer)
+      if (!ready.length) return
+      let level = BUMP_LEVEL * clamp(0.15 + (strength - 1) / 10, 0.15, 1)
+      if (!involvesPlayer) {
+        const d = Math.hypot(x - listener.x, z - listener.z)
+        if (d >= BUMP_HEAR) return
+        const fade = clamp((BUMP_HEAR - d) / (BUMP_HEAR - BUMP_NEAR), 0, 1)
+        level *= fade * fade
+      }
+      const sample = ready[(Math.random() * ready.length) | 0]
+      playSample(sample.buffer, level, rand(0.88, 1.1) - clamp(strength / 40, 0, 0.15))
+    } catch (err) {}
+  }
+
   function stopNitroVoice(voice, fade = 0.08) {
     if (!voice.gain || !ctx) {
       voice.source = null
@@ -497,6 +571,8 @@ export function createJuice(scene) {
       decodeNitro()
       decodeStart()
       decodeMusic()
+      decodeSample(landSample)
+      bumpSamples.forEach(decodeSample)
     } catch (err) {
       try { if (ctx) ctx.close() } catch (closeErr) {}
       ctx = null
@@ -597,12 +673,16 @@ export function createJuice(scene) {
       if (!nitroBuffer && nitroRaw) decodeNitro()
       if (!startBuffer && startRaw) decodeStart()
       if (!musicBuffer && musicRaw) decodeMusic()
+      decodeSample(landSample)
+      bumpSamples.forEach(decodeSample)
+      listener.x = sample.position?.x ?? listener.x
+      listener.z = sample.position?.z ?? listener.z
       if (musicGain) {
         const music = muted ? 0 : MUSIC_LEVEL * (sample.paused ? 0.55 : 1)
         musicGain.gain.setTargetAtTime(music, now, 0.25)
       }
       nodes.master.gain.setTargetAtTime(muted ? 0 : 0.2, now, 0.02)
-      if (sample.impact > 2.5) thump(sample.impact)
+      if (sample.impact > 2.5) landing(sample.impact)
     } catch (err) {}
   }
 
@@ -633,6 +713,7 @@ export function createJuice(scene) {
   return {
     resume,
     beep,
+    bump,
     engineStart,
     startMusic,
     update(dt, sample) {
@@ -647,6 +728,11 @@ export function createJuice(scene) {
       tireDust(step, sample, emitState)
     },
     setMuted,
+    setLight(rgb) {
+      light[0] = rgb[0]
+      light[1] = rgb[1]
+      light[2] = rgb[2]
+    },
     count,
   }
 }

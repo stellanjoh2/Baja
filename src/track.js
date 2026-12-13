@@ -854,16 +854,58 @@ const GROUND_LAYERS = [
   { name: 'cleansand', tile: 4, tint: [0.78, 0.75, 0.78], mean: 0.342, std: 0.067, avg: [0.4648, 0.3219, 0.1766] },
 ]
 
+// CPU copy of desert_color's linear luminance, for the shader's macro brightness term.
+const macroLuma = { data: null, width: 0, height: 0 }
+if (typeof Image !== 'undefined') {
+  const img = new Image()
+  img.onload = () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = img.width
+    canvas.height = img.height
+    const g = canvas.getContext('2d', { willReadFrequently: true })
+    g.drawImage(img, 0, 0)
+    const px = g.getImageData(0, 0, img.width, img.height).data
+    const toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+    const lut = Float32Array.from({ length: 256 }, (_, i) => toLinear(i / 255))
+    const data = new Float32Array(img.width * img.height)
+    for (let i = 0; i < data.length; i++) {
+      data[i] = 0.2126 * lut[px[i * 4]] + 0.7152 * lut[px[i * 4 + 1]] + 0.0722 * lut[px[i * 4 + 2]]
+    }
+    Object.assign(macroLuma, { data, width: img.width, height: img.height })
+  }
+  img.src = '/textures/ground/desert_color.jpg'
+}
+
+// Same as groundMaterial's `variation`: bilinear, repeat-wrapped, flipY like TextureLoader.
+function macroVariation(x, z) {
+  const { data, width, height } = macroLuma
+  if (!data) return 1
+  const u = (x * 0.8 + z * 0.6) / 61
+  const v = (z * 0.8 - x * 0.6) / 61
+  const fx = (u - Math.floor(u)) * width - 0.5
+  const fy = (1 - (v - Math.floor(v))) * height - 0.5
+  const x0 = Math.floor(fx)
+  const y0 = Math.floor(fy)
+  const tx = fx - x0
+  const ty = fy - y0
+  const at = (i, j) => data[(((j % height) + height) % height) * width + (((i % width) + width) % width)]
+  const top = at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx
+  const bottom = at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx
+  const macro = (top * (1 - ty) + bottom * ty) / GROUND_LAYERS[0].mean
+  return 1 + (macro - 1) * 0.3
+}
+
 // Average linear albedo of the ground at a point, without texture detail.
 export function groundColorAt(x, z, out = [0, 0, 0]) {
   const q = closest(x, z)
   const h = heightFrom(x, z, q)
   const w = groundLayers(x, z, q, h)
   const tint = groundTint(x, z, h)
+  const variation = macroVariation(x, z)
   for (let c = 0; c < 3; c++) {
     let sum = 0
     for (let i = 0; i < GROUND_LAYERS.length; i++) sum += w[i] * GROUND_LAYERS[i].avg[c] * GROUND_LAYERS[i].tint[c]
-    out[c] = sum * tint[c]
+    out[c] = sum * tint[c] * variation
   }
   return out
 }

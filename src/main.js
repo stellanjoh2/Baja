@@ -19,7 +19,7 @@ import { PLAYER_SLOT, createRivals } from './rivals.js'
 import { buildWorld, CENTERLINE, GATES, gridPose, groundColorAt, isOffLimits, onPavement, respawnPose, roadPose, terrainHeight, TRACK_HALF } from './track.js'
 import { CORNERS, poseWheels, rigTruck, setTruckBrightness } from './truck.js'
 import { createWater } from './water.js'
-import { AIR, airControl, applyDrag, createNitro, createTruckBody, createVehicle, placeBody, stepNitro, SUSPENSION } from './vehicle.js'
+import { AIR, airControl, applyDrag, createNitro, createTruckBody, createVehicle, forEachShellContact, placeBody, stepNitro, SUSPENSION } from './vehicle.js'
 import { LOOK } from './look.js'
 
 const MAP_LINE = [...CENTERLINE, CENTERLINE[0]]
@@ -87,6 +87,25 @@ function clamp(v, a, b) {
 }
 
 // Underdamped spring. zeta under 1 overshoots once, which is the weight.
+// Cosine-weighted mean radiance of the upper hemisphere of an equirect HDRI (row 0 = zenith).
+// Times environmentIntensity, this is what an upward-facing Lambert surface gets per unit albedo.
+function upwardDiffuse(hdri, step = 4) {
+  const { data, width, height } = hdri.image
+  const read = data instanceof Uint16Array ? THREE.DataUtils.fromHalfFloat : (v) => v
+  const sum = [0, 0, 0]
+  let weight = 0
+  for (let y = 0; y < height / 2; y += step) {
+    const elev = Math.PI / 2 - ((y + 0.5) / height) * Math.PI
+    const w = Math.sin(elev) * Math.cos(elev)
+    for (let x = 0; x < width; x += step) {
+      const i = (y * width + x) * 4
+      for (let c = 0; c < 3; c++) sum[c] += read(data[i + c]) * w
+      weight += w
+    }
+  }
+  return sum.map((v) => v / weight)
+}
+
 function damp(value, vel, target, omega, zeta, dt) {
   const accel = omega * omega * (target - value) - 2 * zeta * omega * vel
   vel += accel * dt
@@ -256,6 +275,7 @@ async function main() {
   scene.backgroundIntensity = 1
   scene.environment = hdri
   scene.environmentIntensity = 0.28
+  const skyDiffuse = upwardDiffuse(hdri)
   const water = createWater(scene)
 
   const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 500)
@@ -320,11 +340,18 @@ async function main() {
     scene.fog.near = s.fogNear
     scene.fog.far = Math.max(s.fogFar, s.fogNear + 1)
     grade?.apply(s)
+    // Diffuse light on flat sunlit ground, matching three's Lambert (albedo / π per light).
+    const up = Math.max(Math.sin(THREE.MathUtils.degToRad(s.sunElevation)), 0)
+    const sunC = new THREE.Color(s.sunColor)
+    const skyC = new THREE.Color(s.skyColor)
+    const sunK = (s.sunIntensity * up) / Math.PI
+    const hemiK = s.hemiIntensity / Math.PI
+    juice.setLight(['r', 'g', 'b'].map((c, i) => sunC[c] * sunK + skyC[c] * hemiK + skyDiffuse[i] * scene.environmentIntensity))
   }
+  const juice = createJuice(scene)
   const tuner = createTuner(applyLook)
   applyLook(tuner.settings)
   grade = createLook(renderer, scene, camera, tuner.settings)
-  const juice = createJuice(scene)
   buildWorld(world, scene, RAPIER)
   const crowd = await createCrowd(scene)
   createFlora(scene, crowd.spots)
@@ -352,6 +379,12 @@ async function main() {
   const body = createTruckBody(world)
   const vehicle = createVehicle(world, body, truck.corners)
   const truckBodies = [body, ...rivals.list.map((r) => r.body)]
+  // Truck-on-truck bumps: velocities from before the step give the closing speed the contact removed.
+  const BUMP_REARM = 0.25
+  const preStepVel = truckBodies.map(() => ({ x: 0, y: 0, z: 0 }))
+  const lastBump = new Map()
+  let touchingPairs = new Set()
+  let bumpClock = 0
   const nitro = createNitro(1)
   const playerView = { isPlayer: true, progress: 0 }
   const playerProgress = createProgress()
@@ -567,7 +600,14 @@ async function main() {
     }
     if (grounded > 0) hasLanded = true
 
+    truckBodies.forEach((b, i) => {
+      const v = b.linvel()
+      preStepVel[i].x = v.x
+      preStepVel[i].y = v.y
+      preStepVel[i].z = v.z
+    })
     world.step()
+    detectBumps(dt)
     crowd.hit(truckBodies)
     tick(race, dt)
     rivals.settle(dt, aiPhase, playerView, race.raceTime)
@@ -609,6 +649,25 @@ async function main() {
       return input
     }
     return input
+  }
+
+  function detectBumps(dt) {
+    bumpClock += dt
+    const touchingNow = new Set()
+    forEachShellContact(world, truckBodies, (i, j) => {
+      const key = i * truckBodies.length + j
+      touchingNow.add(key)
+      if (touchingPairs.has(key) || bumpClock - (lastBump.get(key) ?? -Infinity) < BUMP_REARM) return
+      const a = preStepVel[i]
+      const b = preStepVel[j]
+      const closing = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+      if (closing < 1) return
+      lastBump.set(key, bumpClock)
+      const pa = truckBodies[i].translation()
+      const pb = truckBodies[j].translation()
+      juice.bump(closing, (pa.x + pb.x) / 2, (pa.z + pb.z) / 2, i === 0)
+    })
+    touchingPairs = touchingNow
   }
 
   // Physics runs at a fixed 60 Hz but the display may not, so visuals blend the

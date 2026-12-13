@@ -50,9 +50,10 @@ export class WaterMesh extends Mesh {
     this.distortionScale = uniform(
       options.distortionScale !== undefined ? options.distortionScale : 20.0,
     )
+    this.waveSpeed = uniform(options.waveSpeed !== undefined ? options.waveSpeed : 0.5)
 
     const getNoise = Fn(([uv]) => {
-      const offset = time
+      const offset = time.mul(this.waveSpeed)
       const uv0 = uv.mul(1 / 103).add(offset.mul(vec2(1 / 17, 1 / 29))).toVar()
       const uv1 = uv.mul(1 / 107).sub(offset.mul(vec2(-1 / 19, 1 / 31))).toVar()
       const uv2 = uv.mul(vec2(1 / 8907.0, 1 / 9803.0)).add(offset.mul(vec2(1 / 101, 1 / 97))).toVar()
