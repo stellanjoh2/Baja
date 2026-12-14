@@ -33,6 +33,9 @@ const LOW_GRIP = 0.38
 const REVERSE = 0.62
 const CORNER_F = 7.2
 const CORNER_R = 8.6
+// Normal driving. The fronts were already at the limit, so more lock only
+// scrubbed. A fifth more lateral bite, given back as a slide builds.
+const TURN = 0.2
 const LONG_STIFF = 10.5
 const MU_LAT = 1.12
 const MU_LONG = 1.05
@@ -57,7 +60,7 @@ const PITCH_DAMP = 1600
 const DRIFT_REAR_GRIP = 0.55
 const DRIFT_YAW = 9000
 const DRIFT_HOLD_FADE = 0.3
-const DRIFT_FADE = 1.6
+const DRIFT_FADE = 2.4
 const MAX_BETA = 1.0
 // Plain cornering loosens the rear with speed so the tail swings wider in fast turns.
 // Nothing below CARVE_LOW m/s, full effect from CARVE_HIGH m/s.
@@ -495,7 +498,9 @@ export function createVehicle(world, body, corners) {
       let muLat = MU_LAT * sens
       let muLong = MU_LONG * sens
       if (!wheel.front) muLong *= 1 + LOW_GRIP * low * (1 - drift)
-      let corner = (wheel.front ? CORNER_F : CORNER_R) * load
+      const turn = 1 + TURN * (1 - drift)
+      muLat *= turn
+      let corner = (wheel.front ? CORNER_F : CORNER_R) * load * turn
       if (!wheel.front) {
         muLat *= 1 - DRIFT_REAR_GRIP * drift
         corner *= (1 - 0.4 * drift) * carve

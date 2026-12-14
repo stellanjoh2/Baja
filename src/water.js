@@ -79,5 +79,8 @@ export function createWater(scene) {
       water.sunDirection.value.copy(direction).normalize()
       water.sunColor.value.set(color)
     },
+    setColor(color) {
+      water.waterColor.value.set(color)
+    },
   }
 }

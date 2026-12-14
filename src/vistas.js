@@ -161,6 +161,7 @@ function vistaMaterial() {
 export function createVistas(scene) {
   const root = new THREE.Group()
   root.name = 'Vistas'
+  // Pivot is the map center (ground runs -260..260 by -200..200). Yaw walks the ranges around the island.
   // Long sierra across the north of the bay, behind the yacht.
   root.add(buildIsland('VistaRange', rangeHeight, 160, 530, 0.1, 22, 580))
   // Two-lobed headland just behind the yacht, with a channel before the range.

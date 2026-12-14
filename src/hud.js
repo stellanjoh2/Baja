@@ -7,14 +7,16 @@ export function createHud() {
     return node
   }
 
-  const root = add('div', 'hud is-off', document.body)
+  const root = add('div', 'hud', document.body)
 
   const menu = add('div', 'menu', root)
   add('h1', null, menu, 'MAD CUP')
   add('div', 'accent', menu)
   add('p', null, menu, 'Three laps. Three rivals. Shift for nitro.')
-  const playBtn = add('button', 'btn', menu, 'PLAY')
+  const playBtn = add('button', 'btn', menu, 'RACE')
   playBtn.type = 'button'
+  const autoBtn = add('button', 'btn', menu, 'AUTO-RACE')
+  autoBtn.type = 'button'
 
   const countdown = add('div', 'countdown', root)
   const gantry = add('div', 'lights', countdown)
@@ -82,6 +84,7 @@ export function createHud() {
   const flashEl = add('div', 'flash', root)
 
   let playFn = () => {}
+  let autoFn = () => {}
   let againFn = () => {}
   let resumeFn = () => {}
   let restartFn = () => {}
@@ -91,6 +94,7 @@ export function createHud() {
   let musicOn = true
   let flashGen = 0
   playBtn.addEventListener('click', () => playFn())
+  autoBtn.addEventListener('click', () => autoFn())
   againBtn.addEventListener('click', () => againFn())
   resumeBtn.addEventListener('click', () => resumeFn())
   restartBtn.addEventListener('click', () => restartFn())
@@ -123,6 +127,9 @@ export function createHud() {
     onPlay(fn) {
       playFn = fn
     },
+    onAuto(fn) {
+      autoFn = fn
+    },
     onAgain(fn) {
       againFn = fn
     },
@@ -143,6 +150,9 @@ export function createHud() {
     setMenuVisible(visible) {
       menu.classList.toggle('is-hidden', !visible)
       dock.classList.toggle('is-hidden', !!visible)
+    },
+    setOff(off) {
+      root.classList.toggle('is-off', !!off)
     },
     setFinished(title, sub) {
       const show = title != null

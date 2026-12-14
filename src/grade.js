@@ -1,9 +1,9 @@
-import { ACESFilmicToneMapping, AgXToneMapping, LinearToneMapping, NeutralToneMapping, ReinhardToneMapping, RenderPipeline, SRGBColorSpace, Vector3 } from 'three/webgpu'
+import { ACESFilmicToneMapping, AgXToneMapping, ClampToEdgeWrapping, LinearToneMapping, NeutralToneMapping, NoColorSpace, ReinhardToneMapping, RenderPipeline, SRGBColorSpace, TextureLoader, Vector3 } from 'three/webgpu'
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { film } from 'three/addons/tsl/display/FilmNode.js'
 import { motionBlur } from 'three/addons/tsl/display/MotionBlur.js'
-import { convertToTexture, dot, float, int, mix, pass, renderOutput, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { convertToTexture, dot, float, int, luminance, mix, pass, renderOutput, screenUV, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 
 export const TONE_MAPPINGS = {
   ACES: ACESFilmicToneMapping,
@@ -34,11 +34,24 @@ export function createLook(renderer, scene, camera, settings) {
     aberration: uniform(0),
     aberrationScale: uniform(0.25),
     nitro: uniform(0),
+    lensDirt: uniform(settings.lensDirt ?? 1.6),
+    lensDirtView: uniform(0),
   }
+
+  // Byte values, not sRGB-linearized — the mask is authored against HDR bloom.
+  const dirtMap = new TextureLoader().load('/textures/vfx/lens_dirt.jpg')
+  dirtMap.colorSpace = NoColorSpace
+  dirtMap.wrapS = dirtMap.wrapT = ClampToEdgeWrapping
+  const dirtTex = texture(dirtMap)
+  const _view = new Vector3()
 
   const glow = bloom(color, settings.bloomStrength, settings.bloomRadius, settings.bloomThreshold)
 
-  const lit = color.add(glow)
+  // Dirt lights from the sun in frame, and from bloom hot enough to flare the glass.
+  const dirt = dirtTex.sample(screenUV).rgb
+  const hot = smoothstep(float(4), float(12), luminance(glow.rgb))
+  const dirtAmount = u.lensDirtView.max(hot).mul(u.lensDirt)
+  const lit = color.add(glow).add(vec4(dirt.mul(dirtAmount), 0))
   const mid = float(0.18)
   // Contrast pivots on mid-grey, so deep shade dips below zero; ACES turns negatives teal.
   let graded = lit.rgb.sub(mid).mul(u.contrast).add(mid).max(0)
@@ -84,6 +97,7 @@ export function createLook(renderer, scene, camera, settings) {
     u.grain.value = s.grain
     u.aberration.value = s.aberration
     u.aberrationScale.value = s.aberrationScale
+    u.lensDirt.value = s.lensDirt
   }
 
   apply(settings)
@@ -92,6 +106,17 @@ export function createLook(renderer, scene, camera, settings) {
     apply,
     setNitro(amount) {
       u.nitro.value = amount
+    },
+    // smoothstep(0.62, 0.93, dot(view, sun)) — off until aimed well into the sun.
+    setSun(direction) {
+      if (!direction) {
+        u.lensDirtView.value = 0
+        return
+      }
+      camera.getWorldDirection(_view)
+      const d = Math.max(0, _view.dot(direction))
+      const t = Math.min(1, Math.max(0, (d - 0.62) / 0.31))
+      u.lensDirtView.value = t * t * (3 - 2 * t)
     },
     render() {
       pipeline.render()

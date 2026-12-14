@@ -4,6 +4,13 @@ import { LOOK } from './look.js'
 const STORAGE_KEY = 'mad-cup-look-v4'
 
 const SECTIONS = [
+  ['HDRI', [
+    ['hdriBrightness', 'Brightness', 0, 8, 0.01],
+    ['hdriRotation', 'Rotation', -180, 180, 1],
+  ]],
+  ['Mountain vista', [
+    ['vistaRotation', 'Rotation', -180, 180, 1],
+  ]],
   ['Exposure', [
     ['exposure', 'Exposure', 0.2, 3, 0.01],
     ['toneMapping', 'Tone mapping', Object.keys(TONE_MAPPINGS)],
@@ -19,18 +26,11 @@ const SECTIONS = [
     ['sunIntensity', 'Intensity', 0, 8, 0.05],
     ['sunElevation', 'Elevation', 5, 89, 0.5],
     ['sunAzimuth', 'Azimuth', -180, 180, 1],
+    ['sunShadowOpacity', 'Shadow opacity', 0, 1, 0.01],
   ]],
   ['Sun flare', [
-    ['flareColor', 'Color'],
-    ['flareSize', 'Size', 0, 2000, 1],
-    ['flareGhost1Size', 'Ghost 1 size', 0, 400, 1],
-    ['flareGhost1Dist', 'Ghost 1 distance', 0, 1.5, 0.01],
-    ['flareGhost2Size', 'Ghost 2 size', 0, 400, 1],
-    ['flareGhost2Dist', 'Ghost 2 distance', 0, 1.5, 0.01],
-    ['flareGhost3Size', 'Ghost 3 size', 0, 400, 1],
-    ['flareGhost3Dist', 'Ghost 3 distance', 0, 1.5, 0.01],
-    ['flareGhost4Size', 'Ghost 4 size', 0, 400, 1],
-    ['flareGhost4Dist', 'Ghost 4 distance', 0, 1.5, 0.01],
+    ['flareIntensity', 'Intensity', 0, 3, 0.01],
+    ['flareScale', 'Scale', 0, 3, 0.01],
   ]],
   ['Ambient', [
     ['skyColor', 'Sky color'],
@@ -43,6 +43,9 @@ const SECTIONS = [
     ['fogOpacity', 'Opacity', 0, 1, 0.01],
     ['fogNear', 'Fog start', 0, 400, 1],
     ['fogFar', 'Fog end', 10, 600, 1],
+  ]],
+  ['Water', [
+    ['waterColor', 'Color'],
   ]],
   ['Grade', [
     ['contrast', 'Contrast', 0.5, 2, 0.01],
@@ -59,6 +62,7 @@ const SECTIONS = [
     ['grain', 'Grain', 0, 1, 0.01],
     ['aberration', 'Chromatic aberration', 0, 1, 0.01],
     ['aberrationScale', 'Aberration scale', 0, 2, 0.01],
+    ['lensDirt', 'Dirt strength', 0, 4, 0.01],
   ]],
   ['Cars', [
     ['carBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
