@@ -21,9 +21,9 @@ const CLIPS = [
 // Cheer fades in near a cluster; silent past HEAR_DIST.
 const HEAR_DIST = 52
 const FULL_DIST = 18
-const CHEER_LEVEL = 0.28
+const CHEER_LEVEL = 0.4
 const OUCH_URLS = ['/sounds/crowd-ouch-1.wav', '/sounds/crowd-ouch-2.wav', '/sounds/crowd-ouch-3.wav']
-const OUCH_LEVEL = 0.7 * 10 ** (-3 / 20)
+const OUCH_LEVEL = 0.7 * 10 ** (-10 / 20)
 const OUCH_HEAR_DIST = 60
 // Plowing through a crowd hits many people in one step; cap the yelps so they don't stack into noise.
 const OUCH_MAX_VOICES = 3
@@ -45,7 +45,8 @@ const FLASH_LIFE = 0.14
 const FLASH_SIZE = 4.125
 // Well above the bloom threshold so each pop glows.
 const FLASH_PEAK = 9
-const FLASH_LEVEL = 0.35
+// Was about 10 dB under a car on gas. +6 dB keeps a close shutter with the mix.
+const FLASH_LEVEL = 0.35 * 10 ** (6 / 20)
 const FLASH_HEAR_DIST = 40
 const FLASH_MAX_VOICES = 4
 const FLASH_GAP = 0.05
@@ -94,7 +95,10 @@ const SPOTS = [
 // Closest safe stand is on the berm lip; rows fan out onto walls and ridges.
 const MIN_ROW = 8.5
 const FRONT_ROW = 13
-const SPACING = 0.62
+// Idle arms reach 0.62 m from the origin, before the per-person scale
+// (SCALE * 0.9 to SCALE * 1.1). Centers closer than a diameter intersect.
+const BODY_REACH = 0.62
+const STAND = BODY_REACH * 2 * SCALE * 1.1
 // Open fringe stands on the dirt, about 2 m deep, so the front is a ragged band
 // instead of one file. The inner edge is ~2 m onto the road from the old 6.4 m lip
 // (the strip edge is 5.75 m). The start uses its own lip, behind the barriers.
@@ -372,28 +376,45 @@ function onBridge(s) {
   return ds < WING_END
 }
 
-function placeSpot(spot, rand) {
+function claimStand(taken, x, z) {
+  const key = `${Math.floor(x / STAND)},${Math.floor(z / STAND)}`
+  let list = taken.get(key)
+  if (!list) taken.set(key, (list = []))
+  list.push({ x, z })
+}
+
+// True when someone already stands inside the idle diameter.
+function tooClose(taken, x, z) {
+  const cx = Math.floor(x / STAND)
+  const cz = Math.floor(z / STAND)
+  const limit = STAND * STAND
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const list = taken.get(`${cx + dx},${cz + dz}`)
+      if (!list) continue
+      for (let i = 0; i < list.length; i++) {
+        const q = list[i]
+        const ddx = q.x - x
+        const ddz = q.z - z
+        if (ddx * ddx + ddz * ddz < limit) return true
+      }
+    }
+  }
+  return false
+}
+
+function placeSpot(spot, rand, taken) {
   const center = pointAtT(spot.t)
   const people = []
-  const taken = new Set()
-  const cellOf = (x, z) => `${Math.floor(x / SPACING)},${Math.floor(z / SPACING)}`
-  const crowded = (x, z) => {
-    const cx = Math.floor(x / SPACING)
-    const cz = Math.floor(z / SPACING)
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dz = -1; dz <= 1; dz++) if (taken.has(`${cx + dx},${cz + dz}`)) return true
-    }
-    return false
-  }
   const maxRow = FRONT_ROW + spot.depth + 18
   const closeGoal = Math.round(spot.count * CLOSE_SHARE)
   // The start stands behind the barriers, so that crowd stays put. Open sections step aside.
   const sheltered = spot.lip != null
   let close = 0
-  // Extra tries: ridge/view filters reject bank bottoms and bowls.
+  // Extra tries: ridge/view filters and the stand gap reject a lot of samples.
   // The first stretch only accepts the lip fringe; after that the berm fills as before.
   const fringeTries = spot.count * 8
-  for (let tries = 0; tries < spot.count * 20 && people.length < spot.count; tries++) {
+  for (let tries = 0; tries < spot.count * 40 && people.length < spot.count; tries++) {
     const bold = close < closeGoal && tries < fringeTries
     const along = (rand() - 0.5) * spot.spread
     const p = pointAtS(center.s + along)
@@ -469,12 +490,12 @@ function placeSpot(spot, rand) {
       seated = true
       break
     }
-    if (!seated || crowded(x, z) || onBridge(seat.s)) continue
+    if (!seated || tooClose(taken, x, z) || onBridge(seat.s)) continue
     const homeY = y - 0.04
     const step = bold && !sheltered ? shyStep(x, homeY, z, seat, rand, edge, danger) : null
     // A lip try that climbed into the safe rows is not the fringe. Leave the slot open.
     if (bold && !sheltered && !step) continue
-    taken.add(cellOf(x, z))
+    claimStand(taken, x, z)
     if (bold) close++
     // Face the road, loosely.
     const yaw = Math.atan2(-p.fz * spot.side, p.fx * spot.side) + (rand() - 0.5) * 1.1
@@ -877,10 +898,17 @@ export async function createCrowd(scene) {
     clusters.push(cluster)
     total += people.length
   }
-  for (const spot of SPOTS) addCluster(placeSpot(spot, rand).people)
-  addCluster(foodTruckGuests())
-  addCluster(paddockCrew())
-  for (const group of yachtGuests()) addCluster(group)
+  const guests = foodTruckGuests()
+  const crew = paddockCrew()
+  const boats = yachtGuests()
+  const taken = new Map()
+  for (const p of guests) claimStand(taken, p.x, p.z)
+  for (const p of crew) claimStand(taken, p.x, p.z)
+  for (const group of boats) for (const p of group) claimStand(taken, p.x, p.z)
+  for (const spot of SPOTS) addCluster(placeSpot(spot, rand, taken).people)
+  addCluster(guests)
+  addCluster(crew)
+  for (const group of boats) addCluster(group)
   const cheer = await createCheer(clusters)
   const flashes = createFlashes(scene)
   let lastX = null

@@ -44,7 +44,8 @@ const SPEED = 11
 // Keel is near local y = 0. This puts the waterline about a quarter up the hull.
 const DRAFT = 0.24
 // Nose is model -X. Mixamo faces +Z, so the rider yaws onto the bars.
-const SEAT = { x: 0.42, y: 0.84, z: 0, yaw: -Math.PI / 2, scale: 0.86 }
+// Cushion top is ~0.75. The rig origin is the feet, so this puts the shorts on it.
+const SEAT = { x: 0.42, y: 0.4, z: 0, yaw: -Math.PI / 2, scale: 0.86 }
 const WAKE_STEPS = 20
 const WAKE_GAP = 1.05
 const WAKE_START = 1.7
@@ -77,12 +78,12 @@ const YACHT_RIDERS = [
   { color: 0x2f9a6a, skin: 30, phase: 0.5 },
 ]
 
-// [bone, pitch, swing] in degrees. Thighs straddle, arms reach the bars.
+// [bone, pitch, swing] in degrees. Thighs straddle the side decks, arms reach the bars.
 const RIDE = [
-  ['LeftUpLeg_019', 74, 26],
-  ['RightUpLeg_024', 74, -26],
-  ['LeftLeg_020', -78, 6],
-  ['RightLeg_025', -78, -6],
+  ['LeftUpLeg_019', 74, 50],
+  ['RightUpLeg_024', 74, -50],
+  ['LeftLeg_020', -98, 6],
+  ['RightLeg_025', -98, -6],
   ['LeftFoot_021', 16, 0],
   ['RightFoot_026', 16, 0],
   ['Spine_02', 26, 0],

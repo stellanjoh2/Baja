@@ -11,10 +11,20 @@ const START_URL = '/sounds/v8-engine-start.wav'
 const MUSIC_URL = '/sounds/soundtrack.mp3'
 const LAND_URL = '/sounds/landing.wav'
 const BUMP_URLS = ['/sounds/car-bump-1.wav', '/sounds/car-bump-2.wav']
+const ENGINE_URL = '/sounds/engine-run.wav'
+const GRAVEL_URL = '/sounds/gravel.wav'
+const REV_URLS = [1, 2, 3, 4, 5].map((i) => `/sounds/engine-rev-${i}.wav`)
+// Cruise was lost under the wind. Idle stays small; driving is the loud part.
+const REV_LEVEL = 2.6
+const ENGINE_NEAR = 22
+const ENGINE_HEAR = 155
+// A rival beside you, relative to the cockpit loop.
+const RIVAL_ENGINE = 0.62
+// Peaks near full scale. Full dirt pace stays under the engine.
+const GRAVEL_LEVEL = 1.05
 const START_CROWD_URL = '/sounds/735058__kevp888__240414_191448_it_supporters_during_basketball_game_in_florence.wav'
-// Under the master bus (~0.2), so this sits behind engine and cheer.
-// +10 dB vs the first pass (× ~3.16).
-const WIND_LEVEL = 0.55 * 10 ** (10 / 20)
+// The wind take peaks around -39 dBFS, so this is mostly makeup. It stays a bed under the song.
+const WIND_LEVEL = 0.55 * 10 ** (22 / 20)
 const NITRO_LEVEL = 0.9
 const RIVAL_NITRO_LEVEL = 0.7
 // Rival nitro: full volume nearby, silent past HEAR.
@@ -25,10 +35,10 @@ const START_LEVEL = 0.55
 // The take is a long idle. Hold through the open, then fade so the live engine can take over.
 const START_HOLD = 10
 const START_FADE = 3
-// +3 dB vs the previous mix (× ~1.41).
-const MUSIC_LEVEL = 0.42 * 10 ** (3 / 20)
-const LAND_LEVEL = 1.1
-const BUMP_LEVEL = 1.2
+// Loud parts of the song land about 6 dB under one car on the gas.
+const MUSIC_LEVEL = 0.42 * 10 ** (9 / 20)
+const LAND_LEVEL = 1.74
+const BUMP_LEVEL = 1.9
 // Bumps between two rivals: full volume nearby, silent past HEAR.
 const BUMP_NEAR = 12
 const BUMP_HEAR = 70
@@ -123,12 +133,25 @@ export function createJuice(scene) {
   let musicSource = null
   let musicGain = null
   let musicStarting = null
+  let musicLive = false
   const bursts = []
   const listener = { x: 0, z: 0 }
   // One-shot samples: { raw, buffer, decoding } per file.
   const landSample = { raw: null, buffer: null, decoding: null }
   const bumpSamples = BUMP_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
-  ;[[LAND_URL, landSample], ...BUMP_URLS.map((url, i) => [url, bumpSamples[i]])].forEach(([url, sample]) => {
+  const engineSample = { raw: null, buffer: null, decoding: null }
+  const gravelSample = { raw: null, buffer: null, decoding: null }
+  const gravelVoice = { source: null, gain: null, pan: null }
+  const revSamples = REV_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
+  const playerEngine = { source: null, gain: null, pan: null, rev: null, cursor: 0, detune: 1, phase: 0.2 }
+  const rivalEngines = []
+  ;[
+    [LAND_URL, landSample],
+    ...BUMP_URLS.map((url, i) => [url, bumpSamples[i]]),
+    [ENGINE_URL, engineSample],
+    [GRAVEL_URL, gravelSample],
+    ...REV_URLS.map((url, i) => [url, revSamples[i]]),
+  ].forEach(([url, sample]) => {
     fetch(url)
       .then((res) => res.arrayBuffer())
       .then((data) => {
@@ -312,24 +335,18 @@ export function createJuice(scene) {
   function build(context) {
     const master = context.createGain()
     master.gain.value = muted ? 0 : 0.2
-    master.connect(context.destination)
+    // Only the stacked peaks (boost on top of the car and the song). Cruise and music stay under it.
+    const limiter = context.createDynamicsCompressor()
+    limiter.threshold.value = -4
+    limiter.knee.value = 3
+    limiter.ratio.value = 12
+    limiter.attack.value = 0.003
+    limiter.release.value = 0.15
+    master.connect(limiter)
+    limiter.connect(context.destination)
     const noise = context.createBuffer(1, context.sampleRate, context.sampleRate)
     const data = noise.getChannelData(0)
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
-
-    const engineOsc = context.createOscillator()
-    engineOsc.type = 'sawtooth'
-    engineOsc.frequency.value = 40
-    const engineFilter = context.createBiquadFilter()
-    engineFilter.type = 'lowpass'
-    engineFilter.frequency.value = 420
-    engineFilter.Q.value = 0.7
-    const engineGain = context.createGain()
-    engineGain.gain.value = 0
-    engineOsc.connect(engineFilter)
-    engineFilter.connect(engineGain)
-    engineGain.connect(master)
-    engineOsc.start()
 
     const slideSource = context.createBufferSource()
     slideSource.buffer = noise
@@ -345,7 +362,7 @@ export function createJuice(scene) {
     slideGain.connect(master)
     slideSource.start()
 
-    return { master, noise, engineOsc, engineFilter, engineGain, slideFilter, slideGain }
+    return { master, noise, slideFilter, slideGain }
   }
 
   async function startWind() {
@@ -687,12 +704,13 @@ export function createJuice(scene) {
   }
 
   function startMusic() {
+    musicLive = true
     if (!nodes || !ctx || musicSource || musicStarting) return
     if (!musicBuffer) {
       musicStarting = decodeMusic()
         .then(() => {
           musicStarting = null
-          if (musicBuffer) startMusic()
+          if (musicLive && musicBuffer) startMusic()
         })
         .catch(() => { musicStarting = null })
       return
@@ -710,6 +728,22 @@ export function createJuice(scene) {
       source.start()
       musicSource = source
       musicGain = gain
+    } catch (err) {}
+  }
+
+  function stopMusic() {
+    musicLive = false
+    if (!ctx || !musicSource) return
+    try {
+      const now = ctx.currentTime
+      const source = musicSource
+      const gain = musicGain
+      musicSource = null
+      musicGain = null
+      gain?.gain.cancelScheduledValues(now)
+      gain?.gain.setValueAtTime(gain.gain.value, now)
+      gain?.gain.linearRampToValueAtTime(0, now + 0.35)
+      source.stop(now + 0.4)
     } catch (err) {}
   }
 
@@ -734,6 +768,9 @@ export function createJuice(scene) {
       if (startWanted) engineStart()
       decodeSample(landSample)
       bumpSamples.forEach(decodeSample)
+      decodeSample(engineSample)
+      decodeSample(gravelSample)
+      revSamples.forEach(decodeSample)
     } catch (err) {
       try { if (ctx) ctx.close() } catch (closeErr) {}
       ctx = null
@@ -791,38 +828,240 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
-  function updateAudio(sample) {
+  function enginePlace(x, z, ox, oz, fx, fz) {
+    const dx = x - ox
+    const dz = z - oz
+    const d = Math.hypot(dx, dz)
+    let pan = 0
+    if (d > 0.8) {
+      const side = (dx * fz - dz * fx) / d
+      pan = clamp(side * 0.7, -0.7, 0.7)
+    }
+    if (d >= ENGINE_HEAR) return { hear: 0, pan }
+    const fade = clamp((ENGINE_HEAR - d) / (ENGINE_HEAR - ENGINE_NEAR), 0, 1)
+    return { hear: fade * fade, pan }
+  }
+
+  function ensureEngineSource(voice) {
+    if (voice.source || !nodes || !engineSample.buffer) return
+    const now = ctx.currentTime
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0, now)
+    const pan = ctx.createStereoPanner()
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = 700
+    filter.Q.value = 0.55
+    const source = ctx.createBufferSource()
+    source.buffer = engineSample.buffer
+    source.loop = true
+    source.playbackRate.value = 0.78
+    source.connect(filter)
+    filter.connect(gain)
+    gain.connect(pan)
+    pan.connect(nodes.master)
+    const offset = voice.phase % engineSample.buffer.duration
+    source.start(now, offset)
+    voice.source = source
+    voice.filter = filter
+    voice.gain = gain
+    voice.pan = pan
+  }
+
+  function nextRevBuffer(voice) {
+    for (let n = 0; n < revSamples.length; n++) {
+      const i = (voice.cursor + n) % revSamples.length
+      const buffer = revSamples[i].buffer
+      if (!buffer) continue
+      voice.cursor = (i + 1) % revSamples.length
+      return buffer
+    }
+    return null
+  }
+
+  function releaseRev(voice, fade) {
+    const rev = voice.rev
+    if (!rev || !ctx) return
+    voice.rev = null
+    try {
+      const now = ctx.currentTime
+      rev.gain.gain.cancelScheduledValues(now)
+      rev.gain.gain.setValueAtTime(rev.gain.gain.value, now)
+      rev.gain.gain.linearRampToValueAtTime(0, now + fade)
+      rev.source.stop(now + fade + 0.02)
+    } catch (err) {}
+  }
+
+  // One recorded pull, laid over that car's cruise loop.
+  function startRev(voice, now, rate, level) {
+    const buffer = nextRevBuffer(voice)
+    if (!buffer || !nodes) return
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.playbackRate.value = rate
+    const gain = ctx.createGain()
+    const dur = buffer.duration / rate
+    const attack = 0.03
+    const release = Math.min(0.14, dur * 0.2)
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(level, now + attack)
+    gain.gain.setValueAtTime(level, now + Math.max(attack + 0.02, dur - release))
+    gain.gain.linearRampToValueAtTime(0, now + dur)
+    source.connect(gain)
+    gain.connect(voice.pan || nodes.master)
+    source.start(now)
+    source.stop(now + dur + 0.02)
+    const rev = { source, gain, endAt: now + dur }
+    voice.rev = rev
+    source.onended = () => {
+      if (voice.rev === rev) voice.rev = null
+      try { source.disconnect(); gain.disconnect() } catch (err) {}
+    }
+  }
+
+  function updateEngine(voice, car, now, dt) {
+    ensureEngineSource(voice)
+    if (!voice.gain) return
+    const step = clamp(dt || 0, 0, 0.05)
+    const gas = car.paused ? 0 : clamp(car.throttle ?? 0, 0, 1)
+    if (voice.load == null) voice.load = gas
+    // The pedal leads. It climbs into the driving note, then falls back to idle.
+    const rising = gas > voice.load
+    const tau = rising ? 0.09 : 0.28
+    voice.load += (gas - voice.load) * (1 - Math.exp(-step / tau))
+    const load = voice.load
+    const drive = clamp(Math.abs(car.speed) / 36, 0, 1)
+    const gasBoost = !muted && !car.paused && car.gainScale > 0.04 && car.nitro > 0.45 && car.throttle > 0.25
+    const rate = clamp((0.76 + load * 0.34 + drive * 0.08) * voice.detune, 0.72, 1.22)
+    const cutoff = 680 + load * 4600 + drive * 700
+    let level = (2.2 + load * 4.05 + drive * 0.9) * car.gainScale
+    if (car.airborne) level *= 0.75
+    if (gasBoost) level *= 0.32
+    if (muted) level = 0
+    voice.source?.playbackRate.setTargetAtTime(rate, now, 0.04)
+    voice.filter?.frequency.setTargetAtTime(cutoff, now, rising ? 0.06 : 0.16)
+    voice.gain.gain.setTargetAtTime(level, now, rising ? 0.05 : 0.14)
+    voice.pan?.pan.setTargetAtTime(car.pan || 0, now, 0.08)
+    if (gasBoost) {
+      if (!voice.rev || now >= voice.rev.endAt - 0.1) {
+        startRev(voice, now, rate, REV_LEVEL * car.gainScale * (car.airborne ? 0.75 : 1))
+      }
+    } else if (voice.rev) {
+      releaseRev(voice, 0.24)
+    }
+  }
+
+  function dirtShare(wheels) {
+    if (!wheels || !wheels.length) return 0
+    let dirt = 0
+    for (let i = 0; i < wheels.length; i++) {
+      if (wheels[i].grounded && !wheels[i].paved) dirt++
+    }
+    return dirt / wheels.length
+  }
+
+  function ensureGravel() {
+    if (gravelVoice.source || !nodes || !gravelSample.buffer) return
+    const now = ctx.currentTime
+    const hip = ctx.createBiquadFilter()
+    hip.type = 'highpass'
+    hip.frequency.value = 180
+    hip.Q.value = 0.7
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0, now)
+    const pan = ctx.createStereoPanner()
+    const source = ctx.createBufferSource()
+    source.buffer = gravelSample.buffer
+    source.loop = true
+    source.connect(hip)
+    hip.connect(gain)
+    gain.connect(pan)
+    pan.connect(nodes.master)
+    source.start(now, 0.2)
+    gravelVoice.source = source
+    gravelVoice.gain = gain
+    gravelVoice.pan = pan
+  }
+
+  function ensureRivalEngines(count) {
+    while (rivalEngines.length < count) {
+      const i = rivalEngines.length
+      rivalEngines.push({
+        source: null,
+        gain: null,
+        pan: null,
+        rev: null,
+        cursor: i + 1,
+        detune: 0.97 + i * 0.02,
+        phase: 0.55 + i * 0.63,
+      })
+    }
+  }
+
+  function updateAudio(dt, sample) {
     if (!nodes) return
     try {
       const now = ctx.currentTime
       const speed = Math.abs(sample.speed)
       const boost = sample.nitro ?? 0
-      const freq = clamp(38 + speed * 2.4 + sample.throttle * 28 + boost * 30, 40, 250)
-      let level = 0.07 + sample.throttle * 0.09 + Math.min(speed / 40, 1) * 0.05 + boost * 0.03
-      if (sample.airborne) level *= 0.75
       const slip = clamp(sample.slip, 0, 1)
       let slide = 0
       if (!sample.airborne) {
         if (slip > 0.15) slide = ((slip - 0.15) / 0.85) * 0.08
         if (sample.handbrake && speed > 4) slide += 0.03
       }
-      if (muted) level = slide = 0
-      nodes.engineOsc.frequency.setTargetAtTime(freq, now, 0.08)
-      nodes.engineFilter.frequency.setTargetAtTime(420 + sample.throttle * 1400, now, 0.05)
-      nodes.engineGain.gain.setTargetAtTime(level, now, 0.04)
+      if (muted) slide = 0
+      decodeSample(engineSample)
+      decodeSample(gravelSample)
+      revSamples.forEach(decodeSample)
       nodes.slideFilter.frequency.setTargetAtTime(1300 + slip * 1700, now, 0.05)
       nodes.slideGain.gain.setTargetAtTime(slide, now, 0.03)
       updateNitroVoice(playerNitro, boost, NITRO_LEVEL * clamp(boost, 0, 1), now)
       const rivals = sample.rivals || []
       ensureRivalVoices(rivals.length)
+      ensureRivalEngines(rivals.length)
       const px = sample.position?.x ?? 0
       const pz = sample.position?.z ?? 0
-      for (let i = 0; i < rivalNitros.length; i++) {
+      const ox = sample.spatial ? (sample.listen?.x ?? px) : px
+      const oz = sample.spatial ? (sample.listen?.z ?? pz) : pz
+      const fx = sample.spatial ? (sample.listen?.fx ?? 0) : (sample.heading?.x ?? 0)
+      const fz = sample.spatial ? (sample.listen?.fz ?? 1) : (sample.heading?.z ?? 1)
+      const self = sample.spatial ? enginePlace(px, pz, ox, oz, fx, fz) : { hear: 1, pan: 0 }
+      updateEngine(playerEngine, {
+        speed: sample.speed,
+        throttle: sample.throttle,
+        nitro: boost,
+        airborne: sample.airborne,
+        paused: sample.paused,
+        gainScale: self.hear,
+        pan: self.pan,
+      }, now, dt)
+      ensureGravel()
+      if (gravelVoice.gain) {
+        const dirt = sample.paused || sample.airborne ? 0 : dirtShare(sample.wheels)
+        const roll = clamp((speed - 1.2) / 18, 0, 1)
+        const gravel = muted ? 0 : GRAVEL_LEVEL * dirt * roll * roll * self.hear
+        gravelVoice.gain.gain.setTargetAtTime(gravel, now, 0.08)
+        gravelVoice.source?.playbackRate.setTargetAtTime(0.94 + roll * 0.1, now, 0.12)
+        gravelVoice.pan.pan.setTargetAtTime(sample.spatial ? self.pan : 0, now, 0.08)
+      }
+      for (let i = 0; i < rivalEngines.length; i++) {
         const r = rivals[i]
-        const amount = sample.paused || !r ? 0 : (r.nitroVisual ?? 0)
         const pos = r?.model?.position
+        const place = r && pos ? enginePlace(pos.x, pos.z, ox, oz, fx, fz) : { hear: 0, pan: 0 }
+        const along = r ? r.heading.x * r.velocity.x + r.heading.z * r.velocity.z : 0
+        updateEngine(rivalEngines[i], {
+          speed: sample.paused || !r ? 0 : along,
+          throttle: sample.paused || !r ? 0 : (r.racer?.input?.throttle ?? 0),
+          nitro: sample.paused || !r ? 0 : (r.nitroVisual ?? 0),
+          airborne: r ? r.grounded === 0 : false,
+          paused: sample.paused,
+          gainScale: place.hear * (sample.spatial ? 1 : RIVAL_ENGINE),
+          pan: place.pan,
+        }, now, dt)
+        const amount = sample.paused || !r ? 0 : (r.nitroVisual ?? 0)
         const fade = amount > 0 && pos ? nitroDistance(pos.x - px, pos.z - pz) : 0
-        updateNitroVoice(rivalNitros[i], amount, RIVAL_NITRO_LEVEL * clamp(amount, 0, 1) * fade, now)
+        if (rivalNitros[i]) updateNitroVoice(rivalNitros[i], amount, RIVAL_NITRO_LEVEL * clamp(amount, 0, 1) * fade, now)
       }
       // Always-on desert bed; a little quieter while paused so the menu stays calm.
       if (nodes.windGain) {
@@ -864,8 +1103,13 @@ export function createJuice(scene) {
         if (musicGain) musicGain.gain.setTargetAtTime(musicOn ? MUSIC_LEVEL : 0, now, 0.05)
         return
       }
-      nodes.engineGain.gain.setTargetAtTime(0, now, 0.015)
+      for (const voice of [playerEngine, ...rivalEngines]) {
+        voice.gain?.gain.setTargetAtTime(0, now, 0.015)
+        voice.pan?.pan.setTargetAtTime(0, now, 0.015)
+        releaseRev(voice, 0.02)
+      }
       nodes.slideGain.gain.setTargetAtTime(0, now, 0.015)
+      gravelVoice.gain?.gain.setTargetAtTime(0, now, 0.015)
       nodes.windGain?.gain.setTargetAtTime(0, now, 0.015)
       musicGain?.gain.setTargetAtTime(0, now, 0.015)
       stopNitroVoice(playerNitro, 0.02)
@@ -896,8 +1140,9 @@ export function createJuice(scene) {
     engineStart,
     startLine,
     startMusic,
+    stopMusic,
     update(dt, sample) {
-      updateAudio(sample)
+      updateAudio(dt, sample)
       updateDust(dt, sample)
     },
     // Rotor wash. Downwash hits the dirt and throws a low sheet outward.

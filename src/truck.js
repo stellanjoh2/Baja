@@ -108,7 +108,17 @@ export function rigTruck(model) {
     const spec = wheels[corner]
     return { x: spec.rest.x, y: spec.rest.y, z: spec.rest.z, radius: spec.radius, front: spec.front }
   })
-  return { model, chassis, wheels, corners, flame: createFlame(model), lamps: createLamps(model) }
+  const steeringWheel = chassis.getObjectByName('SteeringWheel')
+  return {
+    model,
+    chassis,
+    wheels,
+    corners,
+    flame: createFlame(model),
+    lamps: createLamps(model),
+    steeringWheel,
+    steeringRest: steeringWheel ? steeringWheel.quaternion.clone() : null,
+  }
 }
 
 // Rear lamps as on a road truck: tail lamps always glow dim, the stop lamps and tail
@@ -191,6 +201,13 @@ export function poseWheels(rig, vehicle, steer, travels) {
     }
     if (travels) travels[i] = clamp(travel, 0, 1)
   })
+  // The cab wheel spins further than the road wheels so a turn reads from the driver's seat.
+  // Positive steer yaws the front tires left. The column points forward, so a positive
+  // spin around it looks clockwise from the seat and has to be flipped.
+  if (rig.steeringWheel && rig.steeringRest) {
+    rig.steeringWheel.quaternion.copy(rig.steeringRest)
+    rig.steeringWheel.rotateZ(-steer * 3.5)
+  }
 }
 
 // Twin exhaust flames under the rear bumper, shown while nitro burns.

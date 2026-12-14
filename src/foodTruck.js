@@ -64,8 +64,8 @@ export function foodTruckGuests() {
   const along = Math.sin(ry)
   const across = Math.cos(ry)
   const gap = width / 2 + 1.15
-  // Shoulder to shoulder at the window, not strung along the whole side.
-  const span = 1.15
+  // At the window, not strung along the side. Far enough that idle arms stay apart.
+  const span = 1.5
   const people = []
   for (let i = 0; i < GUESTS; i++) {
     const u = (i - (GUESTS - 1) / 2) * span

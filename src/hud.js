@@ -7,7 +7,7 @@ export function createHud() {
     return node
   }
 
-  const root = add('div', 'hud', document.body)
+  const root = add('div', 'hud is-off', document.body)
 
   const menu = add('div', 'menu', root)
   add('h1', null, menu, 'MAD CUP')
@@ -52,7 +52,9 @@ export function createHud() {
   musicBtn.type = 'button'
   const restartBtn = add('button', 'btn', pauseCard, 'RESTART RACE')
   restartBtn.type = 'button'
-  add('div', 'pause-hint', pauseCard, 'ESC resume · F3 hide · F4 wire')
+  const menuBtn = add('button', 'btn', pauseCard, 'MAIN MENU')
+  menuBtn.type = 'button'
+  add('div', 'pause-hint', pauseCard, 'ESC resume · H hud · F3 hide · F4 wire')
 
   const dock = add('div', 'dock is-hidden', root)
   const gauges = add('div', 'gauges', dock)
@@ -88,6 +90,7 @@ export function createHud() {
   let againFn = () => {}
   let resumeFn = () => {}
   let restartFn = () => {}
+  let menuFn = () => {}
   let muteFn = () => {}
   let musicFn = () => {}
   let muted = false
@@ -98,6 +101,7 @@ export function createHud() {
   againBtn.addEventListener('click', () => againFn())
   resumeBtn.addEventListener('click', () => resumeFn())
   restartBtn.addEventListener('click', () => restartFn())
+  menuBtn.addEventListener('click', () => menuFn())
   muteBtn.addEventListener('click', () => muteFn())
   musicBtn.addEventListener('click', () => musicFn())
 
@@ -117,6 +121,9 @@ export function createHud() {
     },
     onRestart(fn) {
       restartFn = fn
+    },
+    onMenu(fn) {
+      menuFn = fn
     },
     onMute(fn) {
       muteFn = fn
@@ -153,6 +160,9 @@ export function createHud() {
     },
     setOff(off) {
       root.classList.toggle('is-off', !!off)
+    },
+    toggle() {
+      root.classList.toggle('is-off')
     },
     setFinished(title, sub) {
       const show = title != null

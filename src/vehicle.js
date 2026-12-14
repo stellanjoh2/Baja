@@ -17,10 +17,21 @@ const SPRING = 32000
 // Extra spring on the average of all four wheels, so the nose can still pitch
 // while the body stays at ride height.
 const HEAVE = 30000
+// Share of the pitch spring given back, so throttle squat and brake dive
+// settle a little deeper. A hard stop already uses most of the travel, so this
+// stays small: on a hard stop the front tire stays about a centimetre and a half short of the fender.
+const PITCH_GIVE = 0.1
 const PRELOAD = STATIC
 const BUMP = 272000
-const ARB_FRONT = 24000
-const ARB_REAR = 16000
+// Soft anti-roll. A held corner lays the whole body over about two and a half
+// degrees more than the stiff bars did. The front bar stays stiffer than the rear.
+const ARB_FRONT = 2400
+const ARB_REAR = 1600
+// Past this compression, the deeper wheel on an axle firms up. A brake taken
+// while the body is already leaned stops short of the fender; a plain corner
+// never reaches it.
+const LEAN_KNEE = 0.15
+const LEAN_KNEE_RATE = 200000
 const POWER = 224000
 const MAX_AXLE = 10240
 // Low gear while the truck is slow: more axle torque, and enough extra rear
@@ -403,16 +414,39 @@ export function createVehicle(world, body, corners) {
 
     couple(wheels[0], wheels[1], ARB_FRONT)
     couple(wheels[2], wheels[3], ARB_REAR)
+    leanStop(wheels[0], wheels[1])
+    leanStop(wheels[2], wheels[3])
     let heaveSum = 0
     let heaveN = 0
+    let frontSum = 0
+    let frontN = 0
+    let rearSum = 0
+    let rearN = 0
     for (const wheel of wheels) {
       if (!wheel.grounded) continue
-      heaveSum += REST - wheel.length
+      const compression = REST - wheel.length
+      heaveSum += compression
       heaveN++
+      if (wheel.front) {
+        frontSum += compression
+        frontN++
+      } else {
+        rearSum += compression
+        rearN++
+      }
     }
     if (heaveN > 0) {
       const heave = (HEAVE * heaveSum) / heaveN
       for (const wheel of wheels) if (wheel.grounded) wheel.susp += heave
+    }
+    // Bleed the front-to-rear split only. Heave and roll are unchanged, and the
+    // tire still stops at TRAVEL, short of the body.
+    if (frontN > 0 && rearN > 0) {
+      const pitch = (frontSum / frontN - rearSum / rearN) / 2
+      const bleed = PITCH_GIVE * SPRING * pitch
+      for (const wheel of wheels) {
+        if (wheel.grounded) wheel.susp += wheel.front ? -bleed : bleed
+      }
     }
     for (const wheel of wheels) wheel.susp = clamp(wheel.susp, 0, SUSP_CAP)
 
@@ -670,6 +704,17 @@ function couple(left, right, rate) {
   const diff = (REST - left.length) - (REST - right.length)
   left.susp += rate * diff
   right.susp -= rate * diff
+}
+
+function leanStop(left, right) {
+  if (!left.grounded || !right.grounded) return
+  const cl = REST - left.length
+  const cr = REST - right.length
+  const deep = Math.max(cl, cr)
+  if (deep <= LEAN_KNEE || cl === cr) return
+  const extra = (deep - LEAN_KNEE) * LEAN_KNEE_RATE
+  if (cl > cr) left.susp += extra
+  else right.susp += extra
 }
 
 function shape(slope, slip, peak) {

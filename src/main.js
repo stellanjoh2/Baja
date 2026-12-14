@@ -44,7 +44,12 @@ let autoRace = false
 let replayCam = 0
 let replayCamT = 0
 const REPLAY_HOLD = 5
-const REPLAY_CAMS = ['game', 'heli', 'drone', 'crowd']
+// Spectator angle ends this long after the truck passes, instead of sitting in the dust.
+const REPLAY_AFTER_PASS = 2
+const REPLAY_CAMS = ['game', 'heli', 'drone', 'crowd', 'fps']
+// C while driving. The first two are the chase rig; the last two replace it.
+const PLAY_CAMS = ['high', 'close', 'fps', 'top']
+let playCam = 0
 let paused = false
 let tunerToggledAt = -Infinity
 let unlockPausedAt = -Infinity
@@ -70,12 +75,14 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault()
     return
   }
+  if (event.code === 'KeyH' && !event.repeat) hud?.toggle()
   if (event.code === 'KeyC' && !event.repeat) {
     if (autoRace) {
       replayCam = (replayCam + 1) % REPLAY_CAMS.length
       replayCamT = 0
     } else {
-      cameraHigh = !cameraHigh
+      playCam = (playCam + 1) % PLAY_CAMS.length
+      if (PLAY_CAMS[playCam] === 'high' || PLAY_CAMS[playCam] === 'close') cameraSnap = true
     }
   }
   if (event.code === 'KeyP') tunerToggledAt = performance.now()
@@ -512,6 +519,8 @@ async function main() {
   truckModel = model
   setTruckBrightness(model, tuner.settings.carBrightness)
   await seatDrivers(model, rivals.list)
+  const driverActor = model.getObjectByName('Driver')
+  const driverHead = driverActor?.getObjectByName('Head_06') ?? null
 
   const body = createTruckBody(world)
   const vehicle = createVehicle(world, body, truck.corners)
@@ -573,7 +582,6 @@ async function main() {
     replayCam = 0
     replayCamT = 0
     hud.setMenuVisible(false)
-    hud.setOff(autoRace)
     hud.setFinished(null)
     begin(race)
     respawn(null, gridPose(PLAYER_SLOT))
@@ -618,6 +626,25 @@ async function main() {
     startRace(again)
     setPaused(false)
   })
+  function returnToMenu() {
+    autoRace = false
+    race.phase = 'menu'
+    cine.armed = false
+    lastStartLabel = ''
+    finishPlace = 0
+    nitro.amount = 1
+    nitro.active = false
+    hud.setFinished(null)
+    hud.setMenuVisible(true)
+    setPaused(false)
+    respawn(null, gridPose(PLAYER_SLOT))
+    rivals.reset()
+    resetProgress(playerProgress, observe(body, vehicle, playerView).s)
+    heli.reset(playerProgress.value || 0)
+    drone.reset()
+    juice.stopMusic()
+  }
+  hud.onMenu(returnToMenu)
   startFromMenu = () => {
     if (race.phase === 'menu') startRace(false)
   }
@@ -658,6 +685,7 @@ async function main() {
   }
 
   const forward = new THREE.Vector3()
+  const hearDir = new THREE.Vector3()
   const camIdeal = new THREE.Vector3()
   const look = new THREE.Vector3()
   const up = new THREE.Vector3()
@@ -979,7 +1007,9 @@ async function main() {
   let latestInput = readInput()
 
   // Planted in the crowd, ahead of the truck, for one drive-by. Position stays put.
-  const spec = { on: false, x: 0, y: 2, z: 0, lx: 0, ly: 1, lz: 0, fov: 42 }
+  const spec = { on: false, x: 0, y: 2, z: 0, lx: 0, ly: 1, lz: 0, fov: 42, s: 0, passed: 0 }
+  const topCam = { ready: false, yaw: 0, x: 0, y: 0, z: 0 }
+  let craftCamT = 0
   function plantSpectator() {
     const s = playerView.s || 0
     const speed = Math.max(8, Math.hypot(velocity.x, velocity.z))
@@ -1048,6 +1078,8 @@ async function main() {
     spec.ly = model.position.y + 0.9
     spec.lz = model.position.z
     spec.fov = 42
+    spec.s = nearestOnTrack(x, z).s
+    spec.passed = 0
     spec.on = true
   }
 
@@ -1078,7 +1110,6 @@ async function main() {
     rivals.sync(alpha, paused ? 0 : dt, juice)
     crowd.update(paused ? 0 : dt, model.position.x, model.position.z, paused || hud.isMuted())
     nitroVisual = truck.flame.update(!paused && nitro.active, dt)
-    grade.setNitro(paused ? 0 : nitroVisual)
     truck.lamps.update(vehicle.braking, vehicle.reversing, dt)
 
     forward.set(0, 0, 1).applyQuaternion(model.quaternion)
@@ -1097,6 +1128,9 @@ async function main() {
       groundColorAt(contact.x, contact.z, contact.color)
     })
     juice.rotorWash(paused ? 0 : dt, heli)
+    camera.getWorldDirection(hearDir)
+    const replayHear = autoRace && !placeMode && !document.body.classList.contains('hud-free')
+      && (race.phase === 'racing' || race.phase === 'finished')
     juice.update(dt, {
       paused,
       wheels: tireContacts,
@@ -1111,6 +1145,8 @@ async function main() {
       handbrake: paused ? false : latestInput.handbrake,
       nitro: paused ? 0 : nitroVisual,
       rivals: rivals.list,
+      spatial: replayHear,
+      listen: { x: camera.position.x, z: camera.position.z, fx: hearDir.x, fz: hearDir.z },
     })
     landingImpact = 0
     hud.setNitro(nitro.amount, nitro.active)
@@ -1209,6 +1245,7 @@ async function main() {
       rig.pace += (kmh - rig.pace) * (1 - Math.exp(-4.2 * dt))
       rig.kmh = kmh
       const speed01 = clamp(rig.pace / 108, 0, 1)
+      if (!autoRace) cameraHigh = PLAY_CAMS[playCam] !== 'close'
       const high = cameraHigh
       const gas = paused ? 0 : latestInput.throttle
       const brakePedal = paused ? 0 : latestInput.brake
@@ -1445,14 +1482,26 @@ async function main() {
       && (race.phase === 'racing' || race.phase === 'finished')
     if (replayLive && !paused) {
       replayCamT += dt
-      if (replayCamT >= REPLAY_HOLD) {
+      let due = replayCamT >= REPLAY_HOLD
+      if (!due && REPLAY_CAMS[replayCam] === 'crowd' && spec.on) {
+        let ds = spec.s - (playerView.s || 0)
+        ds = ((ds % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH
+        if (ds > TRACK_LENGTH / 2) ds -= TRACK_LENGTH
+        if (ds < 0) spec.passed += dt
+        if (spec.passed >= REPLAY_AFTER_PASS) due = true
+      }
+      if (due) {
         replayCamT = 0
         replayCam = (replayCam + 1) % REPLAY_CAMS.length
       }
     }
     const replayMode = replayLive ? REPLAY_CAMS[replayCam] : 'game'
+    const playMode = PLAY_CAMS[playCam]
+    const cineCam = !!(introBlend || (counting && cineShot >= 2))
+    const playView = !replayLive && !placeMode && !hudFree && !cineCam ? playMode : null
     heli.root.visible = replayMode !== 'heli'
     if (replayMode === 'drone') drone.root.visible = false
+    if (driverActor) driverActor.visible = replayMode !== 'fps' && playView !== 'fps'
     if (replayMode === 'heli' || replayMode === 'drone') {
       spec.on = false
       const craft = replayMode === 'heli' ? heli.root : drone.root
@@ -1465,7 +1514,26 @@ async function main() {
       camera.position.copy(craft.position)
       camera.up.set(0, 1, 0)
       camera.lookAt(look)
-      camera.fov = replayMode === 'heli' ? 42 : 52
+      if (!paused) craftCamT += dt
+      const t = craftCamT
+      const buzz = replayMode === 'drone'
+      const amp = 1.2
+      const sway = (buzz ? 0.11 : 0.32) * amp
+      const micro = (buzz ? 0.035 : 0.045) * amp
+      const wave = (f, phase) => Math.sin(t * f + phase)
+      const j = wave(buzz ? 9.5 : 11, 0) * 0.65 + wave(buzz ? 13 : 15.4, 1.2) * 0.35
+      camera.translateX((wave(1.3, 0.4) * 0.7 + wave(2.4, 1.7) * 0.3) * sway + j * micro)
+      camera.translateY((wave(1.7, 1.1) * 0.65 + wave(3.1, 0.2) * 0.35) * sway * 0.65 + j * micro * 0.6)
+      camera.translateZ((wave(0.9, 2) * 0.6 + wave(2.2, 0.8) * 0.4) * sway * 0.45)
+      camera.rotateZ((wave(0.8, 0.5) * 0.6 + wave(1.9, 1.4) * 0.4) * (buzz ? 0.02 : 0.016) * amp + j * (buzz ? 0.007 : 0.004) * amp)
+      // Pitch around the lens's horizontal axis, above the 20% lift.
+      const tilt = amp * 1.55
+      camera.rotateX(
+        (wave(1.4, 0.9) * 0.7 + wave(2.7, 0.3) * 0.3) * (buzz ? 0.01 : 0.007) * tilt
+        + j * 0.003 * tilt
+        + wave(buzz ? 0.62 : 0.4, 2.2) * (buzz ? 0.01 : 0.016),
+      )
+      camera.fov = buzz ? 52 : 42
       camera.updateProjectionMatrix()
     } else if (replayMode === 'crowd') {
       if (!spec.on) plantSpectator()
@@ -1487,9 +1555,63 @@ async function main() {
       camera.lookAt(look)
       camera.fov = spec.fov
       camera.updateProjectionMatrix()
+    } else if (replayMode === 'fps' || playView === 'fps') {
+      spec.on = false
+      if (driverHead) {
+        driverHead.updateWorldMatrix(true, false)
+        driverHead.localToWorld(camera.position.set(0, 0.06, 0.14))
+      } else {
+        camera.position.copy(model.position).addScaledVector(forward, 0.3)
+        camera.position.y += 1.7
+      }
+      up.set(0, 1, 0).applyQuaternion(model.quaternion)
+      camera.up.copy(up)
+      if (driverActor) {
+        driverActor.parent.getWorldPosition(tmpB)
+        camera.position.addScaledVector(up, tmpA.copy(camera.position).sub(tmpB).dot(up) * 0.05)
+      }
+      look.copy(camera.position).addScaledVector(forward, 12).addScaledVector(up, -1.4)
+      camera.lookAt(look)
+      camera.fov = 60
+      camera.updateProjectionMatrix()
+    } else if (playView === 'top') {
+      spec.on = false
+      const yaw = Math.atan2(forward.x, forward.z)
+      const pace = clamp(kmh / 120, 0, 1)
+      const height = 18 + pace * 8
+      const back = 2
+      const ahead = 5 + pace * 6
+      if (!topCam.ready) topCam.yaw = yaw
+      else {
+        const err = Math.atan2(Math.sin(yaw - topCam.yaw), Math.cos(yaw - topCam.yaw))
+        topCam.yaw += err * (1 - Math.exp(-5 * dt))
+      }
+      const fx = Math.sin(topCam.yaw)
+      const fz = Math.cos(topCam.yaw)
+      const tx = model.position.x - fx * back
+      const ty = Math.max(model.position.y + height, terrainHeight(model.position.x - fx * back, model.position.z - fz * back) + 3)
+      const tz = model.position.z - fz * back
+      if (!topCam.ready) {
+        topCam.x = tx
+        topCam.y = ty
+        topCam.z = tz
+        topCam.ready = true
+      } else {
+        const k = 1 - Math.exp(-7 * dt)
+        topCam.x += (tx - topCam.x) * k
+        topCam.y += (ty - topCam.y) * k
+        topCam.z += (tz - topCam.z) * k
+      }
+      camera.position.set(topCam.x, topCam.y, topCam.z)
+      look.set(model.position.x + fx * ahead, model.position.y + 0.4, model.position.z + fz * ahead)
+      camera.up.set(0, 1, 0)
+      camera.lookAt(look)
+      camera.fov = 50
+      camera.updateProjectionMatrix()
     } else {
       spec.on = false
     }
+    if (playView !== 'top') topCam.ready = false
 
     // Moving the shadow camera by less than a texel makes every shadow edge crawl.
     tmpA.copy(model.position).applyMatrix4(sunView)
@@ -1501,14 +1623,14 @@ async function main() {
 
     const pad = latestInput.padName ? `Controller: ${latestInput.padName}` : 'No controller — click the page, then press a button'
     const air = grounded === 0 ? 'In the air' : `${grounded}/4 wheels down`
-    const replayLabel = ['game cam', 'helicopter', 'drone', 'crowd'][replayCam]
+    const replayLabel = ['game cam', 'helicopter', 'drone', 'crowd', 'fps'][replayCam]
     const view = hudFree
       ? 'freecam (WASD QE, shift fast)'
       : autoRace && replayLive
         ? `auto · ${replayLabel} · C next`
         : autoRace
           ? 'auto-race'
-          : cameraHigh ? 'race camera' : 'close camera'
+          : `${['race camera', 'close camera', 'fps', 'top down'][playCam]} · C next`
     const lookHint = document.pointerLockElement ? '' : ' · click to look around'
     const placeHint = import.meta.env.DEV ? ' · M move' : ''
     const note = performance.now() < resetNoteUntil ? `\n${resetNote}` : ''
@@ -1542,6 +1664,9 @@ async function main() {
 
     if (globalThis.__reflCam) { const c = globalThis.__reflCam; camera.position.set(...c.p); camera.up.set(0, 1, 0); camera.lookAt(...c.l); camera.fov = 50; camera.updateProjectionMatrix() } // TEMP-REFL-DEBUG
     lensFlare.update(dt)
+    // Radial blur and the cool tint are the driving lens. Broadcast cuts, freecam, and the start shots stay clean.
+    const playerCam = !placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2
+    grade.setNitro(paused || !playerCam ? 0 : nitroVisual)
     try {
       grade.setSun(sunDir)
       grade.render()

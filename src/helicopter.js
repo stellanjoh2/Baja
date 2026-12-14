@@ -8,8 +8,8 @@ const SOUND_URL = '/sounds/heli-loop.wav'
 const SCALE = 0.0038
 const HEAR_DIST = 140
 const FULL_DIST = 36
-// Close-range peak. +5 dB on the old 0.22 so a pass is easier to hear.
-const HELI_LEVEL = 0.22 * 10 ** (5 / 20)
+// Close pass, still under the music.
+const HELI_LEVEL = 0.22 * 10 ** (8 / 20)
 // High coverage vs low chase — he mostly hangs above, then drops in on you.
 const HIGH_ALT = 36
 const LOW_ALT = 12
