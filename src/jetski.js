@@ -77,6 +77,28 @@ const YACHT_RIDERS = [
   { color: 0xc4453a, skin: 28, phase: 0 },
   { color: 0x2f9a6a, skin: 30, phase: 0.5 },
 ]
+// Inland lake. East and north, meters from the basin center in track.js.
+// The bridge patrol already runs the south-west channel, so this lap stays
+// in the open water: north and east shores, then across the middle.
+const LAKE = { x: -90, z: 5 }
+const LAKE_LOOP = [
+  [50, 0],
+  [52, 14],
+  [46, 28],
+  [32, 36],
+  [16, 40],
+  [0, 36],
+  [-12, 28],
+  [-18, 16],
+  [-14, 8],
+  [0, 12],
+  [16, 14],
+  [30, 8],
+  [40, -2],
+  [46, -14],
+  [50, -8],
+]
+const LAKE_RIDERS = [{ color: 0x7d4cc4, skin: 27, phase: 0 }]
 
 // [bone, pitch, swing] in degrees. Thighs straddle the side decks, arms reach the bars.
 const RIDE = [
@@ -183,6 +205,13 @@ function yachtLoop() {
   }))
 }
 
+function lakeLoop() {
+  return LAKE_LOOP.map(([east, north]) => ({
+    x: LAKE.x + east,
+    z: LAKE.z + north,
+  }))
+}
+
 function wakeMaterial() {
   const mat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
@@ -250,6 +279,7 @@ export async function createJetskis(scene) {
   const patrols = [
     { path: buildPath(bridgeLoop()), riders: BRIDGE_RIDERS },
     { path: buildPath(yachtLoop()), riders: YACHT_RIDERS },
+    { path: buildPath(lakeLoop()), riders: LAKE_RIDERS },
   ]
 
   for (const patrol of patrols) {

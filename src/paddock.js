@@ -131,7 +131,7 @@ function tentGroup(roofGeo, skirtGeo, hemGeo, poleGeo, footGeo, stripeGeo, color
     group.add(pole)
     const foot = new THREE.Mesh(footGeo, metalMat)
     foot.position.set(x, 0, z)
-    foot.castShadow = true
+    foot.castShadow = false
     group.add(foot)
   }
   return group

@@ -41,7 +41,9 @@ const LOW_FULL = 4
 const LOW_END = 8
 const LOW_TORQUE = 0.7
 const LOW_GRIP = 0.38
-const REVERSE = 0.62
+// Low-range reverse. The front axle takes the share the rear cannot hold,
+// which is what climbs a grade with the nose pointing downhill.
+const REVERSE = 0.85
 const CORNER_F = 7.2
 const CORNER_R = 8.6
 // Normal driving. The fronts were already at the limit, so more lock only
@@ -82,10 +84,23 @@ const CARVE_HIGH = 22
 // flicks the rear and lets go instead of committing to a full slide.
 const PULL_RISE = 5
 const PULL_FALL = 18
-// Nitro pushes through the center of mass so it surges without lifting the nose.
-// It only works with wheels down so a boosted jump cannot be steered mid-air.
+// Nitro pushes through the center of mass, so the surge itself does not pitch.
+// The rear tires still twist the chassis. That reaction grows for the whole burn
+// and fades once the nose is a few degrees up, so the front tires only just
+// clear the ground. It only works with the rear wheels down, so a jump cannot
+// be steered or wheelied in the air.
 const NITRO_FORCE = 10500
 const NITRO_POWER = 0.6
+const NITRO_RISE = 1.6
+const NITRO_FALL = 3.4
+// Extra moment is gone by about 10°. It stays on through bumps; only a fast
+// pop is trimmed, so a boost on the track still lifts the nose.
+const NITRO_NOSE = 0.18
+const NITRO_NOSE_FADE = 0.07
+const NITRO_LIFT_DAMP = 70000
+// The front tires are the steering. With both of them off the ground, yaw
+// dies quickly and the burn holds a straight line.
+const NITRO_STRAIGHT = 42000
 
 export const SUSPENSION = { restLength: REST, maxTravel: TRAVEL }
 
@@ -279,6 +294,7 @@ export function createVehicle(world, body, corners) {
   let airTime = 0
   let plant = 0
   let massScale = 1
+  let nitroRise = 0
 
   function setMassScale(scale) {
     if (scale === massScale) return
@@ -297,6 +313,7 @@ export function createVehicle(world, body, corners) {
     grounded = 0
     airTime = 0
     plant = 0
+    nitroRise = 0
     setMassScale(1)
     for (const wheel of wheels) {
       wheel.length = REST
@@ -320,6 +337,11 @@ export function createVehicle(world, body, corners) {
     const steerIn = input.steer ?? 0
     pull = input.handbrake ? Math.min(1, pull + dt * PULL_RISE) : Math.max(0, pull - dt * PULL_FALL)
     const nitro = clamp(input.nitro ?? 0, 0, 1.5)
+    // Last frame's contact. The rack has to be chosen before this step's raycast.
+    const frontsUp = nitro > 0
+      && !wheels[0].grounded && !wheels[1].grounded
+      && (wheels[2].grounded || wheels[3].grounded)
+    const steerCmd = frontsUp ? 0 : steerIn
     let brakeIn = input.brake ?? 0
 
     const tr = body.translation()
@@ -337,20 +359,20 @@ export function createVehicle(world, body, corners) {
     const ground = Math.hypot(speed, sideSpeed)
     const beta = ground > 3 ? Math.atan2(Math.abs(sideSpeed), Math.max(speed, 0.1)) : 0
     if (ground > 6 && grounded > 0) {
-      const kick = Math.max(pull, brakeIn * Math.abs(steerIn) * 0.8)
+      const kick = Math.max(pull, brakeIn * Math.abs(steerCmd) * 0.8)
       drift = Math.max(drift, kick)
     }
-    const holding = throttleIn > 0.3 && Math.abs(steerIn) > 0.2 && beta > 0.12
+    const holding = throttleIn > 0.3 && Math.abs(steerCmd) > 0.2 && beta > 0.12
     drift -= dt * (holding ? DRIFT_HOLD_FADE : DRIFT_FADE)
     if (beta > MAX_BETA) drift -= dt * 3
     drift = clamp(drift, 0, 1)
     const carveSpeed = clamp((ground - CARVE_LOW) / (CARVE_HIGH - CARVE_LOW), 0, 1)
-    const carve = 1 / (1 + CARVE_REAR_LOOSEN * Math.abs(steerIn) * carveSpeed * (1 - drift))
+    const carve = 1 / (1 + CARVE_REAR_LOOSEN * Math.abs(steerCmd) * carveSpeed * (1 - drift))
 
     // Quick rack near standstill, like power steering; it settles with speed.
     // Drift still speeds the rack so a slide can be caught with countersteer.
     const crawl = 1 / (1 + speed * 0.18)
-    const steerTarget = -steerIn * steerLock(speed, drift)
+    const steerTarget = -steerCmd * steerLock(speed, drift)
     // Rack speed. Writing the target in one step pops the front tires to the new angle.
     const steerRate = 1.4 + 1.8 * crawl + drift * 1.8
     steerAngle += clamp(steerTarget - steerAngle, -steerRate * dt, steerRate * dt)
@@ -379,7 +401,11 @@ export function createVehicle(world, body, corners) {
       const planted = !!hit && ny > 0.42 && raw <= REST + TRAVEL + 0.02
       wheel.grounded = planted
       if (!planted) {
-        const hang = REST + AIR_HANG
+        // A boost with the nose up leaves the front tires reached down, so the
+        // gap stays a few centimetres. A real jump still tucks them up.
+        const rearPlanted = wheels[2].grounded || wheels[3].grounded
+        const reaching = wheel.front && nitroRise > 0.08 && rearPlanted
+        const hang = REST + (reaching ? TRAVEL : AIR_HANG)
         wheel.length += (hang - wheel.length) * (1 - Math.exp(-dt * AIR_RETURN))
         wheel.susp = 0
         wheel.slip = 0
@@ -456,6 +482,9 @@ export function createVehicle(world, body, corners) {
     // like a real gearbox it stays there until the driver accelerates or it rolls forward.
     const along = dot(lin, fwd)
     if (throttleIn > 0.2 || along > 0.5) reverseGear = false
+    // The crawl pedal is reverse before the gear flag latches, so a hill that has
+    // not started rolling yet still gets the front axle.
+    let fourByFour = false
     const low = 1 - clamp((Math.abs(along) - LOW_FULL) / (LOW_END - LOW_FULL), 0, 1)
     // Gear off road speed while crawling, so a spinning tire on a hill stays in the low gear.
     // At speed, gear off the wheels, which is the constant-power curve.
@@ -468,6 +497,7 @@ export function createVehicle(world, body, corners) {
     let driveTarget = 0
     if (brakeIn > 0.15 && speed < 1.35 && throttleIn < 0.2) {
       if (along < -0.3) reverseGear = true
+      fourByFour = true
       driveTarget = -brakeIn * urge * REVERSE
       brakeIn = 0
     } else {
@@ -480,7 +510,7 @@ export function createVehicle(world, body, corners) {
     }
     drive += (driveTarget - drive) * (1 - Math.exp(-dt * 6))
     const grip = 1 + LOW_GRIP * low * (1 - drift)
-    const [torqueL, torqueR] = splitAxle(drive, wheels[2], wheels[3], grip)
+    const [torqueFL, torqueFR, torqueL, torqueR] = driveAxles(drive, wheels, grip, fourByFour && drive < 0)
     // The pedal lights the brake lamps, the handbrake does not. Backing up on the pedal is reverse, not braking.
     brakePedal = clamp(input.brake ?? 0, 0, 1)
     braking = brakePedal > 0.05 && !reverseGear
@@ -499,7 +529,7 @@ export function createVehicle(world, body, corners) {
     grounded = 0
     for (let i = 0; i < wheels.length; i++) {
       const wheel = wheels[i]
-      const driveTorque = i === 2 ? torqueL : i === 3 ? torqueR : 0
+      const driveTorque = i === 0 ? torqueFL : i === 1 ? torqueFR : i === 2 ? torqueL : i === 3 ? torqueR : 0
       let brakeTorque = wheel.front ? brakeIn * 4240 : brakeIn * 2400
       if (!wheel.front) brakeTorque += 5760 * pull
       if (!wheel.grounded) {
@@ -531,7 +561,7 @@ export function createVehicle(world, body, corners) {
       const sens = Math.pow(clamp(load / STATIC, 0.25, 3.5), -0.12)
       let muLat = MU_LAT * sens
       let muLong = MU_LONG * sens
-      if (!wheel.front) muLong *= 1 + LOW_GRIP * low * (1 - drift)
+      if (!wheel.front || (fourByFour && drive < 0)) muLong *= 1 + LOW_GRIP * low * (1 - drift)
       const turn = 1 + TURN * (1 - drift)
       muLat *= turn
       let corner = (wheel.front ? CORNER_F : CORNER_R) * load * turn
@@ -624,13 +654,35 @@ export function createVehicle(world, body, corners) {
       body.addTorque(scale(left, -pitchRate * PITCH_DAMP), true)
     }
 
-    if (grounded > 0 && drift > 0.01) {
-      const yaw = -steerIn * DRIFT_YAW * drift * clamp(ground / 12, 0, 1)
+    if (grounded > 0 && drift > 0.01 && !frontsUp) {
+      const yaw = -steerCmd * DRIFT_YAW * drift * clamp(ground / 12, 0, 1)
       body.addTorque(scale(up, yaw), true)
     }
 
     if (nitro > 0 && grounded >= 2) {
       body.addForce(scale(fwd, NITRO_FORCE * nitro * (grounded / 4)), true)
+    }
+
+    // Added on top of whatever the tires already push. Taking that push back
+    // off left nothing to see once the rears were loaded.
+    const frontDown = (wheels[0].grounded ? 1 : 0) + (wheels[1].grounded ? 1 : 0)
+    const rearDown = (wheels[2].grounded ? 1 : 0) + (wheels[3].grounded ? 1 : 0)
+    if (nitro > 0 && frontDown === 0 && rearDown > 0) {
+      const av = body.angvel()
+      const yawRate = av.x * up.x + av.y * up.y + av.z * up.z
+      body.addTorque(scale(up, -yawRate * NITRO_STRAIGHT), true)
+    }
+    if (nitro > 0 && rearDown > 0) nitroRise = Math.min(1, nitroRise + dt * NITRO_RISE * Math.min(nitro, 1))
+    else nitroRise = Math.max(0, nitroRise - dt * NITRO_FALL)
+    if (nitroRise > 0.001 && rearDown > 0) {
+      const nose = Math.max(0, fwd.y)
+      const room = clamp((NITRO_NOSE - nose) / NITRO_NOSE_FADE, 0, 1)
+      const hold = MASS * GRAVITY * (COM.z - wheels[2].z)
+      const av = body.angvel()
+      const pitchRate = av.x * left.x + av.y * left.y + av.z * left.z
+      let moment = hold * nitroRise * room + pitchRate * NITRO_LIFT_DAMP
+      moment = clamp(moment, 0, hold * 1.15) * (rearDown / 2)
+      if (moment > 0) body.addTorque(scale(left, -moment), true)
     }
 
     // Weight only while the wheels are on the ground. A bounce mid-landing
@@ -669,6 +721,34 @@ export function createVehicle(world, body, corners) {
       return reverseGear
     },
   }
+}
+
+// Reverse locks the transfer case. Torque follows the axle that can hold it,
+// so the loaded front wheels pull when the nose is pointing downhill.
+function driveAxles(drive, wheels, muScale, fourByFour) {
+  if (!fourByFour) {
+    const [left, right] = splitAxle(drive, wheels[2], wheels[3], muScale)
+    return [0, 0, left, right]
+  }
+  const capF = axleHold(wheels[0], wheels[1], muScale)
+  const capR = axleHold(wheels[2], wheels[3], muScale)
+  const mag = Math.abs(drive)
+  const sign = Math.sign(drive)
+  const sum = capF + capR
+  let front = 0
+  let rear = 0
+  if (sign && mag > 1 && sum > 1) {
+    front = Math.min(capF, (mag * capF) / sum)
+    rear = Math.min(capR, (mag * capR) / sum)
+  }
+  const [fl, fr] = splitAxle(sign * front, wheels[0], wheels[1], muScale)
+  const [rl, rr] = splitAxle(sign * rear, wheels[2], wheels[3], muScale)
+  return [fl, fr, rl, rr]
+}
+
+function axleHold(left, right, muScale) {
+  const cap = (wheel) => (wheel.grounded ? MU_LONG * muScale * wheel.susp * wheel.radius : 0)
+  return 2 * Math.min(cap(left), cap(right))
 }
 
 function splitAxle(axleTorque, left, right, muScale = 1) {

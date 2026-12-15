@@ -210,7 +210,16 @@ export function poseWheels(rig, vehicle, steer, travels) {
   }
 }
 
-// Twin exhaust flames under the rear bumper, shown while nitro burns.
+// Twin exhausts under the rear bumper. The long blue jet is nitro.
+// The short orange tongues are overrun: a loaded pull leaves unburnt fuel in
+// the pipe, and it only lights once the throttle shuts, in a burst that thins
+// out as the pipe clears. Below a jog the engine is too slow to pop. Boost
+// burns that fuel in the jet, so the pipe stays quiet until the boost is off.
+const POP_MIN = 8
+const POP_LIFT = 0.18
+const POP_LOAD = 0.4
+const POP_SIZE = 2
+
 function createFlame(model) {
   const bumper = model.getObjectByName('BumperR')
   const box = bumper ? new THREE.Box3().setFromObject(bumper) : new THREE.Box3(new THREE.Vector3(-1, 0.6, -2.4), new THREE.Vector3(1, 1, -2.1))
@@ -232,7 +241,27 @@ function createFlame(model) {
     depthWrite: false,
     side: THREE.DoubleSide,
   })
+  const popOuter = new THREE.ConeGeometry(0.18, 0.96, 9, 1, true).translate(0, 0.48, 0).rotateX(-Math.PI / 2)
+  const popInner = new THREE.ConeGeometry(0.07, 0.52, 7, 1, true).translate(0, 0.26, 0).rotateX(-Math.PI / 2)
+  const popGlow = new THREE.MeshBasicMaterial({
+    color: 0xff4e0c,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+  const popCore = new THREE.MeshBasicMaterial({
+    color: 0xfff0c4,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+  popCore.color.multiplyScalar(1.7)
   const jets = []
+  const pops = []
   const y = box.min.y + (box.max.y - box.min.y) * 0.35
   for (const x of [-0.42, 0.42]) {
     const group = new THREE.Group()
@@ -245,10 +274,25 @@ function createFlame(model) {
     group.visible = false
     model.add(group)
     jets.push(group)
+
+    const pop = new THREE.Group()
+    pop.position.copy(group.position)
+    const c = new THREE.Mesh(popOuter, popGlow)
+    const d = new THREE.Mesh(popInner, popCore)
+    c.renderOrder = 3
+    d.renderOrder = 3
+    pop.add(c, d)
+    pop.visible = false
+    model.add(pop)
+    pops.push(pop)
   }
   let level = 0
-  return {
-    update(on, dt) {
+  // charge: mixture left in the pipe. open: throttle has been on since the last lift.
+  const crack = { charge: 0, open: false, waitBoost: false, left: 0, wait: 0, heat: [0, 0] }
+  const api = {
+    bang: 0,
+    tip: 0,
+    update(on, dt, drive) {
       level += ((on ? 1 : 0) - level) * (1 - Math.exp(-dt * (on ? 18 : 10)))
       const show = level > 0.03
       for (const jet of jets) {
@@ -257,7 +301,88 @@ function createFlame(model) {
         const flicker = 0.75 + Math.random() * 0.5
         jet.scale.set(0.6 + level * 0.5, 0.6 + level * 0.5, level * flicker)
       }
+      stepPops(on, dt, drive)
+      const fade = Math.exp(-Math.max(0, dt) * 18)
+      for (let i = 0; i < pops.length; i++) {
+        crack.heat[i] *= fade
+        const n = crack.heat[i]
+        const pop = pops[i]
+        const lit = n > 0.06 && !on
+        pop.visible = lit
+        if (!lit) continue
+        const flicker = 0.75 + Math.random() * 0.5
+        const s = (0.4 + n * 0.85) * POP_SIZE
+        pop.scale.set(s, s, (0.3 + n) * flicker * POP_SIZE)
+      }
       return level
     },
   }
+
+  function arm(pace) {
+    crack.left = 0.2 + crack.charge * (0.18 + 0.26 * pace)
+    crack.wait = 0.008 + Math.random() * 0.018
+  }
+
+  function fire() {
+    const strength = 0.5 + Math.random() * 0.5 * (0.35 + 0.65 * crack.charge)
+    const both = strength > 0.72 && Math.random() < 0.4
+    if (both) {
+      crack.heat[0] = Math.max(crack.heat[0], strength)
+      crack.heat[1] = Math.max(crack.heat[1], strength * (0.6 + Math.random() * 0.4))
+      api.tip = 0
+    } else {
+      const side = Math.random() < 0.5 ? 0 : 1
+      crack.heat[side] = Math.max(crack.heat[side], strength)
+      api.tip = side === 0 ? -1 : 1
+    }
+    api.bang = strength
+    crack.charge *= 0.84
+    const gap = 0.038 + (1 - Math.min(1, crack.charge)) * 0.05
+    crack.wait = gap * (0.62 + Math.random() * 0.7)
+    if (Math.random() < 0.36) crack.wait *= 0.42
+  }
+
+  function stepPops(nitroOn, dt, drive) {
+    api.bang = 0
+    if (nitroOn) {
+      crack.left = 0
+      crack.heat[0] = 0
+      crack.heat[1] = 0
+    }
+    if (!drive || dt <= 0) return
+    const throttle = drive.throttle || 0
+    const pace = clamp((Math.max(0, drive.speed) - POP_MIN) / 16, 0, 1)
+    const loaded = throttle > POP_LOAD && pace > 0
+    const closed = throttle < POP_LIFT
+    if (loaded) {
+      const cap = nitroOn
+        ? 0.55 + 0.45 * pace
+        : (0.42 + 0.58 * Math.min(1, throttle)) * (0.5 + 0.5 * pace)
+      crack.charge += (cap - crack.charge) * (1 - Math.exp(-dt / (nitroOn ? 0.4 : 0.55)))
+    } else if (crack.left <= 0) {
+      crack.charge *= Math.exp(-dt * 0.4)
+    }
+    if (throttle > POP_LOAD) {
+      crack.open = true
+      crack.waitBoost = false
+    } else if (closed && crack.open) {
+      crack.open = false
+      if (pace > 0.12 && crack.charge > 0.45) {
+        if (nitroOn) crack.waitBoost = true
+        else arm(pace)
+      }
+    }
+    if (crack.waitBoost && !nitroOn) {
+      crack.waitBoost = false
+      if (closed && pace > 0.12 && crack.charge > 0.45) arm(pace)
+    }
+    if (nitroOn || pace < 0.05) crack.left = 0
+    if (crack.left <= 0) return
+    crack.left -= dt
+    crack.wait -= dt
+    crack.charge = Math.max(0, crack.charge - dt * 0.4)
+    if (crack.wait <= 0 && crack.left > 0 && crack.charge > 0.1) fire()
+  }
+
+  return api
 }

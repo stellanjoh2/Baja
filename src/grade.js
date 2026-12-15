@@ -118,6 +118,9 @@ export function createLook(renderer, scene, camera, settings) {
       const t = Math.min(1, Math.max(0, (d - 0.62) / 0.31))
       u.lensDirtView.value = t * t * (3 - 2 * t)
     },
+    invalidate() {
+      pipeline.needsUpdate = true
+    },
     render() {
       pipeline.render()
     },

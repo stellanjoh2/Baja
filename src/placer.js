@@ -189,7 +189,7 @@ Copy the line and paste it back to save.</div>
 
   function showPose() {
     if (!selected) {
-      nameEl.textContent = 'Click a yacht, house, tent, bridge, island, or rock'
+      nameEl.textContent = 'Click a yacht, house, tent, bridge, or island'
       poseEl.textContent = ''
       copyBtn.disabled = true
       gimbal.visible = false

@@ -13,9 +13,13 @@ import { createFoodTruck } from './foodTruck.js'
 import { createFlora, setPalmBrightness } from './flora.js'
 import { createLook } from './grade.js'
 import { createLighthouse } from './lighthouse.js'
+import { createBeach } from './beach.js'
+import { createPowerLine } from './powerline.js'
 import { createSeagulls } from './seagulls.js'
 import { createVistas } from './vistas.js'
 import { createJetskis } from './jetski.js'
+import { createDocks } from './dock.js'
+import { createFishingBoats } from './fishingBoat.js'
 import { createYacht } from './yacht.js'
 import { addVillas } from './villas.js'
 import { createDrone } from './drone.js'
@@ -152,6 +156,21 @@ function upwardDiffuse(hdri, step = 4) {
     }
   }
   return sum.map((v) => v / weight)
+}
+
+// Roof within about 26° of upright, and not still tumbling. Yaw rate does not count.
+function landingLevel(rotation, angvel) {
+  const qx = rotation.x
+  const qy = rotation.y
+  const qz = rotation.z
+  const qw = rotation.w
+  const ux = 2 * (qx * qy - qz * qw)
+  const uy = 1 - 2 * (qx * qx + qz * qz)
+  const uz = 2 * (qw * qx + qy * qz)
+  if (uy < 0.9) return false
+  const yaw = angvel.x * ux + angvel.y * uy + angvel.z * uz
+  const spin = angvel.x * angvel.x + angvel.y * angvel.y + angvel.z * angvel.z - yaw * yaw
+  return spin < 1.35 * 1.35
 }
 
 function damp(value, vel, target, omega, zeta, dt) {
@@ -349,7 +368,8 @@ async function main() {
   scene.fog = new THREE.Fog(0xd5c2a4, 90, 240)
   // F4: force every mesh through one wire material so density reads clearly.
   let wireframeOn = false
-  const wireMat = new THREE.MeshBasicMaterial({ color: 0x9dffb0, wireframe: true })
+  const wireMat = new THREE.MeshBasicNodeMaterial({ color: 0x44ffc4, fog: false, wireframe: true })
+  const wireSaved = new Map()
   const wireHud = document.createElement('div')
   wireHud.className = 'wire-hud'
   document.body.append(wireHud)
@@ -376,8 +396,19 @@ async function main() {
   }
   toggleWireframe = () => {
     wireframeOn = !wireframeOn
-    scene.overrideMaterial = wireframeOn ? wireMat : null
+    if (wireframeOn) {
+      scene.traverse((obj) => {
+        if (!obj.isMesh || wireSaved.has(obj)) return
+        wireSaved.set(obj, obj.material)
+        obj.material = wireMat
+      })
+    } else {
+      for (const [obj, mat] of wireSaved) obj.material = mat
+      wireSaved.clear()
+    }
     wireHud.classList.toggle('is-on', wireframeOn)
+    applyLook(tuner.settings)
+    grade?.invalidate()
     refreshWireHud()
   }
   const hdri = await new EXRLoader().loadAsync('/textures/hdri/tanku_env.exr')
@@ -395,7 +426,9 @@ async function main() {
   const skyUV = equirectUV()
   const skySample = texture(hdri, vec2(skyUV.x.sub(hdriTurn).fract(), skyUV.y)).rgb.mul(skyIntensity)
   const skyClear = smoothstep(float(-0.02), float(0.42), positionWorldDirection.y)
-  scene.backgroundNode = mix(fogSky, skySample, mix(float(1), skyClear, fogOpacity))
+  const wireMix = uniform(0)
+  const wireBg = uniform(new THREE.Color(0x2a2a2a))
+  scene.backgroundNode = mix(mix(fogSky, skySample, mix(float(1), skyClear, fogOpacity)), wireBg, wireMix)
   scene.backgroundIntensity = 1
   scene.environment = hdri
   scene.environmentIntensity = LOOK.hdriBrightness * 0.28
@@ -462,13 +495,14 @@ async function main() {
     scene.fog.far = Math.max(s.fogFar, s.fogNear + 1)
     fogNear.value = scene.fog.near
     fogFar.value = scene.fog.far
-    fogOpacity.value = s.fogOpacity
+    fogOpacity.value = wireframeOn ? 0 : s.fogOpacity
+    wireMix.value = wireframeOn ? 1 : 0
     skyIntensity.value = s.hdriBrightness * 0.18
     hdriTurn.value = THREE.MathUtils.degToRad(s.hdriRotation) / (Math.PI * 2)
     scene.environmentRotation.y = THREE.MathUtils.degToRad(s.hdriRotation)
     scene.environmentIntensity = s.hdriBrightness * 0.28
     if (vistas) vistas.rotation.y = THREE.MathUtils.degToRad(s.vistaRotation)
-    grade?.apply(s)
+    grade?.apply(wireframeOn ? { ...s, bloomStrength: 0 } : s)
     // Diffuse light on flat sunlit ground, matching three's Lambert (albedo / π per light).
     const up = Math.max(Math.sin(THREE.MathUtils.degToRad(s.sunElevation)), 0)
     const sunC = new THREE.Color(s.sunColor)
@@ -493,10 +527,14 @@ async function main() {
   const balloons = await createBalloons(scene)
   const seagulls = await createSeagulls(scene)
   createLighthouse(scene)
+  const beach = await createBeach(scene)
+  await createPowerLine(scene)
   lensFlare = await createSunLensFlare({ camera, RAPIER, world, sunDir })
   vistas = createVistas(scene)
   applyLook(tuner.settings)
   createYacht(scene)
+  const piers = await createDocks(scene)
+  await createFishingBoats(scene, piers)
   const jetskis = await createJetskis(scene)
   const flag = await createFlag(scene, world, RAPIER)
   await createFoodTruck(scene, world, RAPIER)
@@ -703,6 +741,10 @@ async function main() {
     yawV: 0,
     roll: 0,
     rollV: 0,
+    sway: 0,
+    swayV: 0,
+    tilt: 0,
+    tiltV: 0,
     ahead: 3.2,
     aheadV: 0,
     fov: 50,
@@ -820,6 +862,7 @@ async function main() {
     appliedSteer = vehicle.steerAngle
     grounded = vehicle.grounded
 
+    const fellFor = airTime
     airTime = grounded === 0 ? airTime + dt : 0
     if (!autoRace) {
       if (grounded === 0 && hasLanded && airTime > AIR.delay) {
@@ -839,7 +882,17 @@ async function main() {
       const rollSign = Math.abs(landCam.roll) + Math.abs(landCam.rollV) > 0.002
         ? Math.sign(landCam.rollV || landCam.roll)
         : (Math.random() < 0.5 ? -1 : 1)
-      kickCam(intensity, rollSign)
+      // A real jump held flat is a stick: a sip of nitro, and the camera only settles.
+      // Crooked, or still rotating, keeps the full slam.
+      const ang = body.angvel()
+      const stuck = fellFor > 0.4 && landingLevel(model.quaternion, ang)
+      kickCam(intensity, rollSign, stuck ? 0.42 : 1.25)
+      if (stuck) {
+        const tank = autoRace ? playerRacer.tank : nitro
+        tank.amount = Math.min(1, tank.amount + 0.2)
+        if (autoRace) nitro.amount = tank.amount
+        hud.callout('STUCK IT')
+      }
     }
     if (grounded > 0) hasLanded = true
 
@@ -926,11 +979,19 @@ async function main() {
   }
 
   // Chase-cam thump shared by landings and hits. intensity is 0..1.25.
-  function kickCam(intensity, rollSign) {
+  // gain scales a landing's kick and its cap; hits stay at 1. A later hit
+  // does not pull a landing that already exceeded the hit cap back down.
+  function kickCam(intensity, rollSign, gain = 1) {
     if (!(intensity > 0)) return
-    landCam.yV = Math.max(-3.28125, landCam.yV - intensity * 2.109375)
-    landCam.pitchV = Math.min(1.328125, landCam.pitchV + intensity * 0.8125)
-    landCam.rollV = clamp(landCam.rollV + rollSign * intensity * 0.5625, -0.9375, 0.9375)
+    const yCap = 3.28125 * gain
+    const pitchCap = 1.328125 * gain
+    const rollCap = 0.9375 * gain
+    const yNext = landCam.yV - intensity * 2.109375 * gain
+    landCam.yV = Math.max(-Math.max(yCap, -landCam.yV), yNext)
+    const pitchNext = landCam.pitchV + intensity * 0.8125 * gain
+    landCam.pitchV = Math.min(Math.max(pitchCap, landCam.pitchV), pitchNext)
+    const rollLimit = Math.max(rollCap, Math.abs(landCam.rollV))
+    landCam.rollV = clamp(landCam.rollV + rollSign * intensity * 0.5625 * gain, -rollLimit, rollLimit)
   }
 
   function bodyRight() {
@@ -1109,10 +1170,14 @@ async function main() {
     syncVisuals(appliedSteer, alpha)
     rivals.sync(alpha, paused ? 0 : dt, juice)
     crowd.update(paused ? 0 : dt, model.position.x, model.position.z, paused || hud.isMuted())
-    nitroVisual = truck.flame.update(!paused && nitro.active, dt)
-    truck.lamps.update(vehicle.braking, vehicle.reversing, dt)
-
+    beach.update(paused ? 0 : dt)
     forward.set(0, 0, 1).applyQuaternion(model.quaternion)
+    nitroVisual = truck.flame.update(!paused && nitro.active, dt, paused ? null : {
+      throttle: latestInput.throttle,
+      speed: Math.max(0, forward.dot(velocity)),
+    })
+    if (truck.flame.bang) juice.crackle(model.position.x, model.position.z, truck.flame.bang, truck.flame.tip)
+    truck.lamps.update(vehicle.braking, vehicle.reversing, dt)
     const kmh = Math.abs(forward.dot(velocity)) * 3.6
     const lateral = forward.z * velocity.x - forward.x * velocity.z
     CORNERS.forEach((corner, i) => {
@@ -1254,15 +1319,15 @@ async function main() {
       rig.fwd = fwdNow
       // No dolly until the truck is actually moving, so a held pedal at a stop stays still.
       const moving = clamp((Math.abs(fwdNow) - 1.4) / 7, 0, 1)
-      if (!cameraSnap) rig.g += (gNow * moving - rig.g) * (1 - Math.exp(-4 * dt))
+      if (!cameraSnap) rig.g += (gNow * moving - rig.g) * (1 - Math.exp(-5.5 * dt))
       const surgePush = clamp((gas - brakePedal) * 0.35 * moving + rig.g / 10, -1, 1)
       const accelPush = Math.max(surgePush, 0)
-      const surgeT = accelPush * (high ? 3.8 : 1.8) + Math.min(surgePush, 0) * (high ? 0.85 : 0.55)
+      const surgeT = accelPush * (high ? 4.75 : 2.25) + Math.min(surgePush, 0) * (high ? 1.06 : 0.69)
       const lift = hasLanded && grounded === 0 ? 1 : 0
 
       const distT = Math.max(
         high ? 6.5 : 3.05,
-        (high ? 8.8 : 4.2) + speed01 * (high ? 5.5 : 5) + accelPush * (high ? 3.4 : 1.8) + Math.min(surgePush, 0) * (high ? 0.5 : 0.4) + lift * (high ? 0.3 : 0.7),
+        (high ? 8.8 : 4.2) + speed01 * (high ? 5.5 : 5) + accelPush * (high ? 4.25 : 2.25) + Math.min(surgePush, 0) * (high ? 0.63 : 0.5) + lift * (high ? 0.3 : 0.7),
       )
       // Acceleration flattens the boom a few degrees and looks further down the road.
       const pitchT = ((high ? 62 : 10) + speed01 * (high ? -4 : 5) + accelPush * -3 + lift * 1.4) * Math.PI / 180
@@ -1277,11 +1342,20 @@ async function main() {
       const lean = clamp(
         clamp(turnRate / 1.25, -1, 1) * 0.55
         + clamp(lateral / 8.5, -1, 1) * 0.35
-        + clamp(appliedSteer / 0.36, -1, 1) * 0.48,
+        + clamp(appliedSteer / 0.36, -1, 1) * 0.22,
         -1,
         1,
       )
       const rollT = 0.75 * clamp(lean * (high ? 0.28 : 0.36) + chassisLean * (high ? 0.16 : 0.1), high ? -0.36 : -0.42, high ? 0.36 : 0.42)
+      // Outside of the turn, and a bank with it. The wheel leads; yaw rate fills in
+      // once the truck actually rotates. Each has its own spring so a held steer
+      // eases in and straightening eases back out, instead of sticking to the chassis.
+      const steerIn = paused ? 0 : latestInput.steer
+      const yawIn = paused ? 0 : clamp(-turnRate / 1.2, -1, 1)
+      const steerFeel = clamp(steerIn * 0.78 + yawIn * 0.22, -1, 1)
+      const drive = moving * (0.45 + 0.55 * speed01)
+      const swayT = steerFeel * (high ? 3.025 : 1.8755) * drive
+      const tiltT = -steerFeel * (high ? 0.12705 : 0.1694) * drive
       const anchorGap = Math.hypot(rig.ax - model.position.x, rig.az - model.position.z)
 
       if (cameraSnap || anchorGap > 8) {
@@ -1295,6 +1369,10 @@ async function main() {
         rig.yawV = 0
         rig.roll = rollT
         rig.rollV = 0
+        rig.sway = swayT
+        rig.swayV = 0
+        rig.tilt = tiltT
+        rig.tiltV = 0
         rig.ahead = aheadT
         rig.aheadV = 0
         rig.fov = fovT
@@ -1319,15 +1397,20 @@ async function main() {
         ;[rig.dist, rig.distV] = damp(rig.dist, rig.distV, distT, 3.6, 0.78, dt)
         ;[rig.pitch, rig.pitchV] = damp(rig.pitch, rig.pitchV, pitchT, 4.4, 0.78, dt)
         ;[rig.side, rig.sideV] = damp(rig.side, rig.sideV, sideT, 3.8, 0.66, dt)
-        ;[rig.yaw, rig.yawV] = damp(rig.yaw, rig.yawV, rig.yaw + yawErr, high ? 4.4 : 5.2, 0.58, dt)
+        // Heading eases onto the truck instead of snapping around with it.
+        ;[rig.yaw, rig.yawV] = damp(rig.yaw, rig.yawV, rig.yaw + yawErr, high ? 3.4 : 4.05, 0.78, dt)
         rig.yaw = Math.atan2(Math.sin(rig.yaw), Math.cos(rig.yaw))
         ;[rig.roll, rig.rollV] = damp(rig.roll, rig.rollV, rollT, 6.2, 0.52, dt)
+        ;[rig.sway, rig.swayV] = damp(rig.sway, rig.swayV, swayT, 3.8, 0.86, dt)
+        ;[rig.tilt, rig.tiltV] = damp(rig.tilt, rig.tiltV, tiltT, 4.4, 0.84, dt)
         ;[rig.ahead, rig.aheadV] = damp(rig.ahead, rig.aheadV, aheadT, 2.7, 0.76, dt)
         ;[rig.fov, rig.fovV] = damp(rig.fov, rig.fovV, fovT, 3.2, 0.8, dt)
-        ;[rig.surge, rig.surgeV] = damp(rig.surge, rig.surgeV, surgeT, 3.2, 0.86, dt)
-        ;[rig.ax, rig.avx] = dampFollow(rig.ax, rig.avx, model.position.x, velocity.x, high ? 4.6 : 6.2, high ? 0.6 : 0.68, dt)
+        ;[rig.surge, rig.surgeV] = damp(rig.surge, rig.surgeV, surgeT, 4.0, 0.78, dt)
+        // A little of the truck's speed is left out of the lead, so the rig sits a beat behind even in a steady run, then catches when the line settles.
+        const tail = high ? 0.86 : 0.9
+        ;[rig.ax, rig.avx] = dampFollow(rig.ax, rig.avx, model.position.x, velocity.x * tail, high ? 3.6 : 4.9, high ? 0.74 : 0.76, dt)
         ;[rig.ay, rig.avy] = dampFollow(rig.ay, rig.avy, model.position.y, velocity.y, high ? 3.3 : 4.6, high ? 0.54 : 0.62, dt)
-        ;[rig.az, rig.avz] = dampFollow(rig.az, rig.avz, model.position.z, velocity.z, high ? 4.6 : 6.2, high ? 0.6 : 0.68, dt)
+        ;[rig.az, rig.avz] = dampFollow(rig.az, rig.avz, model.position.z, velocity.z * tail, high ? 3.6 : 4.9, high ? 0.74 : 0.76, dt)
         ;[landCam.y, landCam.yV] = damp(landCam.y, landCam.yV, 0, 11.2, 0.36, dt)
         ;[landCam.pitch, landCam.pitchV] = damp(landCam.pitch, landCam.pitchV, 0, 11.2, 0.36, dt)
         ;[landCam.roll, landCam.rollV] = damp(landCam.roll, landCam.rollV, 0, 11.2, 0.36, dt)
@@ -1344,7 +1427,7 @@ async function main() {
       const back = Math.cos(pitch) * rig.dist
       const rise = Math.sin(pitch) * rig.dist
       const trail = back + rig.surge * (1 - orbit * 0.65)
-      const side = rig.side * (1 - orbit * 0.85)
+      const side = (rig.side + rig.sway) * (1 - orbit * 0.85)
       camIdeal.set(
         rig.ax - Math.sin(yaw) * trail - Math.cos(yaw) * side,
         rig.ay + rise,
@@ -1356,7 +1439,7 @@ async function main() {
       camera.position.y += thump
 
       const lookAhead = rig.ahead * (1 - orbit)
-      const viewRoll = rig.roll + landCam.roll
+      const viewRoll = rig.roll + landCam.roll + rig.tilt * (1 - orbit)
       look.set(
         model.position.x + Math.sin(rig.yaw) * lookAhead,
         model.position.y + (high ? 0.2 : 1.1) + thump - landCam.pitch * rig.dist,

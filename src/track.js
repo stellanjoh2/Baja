@@ -12,11 +12,14 @@ import {
   normalMap,
   positionWorld,
   reflectVector,
+  Fn,
+  Loop,
   sin,
   smoothstep as smoothstepNode,
   sqrt,
   texture,
   uniform,
+  uniformArray,
   uv,
   vec2,
   vec3,
@@ -851,9 +854,129 @@ function heightFrom(x, z, q) {
   h = walkwayGrade(x, z, h)
   h = laneGrade(x, z, h, q)
   h = paddockGrade(x, z, h, q)
+  if (!skipLake) h = centerLake(x, z, h, q)
   const seabed = -7.5 + Math.sin(x * 0.038 + 0.5) * 1.5 + Math.cos(z * 0.044) * 1.2
   h = lerp(seabed, h, islandMask(x, z))
   return h
+}
+
+// Inland lake east of the bridge. Radii are the old waterline, meters from
+// LAKE_AT, every 15° from east. Twice that radius is the new shore. The
+// south-west wedge is the outlet under the bridge, so it stays put. Where the
+// shoulder is far enough, a low apron runs out from the rim so the waterline
+// can hold a beach. Tight shores still climb back before the road, but the
+// toe of that bank is softer than the old sand-angle wall.
+const LAKE_AT = { x: -90, z: 5 }
+const LAKE_SCALE = 2
+const LAKE_BED = -3.8
+const LAKE_RIM = 0.32
+const LAKE_BEACH_SLOPE = 0.11
+const LAKE_BEACH_MAX = 28
+const LAKE_HILL_SOFT = 0.3
+const LAKE_HILL_STEEP = 0.62
+const LAKE_SHORE = [
+  38, 40, 46, 40, 32, 30, 32, 32, 30, 26, 20, 16, 28, 0, 0, 0, 20, 18, 20, 22, 24, 28, 32, 36,
+]
+
+function lakeShore(dx, dz) {
+  let ang = Math.atan2(dz, dx)
+  if (ang < 0) ang += Math.PI * 2
+  const u = (ang / (Math.PI * 2)) * LAKE_SHORE.length
+  const i = Math.floor(u) % LAKE_SHORE.length
+  const f = u - Math.floor(u)
+  const a = LAKE_SHORE[i]
+  const b = LAKE_SHORE[(i + 1) % LAKE_SHORE.length]
+  return lerp(a, b, f) * LAKE_SCALE
+}
+
+// Meters from the shore radius out to where the shoulder must stay up.
+// Measured once per shore sample; the bank uses it so a beach is only laid
+// where the climb back still fits before the road.
+let lakeGap = null
+
+function lakeBankGap(dx, dz) {
+  if (!lakeGap) {
+    lakeGap = LAKE_SHORE.map((radius, i) => {
+      const shore = radius * LAKE_SCALE
+      if (shore < 8) return 0
+      const ang = ((i + 0.5) / LAKE_SHORE.length) * Math.PI * 2
+      const c = Math.cos(ang)
+      const s = Math.sin(ang)
+      for (let r = 2; r <= 150; r += 2) {
+        const q = closest(LAKE_AT.x + c * (shore + r), LAKE_AT.z + s * (shore + r))
+        if (q.dist <= 24) return r
+      }
+      return 150
+    })
+  }
+  let ang = Math.atan2(dz, dx)
+  if (ang < 0) ang += Math.PI * 2
+  const u = (ang / (Math.PI * 2)) * lakeGap.length
+  const i = Math.floor(u) % lakeGap.length
+  const f = u - Math.floor(u)
+  return lerp(lakeGap[i], lakeGap[(i + 1) % lakeGap.length], f)
+}
+
+// Set while sampling the pre-lake height under the center rocks, so that
+// sample does not recurse back into the bowl.
+let skipLake = false
+let rockShelf = null
+
+function lakeBowl(x, z, h, q) {
+  const dx = x - LAKE_AT.x
+  const dz = z - LAKE_AT.z
+  const dist = Math.hypot(dx, dz)
+  const shore = lakeShore(dx, dz)
+  if (shore < 8) return h
+  const rise = Math.max(0, h - LAKE_RIM)
+  const gap = lakeBankGap(dx, dz)
+  // Where the shoulder is close, the old rim was the wall. Pull that rim in
+  // so the same climb has a beach in front of it instead of starting at the road.
+  const inset = gap >= 44 ? 0 : Math.min(16, Math.max(0, 40 - gap))
+  const rim = Math.max(shore * 0.72, shore - inset)
+  const open = gap + (shore - rim)
+  const beachRun = Math.min(LAKE_BEACH_MAX, Math.max(10, open * 0.4))
+  const beachRise = Math.min(rise, beachRun * LAKE_BEACH_SLOPE)
+  const beachLen = beachRise > 0 ? beachRise / LAKE_BEACH_SLOPE : 0
+  const hill = rise - beachRise
+  const room = Math.max(open - beachLen, 8)
+  const slope = clamp(hill / room, LAKE_HILL_SOFT, LAKE_HILL_STEEP)
+  const hillRun = hill > 0.05 ? hill / slope : 0
+  const bankEnd = rim + beachLen + hillRun
+  if (dist >= bankEnd && dist > rim) return h
+
+  let target
+  if (dist <= rim) {
+    const t = dist / rim
+    const u = t * t * (3 - 2 * t)
+    target = lerp(LAKE_BED, LAKE_RIM, u * u * u)
+  } else {
+    const out = dist - rim
+    if (out <= beachLen || hillRun <= 0) target = LAKE_RIM + Math.min(rise, out * LAKE_BEACH_SLOPE)
+    else target = lerp(LAKE_RIM + beachRise, h, softBank((out - beachLen) / hillRun))
+  }
+  const lowered = Math.min(h, target)
+  // Full depth once the point is clear of the shoulder. The asphalt stays up.
+  const roadKeep = smoothstep((q.dist - 13) / 10)
+  if (roadKeep <= 0) return h
+  return lerp(h, lowered, roadKeep)
+}
+
+// The center rocks sit on the new bank. A flat shelf keeps the stack from
+// straddling the slope; the hillside picks up again a few meters out.
+function centerLake(x, z, h, q) {
+  const carved = lakeBowl(x, z, h, q)
+  const od = Math.hypot(x, z)
+  if (od >= 11) return carved
+  if (rockShelf == null) {
+    const q0 = closest(0, 0)
+    skipLake = true
+    const h0 = heightFrom(0, 0, q0)
+    skipLake = false
+    rockShelf = lakeBowl(0, 0, h0, q0)
+  }
+  const pad = smoothstep((od - 3.2) / 6)
+  return lerp(rockShelf, carved, pad)
 }
 
 // Lot pads from neighbourhood.js. The nearest lot wins, so two pads never stack.
@@ -1054,8 +1177,10 @@ export function roadDistance(x, z) {
 }
 
 // Water fills the low basins and bridge canyon. Kept under the lowest road
-// surface so shoreline shows without flooding the track.
+// surface so shoreline shows without flooding the track. Lifted a metre and
+// a half; docks, hulls, skis, swimmers and wakes read this and sit on it.
 const WATER_CLEARANCE = 3.25
+const SEA_LIFT = 1.5
 function lowestRoad() {
   let low = Infinity
   for (const p of line) {
@@ -1067,7 +1192,7 @@ function lowestRoad() {
   }
   return low
 }
-export const WATER_LEVEL = lowestRoad() - WATER_CLEARANCE
+export const WATER_LEVEL = lowestRoad() - WATER_CLEARANCE + SEA_LIFT
 
 export const TRACK_LENGTH = LENGTH
 export const TRACK_HALF = ROAD_HALF
@@ -1106,7 +1231,7 @@ function mixColor(a, b, t) {
 }
 
 // Multiplies the blended ground textures: large-scale shading and regional tint.
-function groundTint(x, z, h) {
+export function groundTint(x, z, h) {
   let col = [1, 1, 1]
   if (h < -5) col = mixColor(col, [1.1, 0.82, 0.72], smoothstep((-5 - h) / 3))
   const shore = smoothstep((4.2 - h) / 3.5) * (1 - smoothstep((-1.5 - h) / 2.5))
@@ -1183,13 +1308,17 @@ function buildShoreField() {
 // Beach sand where land meets water. A low apron stays sand well inland; a steep
 // bank only gets a strip at the water, so the rock above it stays put. Underwater
 // the sand stops once the bottom drops out of the shallows.
-function beachCover(x, z, h) {
-  const rise = h - WATER_LEVEL
+// shoreDist is meters to the nearest water; rise is meters above the waterline.
+export function beachWeight(shoreDist, rise, x, z) {
   const reach = lerp(36, 14, smoothstep(Math.max(0, rise) / 6))
   const wobble = Math.sin(x * 0.09 + z * 0.07) * 2.2 + Math.sin(z * 0.16 - x * 0.05) * 1.4
-  let cover = 1 - smoothstep((shoreDistance(x, z) - reach + 8 + wobble) / 10)
+  let cover = 1 - smoothstep((shoreDist - reach + 8 + wobble) / 10)
   if (rise < 0) cover *= 1 - smoothstep((-0.6 - rise) / 2.2)
   return cover
+}
+
+function beachCover(x, z, h) {
+  return beachWeight(shoreDistance(x, z), h - WATER_LEVEL, x, z)
 }
 
 // Texture layer weights (desert, road edge, road center, racing line), in GROUND_LAYERS order.
@@ -1241,6 +1370,33 @@ function placeYaw(mesh, x, z, yaw, y, lateral) {
   mesh.rotation.y = yaw
 }
 
+function onYard(x, z) {
+  for (const lot of LOTS) {
+    if (Math.abs(x - lot.x) < lot.hx + 5 && Math.abs(z - lot.z) < lot.hz + 10) return true
+  }
+  return false
+}
+
+// How many 2 m cells a quad may span. 0 drops the face (open ocean; the seabed quad shows through).
+function groundCellSpan(x, z) {
+  const q = closest(x, z)
+  const y = heightFrom(x, z, q)
+  const land = islandMask(x, z)
+  const river = riverFloor(x, z)
+  const inRiver = river && river.w > 0.12
+  const ldx = x - LAKE_AT.x
+  const ldz = z - LAKE_AT.z
+  const lakeR = Math.hypot(ldx, ldz)
+  const lakeShoreR = lakeShore(ldx, ldz)
+  const inLake = lakeShoreR >= 8 && lakeR < lakeShoreR + 36
+  if (y < WATER_LEVEL - 0.8 && land < 0.08 && !inRiver && !inLake && q.dist > 36) return 0
+  // 2 m only on the racing line, berms, canyon floor, and the pit.
+  const roadside = Math.max(SHOULDER + BANK_WIDTH, reachAt(q) + 4)
+  if (!onYard(x, z) && (q.dist < roadside || paddockInside(x, z) > -4)) return 1
+  if (inLake || q.dist < 64 || land > 0.15) return 4
+  return 8
+}
+
 export function groundGrid() {
   const x0 = -260
   const x1 = 260
@@ -1250,55 +1406,210 @@ export function groundGrid() {
   const cols = Math.round((x1 - x0) / spacing)
   const rows = Math.round((z1 - z0) / spacing)
   const stride = cols + 1
-  const positions = new Float32Array((rows + 1) * stride * 3)
-  const colors = new Float32Array((rows + 1) * stride * 3)
-  const layers = new Float32Array((rows + 1) * stride * 4)
-  const uvs = new Float32Array((rows + 1) * stride * 2)
-  // Asphalt UV (across the road, along it, one road width per repeat) and paveInside distances.
-  const road = new Float32Array((rows + 1) * stride * 4)
-  const indices = new Uint32Array(rows * cols * 6)
 
+  const spanOf = new Uint8Array(rows * cols)
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      spanOf[j * cols + i] = groundCellSpan(x0 + (i + 0.5) * spacing, z0 + (j + 0.5) * spacing)
+    }
+  }
+
+  const taken = new Uint8Array(rows * cols)
+  const quads = []
+  const trySize = (size) => {
+    for (let j = 0; j + size <= rows; j += size) {
+      for (let i = 0; i + size <= cols; i += size) {
+        let ok = true
+        for (let jj = j; jj < j + size && ok; jj++) {
+          for (let ii = i; ii < i + size; ii++) {
+            const s = spanOf[jj * cols + ii]
+            if (s < size || taken[jj * cols + ii]) {
+              ok = false
+              break
+            }
+          }
+        }
+        if (!ok) continue
+        for (let jj = j; jj < j + size; jj++) taken.fill(1, jj * cols + i, jj * cols + i + size)
+        quads.push(i, j, size)
+      }
+    }
+  }
+  trySize(8)
+  trySize(4)
+  trySize(2)
+  trySize(1)
+
+  const used = new Uint8Array((rows + 1) * stride)
+  for (let q = 0; q < quads.length; q += 3) {
+    const i = quads[q]
+    const j = quads[q + 1]
+    const s = quads[q + 2]
+    used[j * stride + i] = 1
+    used[j * stride + i + s] = 1
+    used[(j + s) * stride + i] = 1
+    used[(j + s) * stride + i + s] = 1
+  }
+
+  const remap = new Int32Array((rows + 1) * stride)
+  remap.fill(-1)
   let v = 0
+  for (let n = 0; n < used.length; n++) if (used[n]) remap[n] = v++
+
+  const positions = new Float32Array(v * 3)
+  const colors = new Float32Array(v * 3)
+  const layers = new Float32Array(v * 4)
+  const uvs = new Float32Array(v * 2)
+  const road = new Float32Array(v * 4)
   for (let j = 0; j <= rows; j++) {
     for (let i = 0; i <= cols; i++) {
+      const dst = remap[j * stride + i]
+      if (dst < 0) continue
       const x = x0 + i * spacing
       const z = z0 + j * spacing
       const q = closest(x, z)
       const y = heightFrom(x, z, q)
-      positions[v * 3] = x
-      positions[v * 3 + 1] = y
-      positions[v * 3 + 2] = z
+      positions[dst * 3] = x
+      positions[dst * 3 + 1] = y
+      positions[dst * 3 + 2] = z
       const col = groundTint(x, z, y)
-      colors[v * 3] = col[0]
-      colors[v * 3 + 1] = col[1]
-      colors[v * 3 + 2] = col[2]
-      const w = groundLayers(x, z, q, y)
-      layers.set(w, v * 4)
-      uvs[v * 2] = x
-      uvs[v * 2 + 1] = z
+      colors[dst * 3] = col[0]
+      colors[dst * 3 + 1] = col[1]
+      colors[dst * 3 + 2] = col[2]
+      layers.set(groundLayers(x, z, q, y), dst * 4)
+      uvs[dst * 2] = x
+      uvs[dst * 2 + 1] = z
       const [end, edge] = paveInside(q)
       const tile = 2 * PAVE_HALF
-      road.set([0.5 + q.lateral / tile, fromFinish(q) / tile, end, edge], v * 4)
-      v++
+      road.set([0.5 + q.lateral / tile, fromFinish(q) / tile, end, edge], dst * 4)
     }
   }
 
+  const at = (i, j) => remap[j * stride + i]
+  const indices = new Uint32Array(rows * cols * 6)
   let t = 0
-  for (let j = 0; j < rows; j++) {
-    for (let i = 0; i < cols; i++) {
-      const a = j * stride + i
-      const b = a + 1
-      const c = a + stride
-      const d = c + 1
-      indices[t++] = a
-      indices[t++] = c
-      indices[t++] = b
-      indices[t++] = b
-      indices[t++] = c
-      indices[t++] = d
+  const ring = []
+  const collect = (i0, j0, i1, j1, di, dj) => {
+    let i = i0
+    let j = j0
+    while (i !== i1 || j !== j1) {
+      const id = at(i, j)
+      if (id >= 0) ring.push(id)
+      i += di
+      j += dj
     }
   }
-  return { positions, colors, layers, uvs, road, indices }
+  for (let q = 0; q < quads.length; q += 3) {
+    const i = quads[q]
+    const j = quads[q + 1]
+    const s = quads[q + 2]
+    ring.length = 0
+    collect(i, j, i, j + s, 0, 1)
+    collect(i, j + s, i + s, j + s, 1, 0)
+    collect(i + s, j + s, i + s, j, 0, -1)
+    collect(i + s, j, i, j, -1, 0)
+    const a = ring[0]
+    for (let k = 1; k < ring.length - 1; k++) {
+      indices[t++] = a
+      indices[t++] = ring[k]
+      indices[t++] = ring[k + 1]
+    }
+  }
+  const index = indices.slice(0, t)
+  indexGroundFaces(positions, index, { x0, z0, spacing, cols, rows })
+  return { positions, colors, layers, uvs, road, indices: index }
+}
+
+// Which ground triangle covers (x, z). Built with the mesh, so a palm can sit on
+// the face it is drawn on rather than the smooth height under that face.
+let groundFaces = null
+
+function indexGroundFaces(positions, indices, grid) {
+  const { x0, z0, spacing, cols, rows } = grid
+  const heads = new Int32Array(rows * cols)
+  heads.fill(-1)
+  const triOf = []
+  const nextOf = []
+  const tris = indices.length / 3
+  for (let t = 0; t < tris; t++) {
+    const ia = indices[t * 3] * 3
+    const ib = indices[t * 3 + 1] * 3
+    const ic = indices[t * 3 + 2] * 3
+    const ax = positions[ia]
+    const az = positions[ia + 2]
+    const bx = positions[ib]
+    const bz = positions[ib + 2]
+    const cx = positions[ic]
+    const cz = positions[ic + 2]
+    let i0 = Math.floor((Math.min(ax, bx, cx) - x0) / spacing)
+    let i1 = Math.floor((Math.max(ax, bx, cx) - x0) / spacing)
+    let j0 = Math.floor((Math.min(az, bz, cz) - z0) / spacing)
+    let j1 = Math.floor((Math.max(az, bz, cz) - z0) / spacing)
+    if (i0 < 0) i0 = 0
+    if (j0 < 0) j0 = 0
+    if (i1 >= cols) i1 = cols - 1
+    if (j1 >= rows) j1 = rows - 1
+    for (let j = j0; j <= j1; j++) {
+      const row = j * cols
+      for (let i = i0; i <= i1; i++) {
+        triOf.push(t)
+        nextOf.push(heads[row + i])
+        heads[row + i] = triOf.length - 1
+      }
+    }
+  }
+  groundFaces = { positions, indices, heads, triOf, nextOf, x0, z0, spacing, cols, rows }
+}
+
+// Height and upward normal of the ground triangle under (x, z). Null off the mesh.
+export function groundFace(x, z) {
+  const g = groundFaces
+  if (!g) return null
+  const i = Math.floor((x - g.x0) / g.spacing)
+  const j = Math.floor((z - g.z0) / g.spacing)
+  if (i < 0 || j < 0 || i >= g.cols || j >= g.rows) return null
+  const { positions, indices } = g
+  for (let n = g.heads[j * g.cols + i]; n >= 0; n = g.nextOf[n]) {
+    const t = g.triOf[n]
+    const ia = indices[t * 3] * 3
+    const ib = indices[t * 3 + 1] * 3
+    const ic = indices[t * 3 + 2] * 3
+    const ax = positions[ia]
+    const ay = positions[ia + 1]
+    const az = positions[ia + 2]
+    const bx = positions[ib]
+    const by = positions[ib + 1]
+    const bz = positions[ib + 2]
+    const cx = positions[ic]
+    const cy = positions[ic + 1]
+    const cz = positions[ic + 2]
+    const abx = bx - ax
+    const abz = bz - az
+    const acx = cx - ax
+    const acz = cz - az
+    const denom = abx * acz - abz * acx
+    if (denom > -1e-8 && denom < 1e-8) continue
+    const apx = x - ax
+    const apz = z - az
+    const v = (apx * acz - apz * acx) / denom
+    const w = (abx * apz - abz * apx) / denom
+    const u = 1 - v - w
+    if (u < -1e-4 || v < -1e-4 || w < -1e-4) continue
+    let nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay)
+    let ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
+    let nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    const len = Math.hypot(nx, ny, nz) || 1
+    nx /= len
+    ny /= len
+    nz /= len
+    if (ny < 0) {
+      nx = -nx
+      ny = -ny
+      nz = -nz
+    }
+    return { y: u * ay + v * by + w * cy, nx, ny, nz }
+  }
+  return null
 }
 
 export function addGroundCollider(world, RAPIER, positions, indices) {
@@ -1341,15 +1652,49 @@ const ROAD_GRAVEL = {
   mean: 0.2366,
   std: 0.0332,
   avg: [0.257, 0.2356, 0.1863],
-  normal: 1.7,
-  packed: true,
-  roughScale: 0.22,
+  // Color only. Grass took the last sampled-texture slot; the pebbles still break up the asphalt.
+  packed: false,
   roughBias: 0.76,
 }
 const WORLD_GRAVEL_EDGE = [0.35, 0.75]
 const ROAD_GRAVEL_EDGE = [0.88, 0.97]
 const WORLD_GRAVEL_WEIGHT = 0.62
 const ROAD_GRAVEL_WEIGHT = 0.7
+// Grass007, warmed so the lawn scan sits in the desert palette and still reads greener than the dirt.
+// Color only, same as the gravel patch: a normal map would be a 17th texture sample.
+const GRASS = {
+  name: 'grass',
+  tile: 2.8,
+  tint: [1.65, 0.82, 1.9],
+  mean: 0.1816,
+  std: 0.0458,
+  avg: [0.1198, 0.216, 0.0233],
+  packed: false,
+  roughBias: 0.92,
+}
+const GRASS_WEIGHT = 0.72
+// One ellipse per forest cluster. Empty slots stay at radius 0.
+const FOREST_PATCHES = 40
+const forestSpots = Array.from({ length: FOREST_PATCHES }, () => new THREE.Vector4())
+const forestAxes = Array.from({ length: FOREST_PATCHES }, () => new THREE.Vector4())
+const forestSpotNodes = uniformArray(forestSpots, 'vec4')
+const forestAxisNodes = uniformArray(forestAxes, 'vec4')
+let forestList = []
+
+export function setForestPatches(patches) {
+  forestList = []
+  for (let i = 0; i < FOREST_PATCHES; i++) {
+    const p = patches[i]
+    if (!p) {
+      forestSpots[i].set(0, 0, 0, 0)
+      forestAxes[i].set(0, 0, 0, 0)
+      continue
+    }
+    forestSpots[i].set(p.x, p.z, p.a, p.b)
+    forestAxes[i].set(p.fx, p.fz, p.lx, p.lz)
+    forestList.push(p)
+  }
+}
 
 function worldGravelMask(x, z) {
   const blob = Math.sin(x * 0.041) * Math.sin(z * 0.033 + 1.7)
@@ -1361,6 +1706,21 @@ function roadGravelMask(x, z) {
   const sec = Math.sin(x * 0.031 + z * 0.017) * 0.5 + 0.5
   const [a, b] = ROAD_GRAVEL_EDGE
   return smoothstep((sec - a) / (b - a))
+}
+
+// 1 inside a forest ellipse, falling off across the outer half. Matches forestCover.
+function forestGrassMask(x, z) {
+  let cover = 0
+  for (const p of forestList) {
+    const dx = x - p.x
+    const dz = z - p.z
+    const along = dx * p.fx + dz * p.fz
+    const across = dx * p.lx + dz * p.lz
+    const d = (along / p.a) ** 2 + (across / p.b) ** 2
+    const m = 1 - smoothstep((d - 0.55) / 0.45)
+    if (m > cover) cover = m
+  }
+  return cover
 }
 
 // CPU copy of desert_color's linear luminance, for the shader's macro brightness term.
@@ -1419,8 +1779,10 @@ export function groundColorAt(x, z, out = [0, 0, 0]) {
   const [end, edge] = paveInside(q)
   const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
   const gravelAmt = worldGravelMask(x, z) * (w[0] + w[1]) * (1 - paved) * 0.28
+  const grassAmt = forestGrassMask(x, z) * (w[0] + w[1]) * (1 - paved) * 0.34
   for (let c = 0; c < 3; c++) {
     out[c] = lerp(out[c], GRAVEL.avg[c] * GRAVEL.tint[c] * tint[c] * variation, gravelAmt)
+    out[c] = lerp(out[c], GRASS.avg[c] * GRASS.tint[c] * tint[c] * variation, grassAmt)
     out[c] = lerp(out[c], ASPHALT_AVG[c] * ASPHALT_GAIN * tint[c] * variation, paved)
     out[c] = lerp(out[c], ROAD_GRAVEL.avg[c] * ROAD_GRAVEL.tint[c] * tint[c] * variation, roadGravelMask(x, z) * paved * 0.32)
   }
@@ -1486,6 +1848,25 @@ function roadGravelPatch(world, lobes) {
   return smoothstepNode(ROAD_GRAVEL_EDGE[0], ROAD_GRAVEL_EDGE[1], sec.add(lobes.mul(0.12)))
 }
 
+// Same falloff as forestGrassMask. Radius 0 slots (no cluster) stay clear.
+const forestCover = Fn(([world]) => {
+  const cover = float(0).toVar()
+  Loop(FOREST_PATCHES, ({ i }) => {
+    const spot = forestSpotNodes.element(i)
+    const axis = forestAxisNodes.element(i)
+    const dx = world.x.sub(spot.x)
+    const dz = world.y.sub(spot.y)
+    const along = dx.mul(axis.x).add(dz.mul(axis.y))
+    const across = dx.mul(axis.z).add(dz.mul(axis.w))
+    const a = max(spot.z, 1e-3)
+    const b = max(spot.w, 1e-3)
+    const d = along.div(a).mul(along.div(a)).add(across.div(b).mul(across.div(b)))
+    const falloff = float(1).sub(smoothstepNode(0.55, 1, d))
+    cover.assign(max(cover, spot.z.greaterThan(0.5).select(falloff, float(0))))
+  })
+  return cover
+})
+
 function groundMaterial() {
   const luma = vec3(0.2126, 0.7152, 0.0722)
   const weights = attribute('layers', 'vec4')
@@ -1543,6 +1924,7 @@ function groundMaterial() {
   const paved = float(1).sub(cover).mul(smoothstepNode(0, 1.4, road.w)).mul(smoothstepNode(0, 1.4, road.z))
 
   const gravel = samplePacked(world, GRAVEL, luma)
+  const grass = samplePacked(world, GRASS, luma)
   const roadRocks = samplePacked(world, ROAD_GRAVEL, luma)
   const soil = w[0].add(w[1])
   const gravelAmt = fray(
@@ -1550,24 +1932,35 @@ function groundMaterial() {
     gravel.height,
     blend('height'),
   )
+  const grassAmt = fray(
+    forestCover(world).mul(soil).mul(float(1).sub(paved)).mul(GRASS_WEIGHT),
+    grass.height,
+    blend('height'),
+  )
   const roadAmt = fray(
     roadGravelPatch(world, lobes).mul(paved).mul(ROAD_GRAVEL_WEIGHT),
     roadRocks.height,
     asphalt.height,
   )
-  const soilColor = mix(blend('color'), gravel.color, gravelAmt)
+  const soilColor = mix(mix(blend('color'), gravel.color, gravelAmt), grass.color, grassAmt)
   const soilNormal = blend('normal')
-  const soilRough = mix(blend('rough').mul(0.15).add(0.83), gravel.rough, gravelAmt)
+  const soilRough = mix(mix(blend('rough').mul(0.15).add(0.83), gravel.rough, gravelAmt), grass.rough, grassAmt)
 
   const material = new THREE.MeshPhysicalNodeMaterial({ metalness: 0 })
   material.colorNode = mix(mix(soilColor, asphalt.color, paved), roadRocks.color, roadAmt)
     .mul(attribute('color', 'vec3'))
     .mul(variation)
-  material.normalNode = normalMap(mix(mix(soilNormal, asphalt.normal, paved), roadRocks.normal, roadAmt))
+  material.normalNode = normalMap(mix(soilNormal, asphalt.normal, paved))
   material.roughnessNode = mix(mix(soilRough, asphalt.rough, paved), roadRocks.rough, roadAmt)
   material.clearcoatNode = asphaltCoat(paved.mul(asphalt.gloss).mul(float(1).sub(roadAmt)))
   material.clearcoatRoughnessNode = float(ASPHALT_SHEEN)
   return material
+}
+
+let sharedTerrain = null
+export function terrainMaterial() {
+  if (!sharedTerrain) sharedTerrain = groundMaterial()
+  return sharedTerrain
 }
 
 // Deck asphalt with the approach sand blown onto it: full cover at each end so it meets the ground
@@ -1795,7 +2188,7 @@ export function buildWorld(world, scene, RAPIER) {
   geometry.setIndex(new THREE.BufferAttribute(indices, 1))
   geometry.computeVertexNormals()
   geometry.computeTangents()
-  const ground = new THREE.Mesh(geometry, groundMaterial())
+  const ground = new THREE.Mesh(geometry, terrainMaterial())
   ground.receiveShadow = true
   scene.add(ground)
   addGroundCollider(world, RAPIER, positions, indices)

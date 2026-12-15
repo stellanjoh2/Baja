@@ -50,7 +50,8 @@ export function nearVillas(x, z, pad = 0) {
 }
 
 function box(mat, w, h, d, x, y, z, col = false) {
-  return { mat, w, h, d, x, y, z, col }
+  const cast = mat !== mats.glass && mat !== mats.shutter
+  return { mat, w, h, d, x, y, z, col, cast }
 }
 
 // y is the sill. The wall's street face is the z passed in; the frame sits just proud of it.
@@ -199,13 +200,14 @@ function casaSol() {
 function umbrella(group, x, y, z) {
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.15, 6), mats.pole)
   pole.position.set(x, y + 1.05, z)
+  pole.castShadow = false
+  pole.receiveShadow = true
+  group.add(pole)
   const canopy = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.7, 0.08, 12), mats.canopy)
   canopy.position.set(x, y + 2.15, z)
-  for (const mesh of [pole, canopy]) {
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    group.add(mesh)
-  }
+  canopy.castShadow = true
+  canopy.receiveShadow = true
+  group.add(canopy)
 }
 
 function addHouse(world, parent, RAPIER, name, parts, worldX, worldY, worldZ) {
@@ -214,7 +216,7 @@ function addHouse(world, parent, RAPIER, name, parts, worldX, worldY, worldZ) {
   for (const p of parts) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(p.w, p.h, p.d), p.mat)
     mesh.position.set(p.x, p.y + p.h / 2, p.z)
-    mesh.castShadow = true
+    mesh.castShadow = p.cast
     mesh.receiveShadow = true
     group.add(mesh)
     if (!p.col) continue

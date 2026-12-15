@@ -6,9 +6,10 @@ import { CENTERLINE, terrainHeight } from './track.js'
 const MODEL_URL = '/models/hot_air_balloon_low_poly.glb'
 // Real sport balloons stand ~25–30 m crown to basket floor (envelope ~17 m wide).
 const HEIGHT = 28
-// Helicopter cruises ~36 m up. Cruise height is 20% under the old 52 m band.
+// Helicopter cruises ~36 m up. Cruise height is 20% under the old 52 m band, then 10 m lower.
 const BASE_ALT = 52
 const ALT_SCALE = 0.8
+const ALT_DROP = 10
 // Blue gore in the source texture. White stripes and the basket are the other texels.
 const ENVELOPE = new THREE.Color(0x18a3f9)
 // Checker rows up the envelope. The lower bulb is one long face, so those cuts
@@ -114,7 +115,7 @@ export async function createBalloons(scene) {
     const rz = -Math.sin(p.yaw)
     const ax = p.x + rx * spot.side
     const az = p.z + rz * spot.side
-    return { ...spot, ax, az, ay: terrainHeight(ax, az) + (BASE_ALT + spot.alt) * ALT_SCALE }
+    return { ...spot, ax, az, ay: terrainHeight(ax, az) + (BASE_ALT + spot.alt) * ALT_SCALE - ALT_DROP }
   })
 
   const dummy = new THREE.Object3D()

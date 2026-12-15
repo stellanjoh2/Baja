@@ -1,11 +1,12 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { attribute, clamp, cos, float, floor, fract, int, ivec2, mix, mod, select, sin, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
+import { attribute, clamp, cos, float, floor, fract, instancedDynamicBufferAttribute, int, ivec2, mix, mod, select, sin, smoothstep, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
 import { CROWD_BEHIND } from './barriers.js'
 import { foodTruckGuests } from './foodTruck.js'
 import { LOTS } from './neighbourhood.js'
 import { BRIDGE_S, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL, WING_END } from './track.js'
 import { paddockCrew } from './paddock.js'
+import { nearPowerLine } from './powerline.js'
 import { yachtGuests } from './yacht.js'
 
 const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
@@ -100,10 +101,10 @@ const FRONT_ROW = 13
 const BODY_REACH = 0.62
 const STAND = BODY_REACH * 2 * SCALE * 1.1
 // Open fringe stands on the dirt, about 2 m deep, so the front is a ragged band
-// instead of one file. The inner edge is ~2 m onto the road from the old 6.4 m lip
+// instead of one file. The inner edge is ~3 m onto the road from the old 6.4 m lip
 // (the strip edge is 5.75 m). The start uses its own lip, behind the barriers.
-const EDGE = 4.4
-const DANGER_LINE = 6.55
+const EDGE = 3.4
+const DANGER_LINE = 5.55
 const CLOSE_SHARE = 0.34
 // Meters of retreat: longest for whoever is furthest onto the road. Kept to 1–2 m.
 const RETREAT_EDGE = 2
@@ -446,6 +447,10 @@ function placeSpot(spot, rand, taken) {
       seat = nearestOnTrack(x, z)
       // The lot blocks the view. Walking further out would line them up behind the tents.
       if (nearPaddock(x, z, 2)) break
+      if (nearPowerLine(x, z, 1.2)) {
+        latAbs += 2
+        continue
+      }
       if (seat.dist < minStand || nearStartArch(x, z)) {
         latAbs += 1.2
         continue
@@ -561,6 +566,10 @@ const TRUCK_CENTER = new THREE.Vector3(0, 1.2, 0)
 const BODY_BOUNCE = 0.35
 const BODY_SCRAPE = 0.75
 const BODY_OUCH_SPEED = 4
+// A body on the ground is thrown again once a truck is actually rolling over it.
+const RUN_OVER_SPEED = 2
+// The truck box rides above a prone body, so a run-over still counts this far below it.
+const RUN_OVER_CLEARANCE = 0.85
 
 async function createCheer(clusters) {
   let ctx = null
@@ -731,7 +740,7 @@ async function createCheer(clusters) {
           const d = Math.hypot(cluster.x - x, cluster.z - z)
           if (d >= HEAR_DIST) continue
           const fade = Math.min(1, Math.max(0, (HEAR_DIST - d) / (HEAR_DIST - FULL_DIST)))
-          const level = CHEER_LEVEL * fade * fade * Math.min(1, 0.45 + cluster.size / 120)
+          const level = Math.min(0.95, CHEER_LEVEL * fade * fade * Math.min(1, 0.45 + cluster.size / 120))
           const i = cluster.cheer
           levels[i] = Math.max(levels[i], level)
         }
@@ -826,6 +835,261 @@ function createFlashes(scene) {
   }
 }
 
+// Three crossed cards, base on y = 0, one meter tall. UVs run up each card.
+function splashColumnGeometry() {
+  const positions = []
+  const uvs = []
+  const indices = []
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI) / 3
+    const c = Math.cos(a) * 0.5
+    const s = Math.sin(a) * 0.5
+    const o = i * 4
+    positions.push(-c, 0, -s, c, 0, s, c, 1, s, -c, 1, -s)
+    uvs.push(0, 0, 1, 0, 1, 1, 0, 1)
+    indices.push(o, o + 1, o + 2, o, o + 2, o + 3)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3))
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2))
+  geo.setIndex(indices)
+  return geo
+}
+
+// A body hitting open water. The expanding ring is the read; the sheet and
+// droplets are the upward splash and finish first.
+function createSplash(scene) {
+  const RING_POOL = 12
+  const COLUMN_POOL = 8
+  const DROP_POOL = 48
+  const DROP_GRAVITY = 16
+
+  const ringGeo = new THREE.PlaneGeometry(1, 1)
+  const columnGeo = splashColumnGeometry()
+
+  function ringMaterial(alpha) {
+    const mat = new THREE.MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true,
+    })
+    const r = uv().sub(0.5).mul(2).length()
+    const rim = smoothstep(float(0.55), float(0.78), r).mul(smoothstep(float(1.04), float(0.84), r))
+    const wake = smoothstep(float(0.72), float(0.18), r).mul(float(0.1))
+    mat.colorNode = vec3(0.94, 0.98, 1)
+    mat.opacityNode = rim.add(wake).mul(alpha).clamp(0, 1)
+    return mat
+  }
+
+  function columnMaterial(alpha) {
+    const mat = new THREE.MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true,
+    })
+    const x = uv().x.sub(0.5).abs().mul(2)
+    const y = uv().y
+    const sheet = smoothstep(float(1), float(0.02), x).mul(smoothstep(float(1), float(0.0), y))
+    mat.colorNode = vec3(0.95, 0.98, 1)
+    mat.opacityNode = sheet.mul(alpha).clamp(0, 1)
+    return mat
+  }
+
+  const rings = []
+  for (let i = 0; i < RING_POOL; i++) {
+    const alpha = uniform(0)
+    const mesh = new THREE.Mesh(ringGeo, ringMaterial(alpha))
+    mesh.rotation.x = -Math.PI / 2
+    mesh.visible = false
+    mesh.frustumCulled = false
+    mesh.renderOrder = 2
+    scene.add(mesh)
+    rings.push({ mesh, alpha, life: 0, max: 1, from: 1, to: 1, peak: 1 })
+  }
+
+  const columns = []
+  for (let i = 0; i < COLUMN_POOL; i++) {
+    const alpha = uniform(0)
+    const mesh = new THREE.Mesh(columnGeo, columnMaterial(alpha))
+    mesh.visible = false
+    mesh.frustumCulled = false
+    mesh.renderOrder = 3
+    scene.add(mesh)
+    columns.push({ mesh, alpha, life: 0, max: 1, height: 1, width: 1, peak: 1 })
+  }
+
+  const dropOff = new Float32Array(DROP_POOL * 3)
+  const dropSize = new Float32Array(DROP_POOL)
+  const dropAlpha = new Float32Array(DROP_POOL)
+  const dropMotes = []
+  for (let i = 0; i < DROP_POOL; i++) {
+    dropOff[i * 3 + 1] = -999
+    dropMotes.push({ x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2 })
+  }
+  const dropOffsetAttr = new THREE.InstancedBufferAttribute(dropOff, 3)
+  const dropSizeAttr = new THREE.InstancedBufferAttribute(dropSize, 1)
+  const dropAlphaAttr = new THREE.InstancedBufferAttribute(dropAlpha, 1)
+  const dropMat = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false })
+  dropMat.positionNode = instancedDynamicBufferAttribute(dropOffsetAttr)
+  dropMat.scaleNode = instancedDynamicBufferAttribute(dropSizeAttr)
+  const disc = float(1).sub(smoothstep(float(0.06), float(0.42), uv().sub(0.5).length()))
+  dropMat.colorNode = vec3(0.93, 0.98, 1)
+  dropMat.opacityNode = disc.mul(instancedDynamicBufferAttribute(dropAlphaAttr)).clamp(0, 1)
+  const dropSprite = new THREE.Sprite(dropMat)
+  dropSprite.count = DROP_POOL
+  dropSprite.frustumCulled = false
+  dropSprite.renderOrder = 4
+  scene.add(dropSprite)
+
+  let ringCursor = 0
+  let columnCursor = 0
+  let dropCursor = 0
+
+  function spawnRing(x, z, from, to, max, peak, lift) {
+    const ring = rings[ringCursor]
+    ringCursor = (ringCursor + 1) % rings.length
+    ring.life = max
+    ring.max = max
+    ring.from = from
+    ring.to = to
+    ring.peak = peak
+    ring.mesh.position.set(x, WATER_LEVEL + lift, z)
+    ring.mesh.visible = true
+  }
+
+  function spawnColumn(x, z, k) {
+    const col = columns[columnCursor]
+    columnCursor = (columnCursor + 1) % columns.length
+    col.life = 0.7
+    col.max = 0.7
+    col.height = 1.4 + 1.35 * k
+    col.width = 1.05 + 0.7 * k
+    col.peak = 0.92
+    col.mesh.position.set(x, WATER_LEVEL + 0.02, z)
+    col.mesh.rotation.y = Math.random() * Math.PI
+    col.mesh.visible = true
+  }
+
+  function spawnDrop(x, y, z, vx, vy, vz, max, size) {
+    const i = dropCursor
+    dropCursor = (dropCursor + 1) % DROP_POOL
+    const d = dropMotes[i]
+    d.x = x
+    d.y = y
+    d.z = z
+    d.vx = vx
+    d.vy = vy
+    d.vz = vz
+    d.life = max
+    d.max = max
+    d.size = size
+  }
+
+  function burst(x, z, speed) {
+    const k = Math.min(1.4, Math.max(0.5, speed / 9))
+    // Tight ripple, then the wide wake. Width is the plane, and the rim sits on its edge.
+    spawnRing(x, z, 0.55, 1.5 + 1.15 * k, 0.7, 0.85, 0.05)
+    spawnRing(x, z, 0.8, 3.4 + 3.2 * k, 1.15, 1, 0.08)
+    spawnColumn(x, z, k)
+    for (let i = 0; i < 5; i++) {
+      const a = Math.random() * Math.PI * 2
+      const c = Math.cos(a)
+      const s = Math.sin(a)
+      const out = (2.4 + Math.random() * 2.8) * (0.65 + k * 0.45)
+      const up = (6.5 + Math.random() * 4.5) * (0.75 + k * 0.35)
+      spawnDrop(
+        x + c * 0.25,
+        WATER_LEVEL + 0.35,
+        z + s * 0.25,
+        c * out,
+        up,
+        s * out,
+        0.7 + Math.random() * 0.3,
+        0.72 + Math.random() * 0.28,
+      )
+    }
+  }
+
+  function update(dt) {
+    const step = Math.min(dt, 0.05)
+    for (const ring of rings) {
+      if (ring.life <= 0) continue
+      ring.life -= step
+      if (ring.life <= 0) {
+        ring.life = 0
+        ring.mesh.visible = false
+        ring.alpha.value = 0
+        continue
+      }
+      const t = 1 - ring.life / ring.max
+      const grow = 1 - (1 - t) * (1 - t)
+      const s = ring.from + (ring.to - ring.from) * grow
+      ring.mesh.scale.set(s, s, 1)
+      const fadeIn = Math.min(t / 0.05, 1)
+      const fadeOut = t < 0.62 ? 1 : (1 - t) / 0.38
+      ring.alpha.value = ring.peak * fadeIn * fadeOut * fadeOut
+    }
+    for (const col of columns) {
+      if (col.life <= 0) continue
+      col.life -= step
+      if (col.life <= 0) {
+        col.life = 0
+        col.mesh.visible = false
+        col.alpha.value = 0
+        continue
+      }
+      const t = 1 - col.life / col.max
+      const rise = Math.min(1, Math.sqrt(t / 0.22))
+      const fade = t < 0.16 ? t / 0.16 : (1 - t) / 0.84
+      const w = col.width * (0.7 + 0.4 * t)
+      col.mesh.scale.set(w, Math.max(col.height * rise, 0.05), w)
+      col.alpha.value = col.peak * fade
+    }
+    for (let i = 0; i < DROP_POOL; i++) {
+      const d = dropMotes[i]
+      const p = i * 3
+      if (d.life <= 0) {
+        if (dropSize[i] !== 0) {
+          dropOff[p + 1] = -999
+          dropSize[i] = 0
+          dropAlpha[i] = 0
+        }
+        continue
+      }
+      d.life -= step
+      d.vy -= DROP_GRAVITY * step
+      d.x += d.vx * step
+      d.y += d.vy * step
+      d.z += d.vz * step
+      const drag = Math.exp(-1.5 * step)
+      d.vx *= drag
+      d.vz *= drag
+      if (d.life <= 0 || d.y <= WATER_LEVEL) {
+        d.life = 0
+        dropOff[p + 1] = -999
+        dropSize[i] = 0
+        dropAlpha[i] = 0
+        continue
+      }
+      const age = 1 - d.life / d.max
+      const fadeIn = Math.min(age / 0.06, 1)
+      const fadeOut = age < 0.45 ? 1 : (1 - age) / 0.55
+      dropOff[p] = d.x
+      dropOff[p + 1] = d.y
+      dropOff[p + 2] = d.z
+      dropSize[i] = d.size
+      dropAlpha[i] = fadeIn * fadeOut
+    }
+    dropOffsetAttr.needsUpdate = true
+    dropSizeAttr.needsUpdate = true
+    dropAlphaAttr.needsUpdate = true
+  }
+
+  return { burst, update }
+}
+
 export async function createCrowd(scene) {
   const baked = await bakeCharacter()
   const time = uniform(0)
@@ -911,6 +1175,7 @@ export async function createCrowd(scene) {
   for (const group of boats) addCluster(group)
   const cheer = await createCheer(clusters)
   const flashes = createFlashes(scene)
+  const splash = createSplash(scene)
   let lastX = null
   let lastZ = 0
 
@@ -963,25 +1228,30 @@ export async function createCrowd(scene) {
   }
 
   function launch(person, t, v, truck) {
-    const dx = person.x - t.x
-    const dz = person.z - t.z
+    const already = flying.has(person)
+    const x = already ? person.px : person.x
+    const y = already ? person.py : person.y
+    const z = already ? person.pz : person.z
+    const dx = x - t.x
+    const dz = z - t.z
     const len = Math.hypot(dx, dz) || 1
     const speed = Math.hypot(v.x, v.z)
     const carry = 1.1 + Math.random() * 0.3
     const kick = 1.5 + speed * 0.25
-    person.px = person.x
-    person.py = person.y
-    person.pz = person.z
+    person.px = x
+    person.py = y
+    person.pz = z
     person.vx = v.x * carry + (dx / len) * kick
     person.vz = v.z * carry + (dz / len) * kick
     person.vy = 2 + speed * (0.2 + Math.random() * 0.2)
-    person.heading = person.face
+    if (!already) person.heading = person.face
     person.spin = (Math.random() - 0.5) * (4 + speed * 0.4)
     person.tilt = 0
     person.tumble = (Math.random() < 0.5 ? -1 : 1) * (3 + speed * 0.35)
     person.down = 0
     // Launched from inside this truck's box; it only collides once they have cleared it.
     person.ignore = truck
+    if (already) return
     flying.add(person)
     if (person.cluster.airborne++ === 0) person.cluster.mesh.frustumCulled = false
   }
@@ -1008,9 +1278,14 @@ export async function createCrowd(scene) {
   }
 
   // Thrown people are boxes too: push them out of any truck they fly into and bounce them off it.
+  // Once they are down, the whole body is a target and a rolling truck throws them again.
   function bump(person) {
     const half = HIP * person.scale
     const reach = hipDrop(person, person.tilt)
+    const flat = Math.abs(Math.sin(person.tilt))
+    const radius = PERSON_HALF + (half - PERSON_HALF) * flat
+    const floorY = terrainHeight(person.px, person.pz) - half + reach
+    const grounded = person.py <= floorY + 0.25 && person.vy < 0.5
     for (const { truck, t, center, rot, inv } of poses) {
       const hy = person.py + half
       if (Math.abs(person.px - center.x) > 4 || Math.abs(person.pz - center.z) > 4 || Math.abs(hy - center.y) > 4) {
@@ -1021,11 +1296,27 @@ export async function createCrowd(scene) {
       const ox = TRUCK_HALF.x + PERSON_HALF - Math.abs(local.x)
       const oy = TRUCK_HALF.y + reach - Math.abs(local.y)
       const oz = TRUCK_HALF.z + PERSON_HALF - Math.abs(local.z)
-      if (ox <= 0 || oy <= 0 || oz <= 0) {
+      const spanX = TRUCK_HALF.x + radius - Math.abs(local.x)
+      const spanZ = TRUCK_HALF.z + radius - Math.abs(local.z)
+      const under = local.y < TRUCK_HALF.y && local.y > -TRUCK_HALF.y - RUN_OVER_CLEARANCE
+      const runOver = grounded && spanX > 0 && spanZ > 0 && under
+      if ((ox <= 0 || oy <= 0 || oz <= 0) && !runOver) {
         if (person.ignore === truck) person.ignore = null
         continue
       }
       if (person.ignore === truck) continue
+      if (runOver) {
+        const v = truck.linvel()
+        if (Math.hypot(v.x, v.z) >= RUN_OVER_SPEED) {
+          // Feet just clear the ground. This frame's landing clamp would otherwise eat the upward kick.
+          person.py = terrainHeight(person.px, person.pz) + 0.05
+          launch(person, center, v, truck)
+          cheer.ouch(person.px, person.pz)
+          cheer.thump(person.px, person.pz)
+          return
+        }
+      }
+      if (ox <= 0 || oy <= 0 || oz <= 0) continue
       const depth = Math.min(ox, oy, oz)
       if (depth === oy) normal.set(0, Math.sign(local.y) || 1, 0)
       else if (depth === ox) normal.set(Math.sign(local.x) || 1, 0, 0)
@@ -1061,6 +1352,7 @@ export async function createCrowd(scene) {
   }
 
   function fly(person, dt) {
+    const hip = HIP * person.scale
     person.vy -= GRAVITY * dt
     person.px += person.vx * dt
     person.py += person.vy * dt
@@ -1068,7 +1360,9 @@ export async function createCrowd(scene) {
     person.heading += person.spin * dt
     person.tilt += person.tumble * dt
     bump(person)
-    const floor = terrainHeight(person.px, person.pz) - HIP * person.scale + hipDrop(person, person.tilt)
+    const ground = terrainHeight(person.px, person.pz)
+    const floor = ground - hip + hipDrop(person, person.tilt)
+    const fall = Math.max(0, -person.vy)
     if (person.py <= floor) {
       person.py = floor
       if (person.vy < -3) {
@@ -1090,6 +1384,17 @@ export async function createCrowd(scene) {
           person.tilt += (lying - person.tilt) * Math.min(1, 6 * dt)
         }
       }
+    }
+    // One splash per entry. Tumbling swings the low point, so stay wet until the body is clear.
+    const lowest = person.py + hip - hipDrop(person, person.tilt)
+    if (ground < WATER_LEVEL - 0.05 && lowest <= WATER_LEVEL) {
+      if (!person.wet) {
+        person.wet = true
+        const impact = fall + Math.hypot(person.vx, person.vz) * 0.35
+        if (impact > 1.5) splash.burst(person.px, person.pz, impact)
+      }
+    } else if (lowest > WATER_LEVEL + 0.8) {
+      person.wet = false
     }
     write(person, person.px, person.py, person.pz, person.heading, person.tilt)
   }
@@ -1252,6 +1557,7 @@ export async function createCrowd(scene) {
         if (person.down > DOWN_TIME) land(person)
         else fly(person, dt)
       }
+      splash.update(dt)
       watch(dt, x, z)
     },
   }

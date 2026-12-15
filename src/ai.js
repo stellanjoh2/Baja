@@ -239,9 +239,9 @@ export function advanceProgress(tracker, s) {
 export const RACE_DISTANCE = LAP_COUNT * L
 
 export const DRIVERS = [
-  { name: 'Vega', color: 0x3f8fe0, pace: 1.24, nitroChance: 1.0, bias: 0.4 },
-  { name: 'Rook', color: 0x48b46a, pace: 1.2, nitroChance: 0.92, bias: -0.5 },
-  { name: 'Moss', color: 0xff392c, pace: 1.16, nitroChance: 0.8, bias: 0.0 },
+  { name: 'Vega', color: 0x3f8fe0, pace: 1.36, nitroChance: 1.0, bias: 0.4 },
+  { name: 'Rook', color: 0x48b46a, pace: 1.32, nitroChance: 1.0, bias: -0.5 },
+  { name: 'Moss', color: 0xff392c, pace: 1.28, nitroChance: 0.88, bias: 0.0 },
 ]
 
 export function createRacer(world, body, vehicle, spec, random = Math.random) {
@@ -255,7 +255,7 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
     input: { steer: 0, throttle: 0, brake: 0, handbrake: false, nitro: 0 },
     tank: createNitro(0.4 + random() * 0.4),
     nitroOn: false,
-    nitroLock: 1.5 + random() * 2,
+    nitroLock: 1.35 + random() * 1.8,
     pace: new Float64Array(segs).fill(1),
     lastSeg: -1,
     calm: 0,
@@ -336,7 +336,7 @@ function planTraffic(racer, others, lineLat) {
       const gap = ds - CAR_LENGTH
       const closing = me.vAlong - o.vAlong
       const ttc = closing > 0.2 ? gap / closing : Infinity
-      const horizon = o.isPlayer ? 2.8 : 2.0
+      const horizon = o.isPlayer ? 3.1 : 2.2
       const planned = sample(line, me.s + ds) + racer.spec.bias
       const inPath = Math.abs(o.lat - planned) < margin || Math.abs(dlat) < margin
       if (!inPath) continue
@@ -361,8 +361,8 @@ function planTraffic(racer, others, lineLat) {
           bestLat = options[0]
         }
       } else {
-        // Boxed in: sit behind it instead of punting it.
-        const follow = o.vAlong + Math.max(gap - 3, 0) * 0.8 - (o.isPlayer ? 1.5 : 0.5)
+        // Boxed in: close up behind it instead of punting it.
+        const follow = o.vAlong + Math.max(gap - 2.7, 0) * 0.88 - (o.isPlayer ? 1.35 : 0.45)
         speedCap = Math.min(speedCap, Math.max(follow, 0))
       }
     } else if (Math.abs(dlat) < margin) {
@@ -374,7 +374,7 @@ function planTraffic(racer, others, lineLat) {
         bestW = w
         bestLat = clamp(away, -room - 0.8, room + 0.8)
       }
-      if (ds > 0.5 && Math.abs(dlat) < 2.9) speedCap = Math.min(speedCap, o.vAlong - (o.isPlayer ? 2 : 1))
+      if (ds > 0.5 && Math.abs(dlat) < 2.9) speedCap = Math.min(speedCap, o.vAlong - (o.isPlayer ? 1.8 : 0.9))
       // Only the truck behind yields; if both did, a pair alongside would brake each other to a stop.
       if (tight && ds > 0.5) speedCap = Math.min(speedCap, o.vAlong - 2)
     }
@@ -448,12 +448,12 @@ export function driveRacer(racer, dt, others, phase) {
   const bias = spec.bias * clamp(1 - Math.abs(sample(line, me.s)) / 4, 0, 1)
 
   // Where to aim: the racing line some way ahead, bent around traffic.
-  const look = clamp(5.5 + v * 0.42, 7, 24)
+  const look = clamp(6.05 + v * 0.46, 7.7, 26)
   const lineLat = sample(line, me.s + look) + bias
   const traffic = planTraffic(racer, others, lineLat)
-  const rise = traffic.w > racer.avoidW ? 5 : 1.4
+  const rise = traffic.w > racer.avoidW ? 5.5 : 1.5
   racer.avoidW += clamp(traffic.w - racer.avoidW, -rise * dt, rise * dt)
-  const latRate = 7 * dt
+  const latRate = 7.7 * dt
   racer.avoidLat += clamp(traffic.lat - racer.avoidLat, -latRate, latRate)
   const room = sample(limit, me.s + look)
   let aimLat = clamp(lineLat + (racer.avoidLat - lineLat) * racer.avoidW, -room - 0.8, room + 0.8)
@@ -481,6 +481,8 @@ export function driveRacer(racer, dt, others, phase) {
   // Short look-ahead: brake later and carry more speed into the corner.
   const reaction = 1.3 + v * 0.3
   let target = Math.min(sample(vmax, me.s + reaction), sample(vmax, me.s + reaction + v * 0.26)) * pace
+  // Pace pushes the corners. Crests and the jump stay at the float limit so a faster run still lands.
+  target = Math.min(target, minAhead(crestCap, me.s, Math.max(18, v * 0.4)))
   target = Math.min(target, traffic.speedCap)
   // Can the truck actually bend onto the aim point at this speed? If not, slow until it can.
   const needed = Math.abs(2 * Math.sin(alpha)) / reach
@@ -533,8 +535,8 @@ export function driveRacer(racer, dt, others, phase) {
   const err = target - v
   let throttle = 0
   let brake = 0
-  if (err > 0) throttle = clamp(0.8 + err * 0.4, 0, 1)
-  else if (err > -2.4) throttle = clamp(0.55 + err * 0.22, 0, 0.75)
+  if (err > 0) throttle = clamp(0.88 + err * 0.44, 0, 1)
+  else if (err > -2.6) throttle = clamp(0.6 + err * 0.22, 0, 0.8)
   else brake = clamp(-err * 0.26, 0.15, 1)
   // Braking hard with lock on unloads the rear and starts a slide.
   brake = Math.min(brake, 0.3 / Math.max(Math.abs(steer), 0.3))
@@ -560,20 +562,20 @@ export function driveRacer(racer, dt, others, phase) {
   // Nitro on clear straights with room to accelerate.
   racer.nitroLock -= dt
   const straight = Math.abs(steer) < 0.25 && me.grounded === 4 && me.up.y > 0.9 && racer.danger < 0.05
-  const headroom = minAhead(vmax, me.s, Math.max(30, v * 2.2)) * pace > v + 5
-  const clear = traffic.blockedAhead > 22
+  const headroom = minAhead(vmax, me.s, Math.max(30, v * 2.2)) * pace > v + 4.5
+  const clear = traffic.blockedAhead > 20
   const canBoost = straight && headroom && clear && racer.tank.amount > 0
   if (racer.nitroOn) {
     if (!canBoost) racer.nitroOn = false
-  } else if (canBoost && racer.tank.amount > 0.45 && racer.nitroLock <= 0) {
+  } else if (canBoost && racer.tank.amount > 0.4 && racer.nitroLock <= 0) {
     const behindPlayer = others.some((o) => o.isPlayer && racer.progress.value < o.progress)
-    racer.nitroOn = racer.random() < spec.nitroChance + (behindPlayer ? 0.2 : 0)
-    racer.nitroLock = racer.nitroOn ? 4 : 2.5
+    racer.nitroOn = racer.random() < spec.nitroChance + (behindPlayer ? 0.22 : 0)
+    racer.nitroLock = racer.nitroOn ? 3.6 : 2.25
   }
   // AI nitro hits harder and rebuilds faster than the player's, so they keep the lead on straights.
-  input.nitro = stepNitro(racer.tank, racer.nitroOn && throttle > 0.5, dt) * 1.45
+  input.nitro = stepNitro(racer.tank, racer.nitroOn && throttle > 0.5, dt) * 1.6
   if (input.nitro === 0 && racer.tank.cooldown <= 0) {
-    racer.tank.amount = Math.min(1, racer.tank.amount + NITRO.refill * 0.55 * dt)
+    racer.tank.amount = Math.min(1, racer.tank.amount + NITRO.refill * 0.61 * dt)
   }
 
   // Stuck against something: back out, steering the other way, then try again.
@@ -585,7 +587,7 @@ export function driveRacer(racer, dt, others, phase) {
     input.nitro = 0
   } else if (v < 1.2 && target > 4 && me.grounded > 0) {
     racer.stuckTime += dt
-    if (racer.stuckTime > 1.4 && racer.stuckTime < 5) racer.reverseTime = 1.1
+    if (racer.stuckTime > 1.25 && racer.stuckTime < 5) racer.reverseTime = 1.1
   } else {
     racer.stuckTime = Math.max(0, racer.stuckTime - dt * 0.5)
   }

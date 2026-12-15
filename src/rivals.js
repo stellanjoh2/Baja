@@ -106,12 +106,17 @@ export function createRivals(world, scene, template) {
         r.model.quaternion.slerpQuaternions(r.prevQuat, r.currQuat, alpha)
         r.model.updateMatrixWorld()
         poseWheels(r.rig, r.vehicle, r.vehicle.steerAngle, null)
-        r.nitroVisual = r.rig.flame.update(r.racer.input.nitro > 0, dt)
-        r.rig.lamps.update(r.braking, r.reversing, dt)
-
         const v = r.body.linvel()
         r.velocity.set(v.x, v.y, v.z)
         r.heading.set(0, 0, 1).applyQuaternion(r.model.quaternion)
+        const pace = Math.max(0, r.heading.x * r.velocity.x + r.heading.z * r.velocity.z)
+        const boosting = r.racer.input.nitro > 0
+        r.nitroVisual = r.rig.flame.update(boosting, dt, dt > 0 ? {
+          throttle: r.racer.input.throttle ?? 0,
+          speed: pace,
+        } : null)
+        if (r.rig.flame.bang) juice.crackle(r.model.position.x, r.model.position.z, r.rig.flame.bang, r.rig.flame.tip)
+        r.rig.lamps.update(r.braking, r.reversing, dt)
         r.rig.corners.forEach((_, i) => {
           const c = r.contacts[i]
           const wheel = r.rig.wheels[CORNERS[i]]

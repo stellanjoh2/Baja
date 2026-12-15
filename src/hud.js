@@ -83,6 +83,7 @@ export function createHud() {
   const ctx = map.getContext('2d')
 
   const status = add('div', 'status', root)
+  const calloutEl = add('div', 'callout', root)
   const flashEl = add('div', 'flash', root)
 
   let playFn = () => {}
@@ -96,6 +97,7 @@ export function createHud() {
   let muted = false
   let musicOn = true
   let flashGen = 0
+  let calloutGen = 0
   playBtn.addEventListener('click', () => playFn())
   autoBtn.addEventListener('click', () => autoFn())
   againBtn.addEventListener('click', () => againFn())
@@ -209,6 +211,15 @@ export function createHud() {
     },
     setStatus(text) {
       status.textContent = text ?? ''
+    },
+    callout(text) {
+      const gen = ++calloutGen
+      calloutEl.textContent = text
+      calloutEl.classList.add('on')
+      setTimeout(() => {
+        if (gen !== calloutGen) return
+        calloutEl.classList.remove('on')
+      }, 1100)
     },
     setMinimap(points, x, z, yaw, others = []) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)

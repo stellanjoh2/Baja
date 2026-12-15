@@ -1,20 +1,22 @@
-"""Pulls the straight palms out of TankU's vegetation pack into public/models/palms.glb.
+"""Pulls palms out of TankU's vegetation pack into public/models/palms.glb.
 
-Each palm becomes a root node (Palm_01, Palm_03, Palm_04) with its trunk foot at the origin
-and two meshes, trunk and leaves. Palm_02 is skipped: its trunk bends ~51 degrees.
+Each palm becomes a root node (Palm_01–04) with its trunk foot at the origin and two meshes,
+trunk and leaves. Palm_02 ships bent about 49 degrees; the bend is unrolled so the trunk
+stands on the same footing as the other three and can be instanced with them.
 
 Run headless:
     Blender -b --factory-startup --python prototype/scripts/palms_from_tanku_blender.py
 """
+import math
 import os
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.expanduser('~/Cursor/Blender-Test01/proto/public/models/vegetation.glb')
 OUT = os.path.join(HERE, '..', 'public', 'models', 'palms.glb')
-KEEP = ['Palm_01', 'Palm_03', 'Palm_04']
+KEEP = ['Palm_01', 'Palm_02', 'Palm_03', 'Palm_04']
 
 bpy.ops.wm.read_homefile(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=SRC)
@@ -34,6 +36,111 @@ for o in list(bpy.data.objects):
     if o not in keep:
         bpy.data.objects.remove(o)
 
+
+def lean_of(trunk):
+    vs = [v.co for v in trunk.data.vertices]
+    low = min(v.z for v in vs)
+    hi = max(v.z for v in vs)
+    foot = [v for v in vs if v.z < low + 0.3]
+    top = [v for v in vs if v.z > hi - 0.4]
+    fc = sum(foot, Vector()) / len(foot)
+    tc = sum(top, Vector()) / len(top)
+    lean = Vector((tc.x - fc.x, tc.y - fc.y, 0)).length
+    height = hi - low
+    return height, lean, math.degrees(math.atan2(lean, max(height, 1e-4)))
+
+
+def frame(tangent):
+    up = Vector((0, 0, 1))
+    axis = tangent.cross(up)
+    if axis.length < 1e-5:
+        return Matrix.Identity(3) if tangent.z > 0 else Matrix.Rotation(math.pi, 3, 'X')
+    return Matrix.Rotation(tangent.angle(up), 3, axis)
+
+
+def circumcenter(a, b, c):
+    ab = b - a
+    ac = c - a
+    abxac = ab.cross(ac)
+    denom = 2 * abxac.length_squared
+    if denom < 1e-8:
+        return None
+    return a + (ac.length_squared * (abxac.cross(ab)) + ab.length_squared * (ac.cross(abxac))) / denom
+
+
+def clear_custom_normals(me):
+    for key in ('custom_normal', 'normals'):
+        attr = me.attributes.get(key) if hasattr(me, 'attributes') else None
+        if attr:
+            me.attributes.remove(attr)
+    if hasattr(me, 'free_normals_split'):
+        try:
+            me.free_normals_split()
+        except RuntimeError:
+            pass
+
+
+def straighten(trunk, leaves):
+    """Unroll a planar bend onto +Z and stand the crown on the new tip."""
+    coords = [v.co.copy() for v in trunk.data.vertices]
+    low = min(v.z for v in coords)
+    foot = sum((v for v in coords if v.z < low + 0.25), Vector())
+    foot_n = sum(1 for v in coords if v.z < low + 0.25)
+    foot /= foot_n
+    dists = sorted((v - foot).length for v in coords)
+    cut = dists[int(len(dists) * 0.9)]
+    tip_pts = [v for v in coords if (v - foot).length >= cut]
+    tip = sum(tip_pts, Vector()) / len(tip_pts)
+    chord = tip - foot
+    chord_len2 = chord.length_squared
+
+    def line_dist(v):
+        t = (v - foot).dot(chord) / chord_len2
+        return ((v - foot) - chord * t).length
+
+    outer = sorted(coords, key=line_dist)[-max(8, len(coords) // 12):]
+    bow = sum(outer, Vector()) / len(outer)
+    origin = circumcenter(foot, bow, tip)
+    if origin is None:
+        print('PALM straighten skipped, bend is straight')
+        return
+    radius = (foot - origin).length
+    normal = (bow - foot).cross(tip - foot)
+    normal.normalize()
+    foot_dir = (foot - origin).normalized()
+    # Tangent at the foot, used so arc length runs toward the tip.
+    spin = normal.cross(foot_dir)
+    if (tip - foot).dot(spin) < 0:
+        normal = -normal
+        spin = -spin
+
+    def polar(point):
+        arm = point - origin
+        flat = arm - normal * arm.dot(normal)
+        direction = flat.normalized()
+        angle = math.atan2(spin.dot(direction), foot_dir.dot(direction))
+        on_arc = origin + direction * radius
+        return angle, on_arc, normal.cross(direction).normalized()
+
+    for v in trunk.data.vertices:
+        angle, on_arc, tangent = polar(v.co)
+        v.co = Vector((0, 0, radius * angle)) + frame(tangent) @ (v.co - on_arc)
+    trunk.data.update()
+    clear_custom_normals(trunk.data)
+
+    # The crown already faces up. Carry it to the new tip without the trunk's
+    # unbend, or the fronds roll onto their backs.
+    angle, on_arc, tangent = polar(tip)
+    new_tip = Vector((0, 0, radius * angle)) + frame(tangent) @ (tip - on_arc)
+    print(f'PALM arc radius {radius:.2f} m, sweep {math.degrees(angle):.1f} deg, length {new_tip.z:.2f} m')
+    delta = new_tip - tip
+    for leaf in leaves:
+        for v in leaf.data.vertices:
+            v.co += delta
+        leaf.data.update()
+        clear_custom_normals(leaf.data)
+
+
 for name, parts in palms.items():
     bpy.ops.object.select_all(action='DESELECT')
     for p in parts:
@@ -41,8 +148,15 @@ for name, parts in palms.items():
     bpy.context.view_layer.objects.active = parts[0]
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
-    # Trunk foot: centroid of the trunk's lowest 30 cm.
     trunk = next(p for p in parts if 'Trunk' in p.name)
+    leaves = [p for p in parts if p is not trunk]
+    before = lean_of(trunk)
+    if before[2] > 15:
+        straighten(trunk, leaves)
+        after = lean_of(trunk)
+        print(f'PALM {name} unbent {before[2]:.1f} deg -> {after[2]:.1f} deg, height {after[0]:.2f} m')
+
+    # Trunk foot: centroid of the trunk's lowest 30 cm.
     low = min(v.co.z for v in trunk.data.vertices)
     foot = [v.co for v in trunk.data.vertices if v.co.z < low + 0.3]
     base = sum(foot, Vector()) / len(foot)

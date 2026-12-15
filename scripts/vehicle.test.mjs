@@ -153,6 +153,59 @@ await scenario('brakes straight', () => 0, (t) => input({
   expect(s.minUp > 0.9, `up ${s.minUp}`)
 }, 4.5)
 
+await scenario('reverse climbs a grade', (_x, z) => -z * Math.tan((18 * Math.PI) / 180), (t) => input({
+  brake: 1,
+  handbrake: t < 0.45,
+}), (s) => {
+  const backed = s.at(0.5).z - s.end.z
+  const climbed = s.end.y - s.at(0.5).y
+  expect(s.end.reversing, 'never stayed in reverse')
+  expect(backed > 6, `backed up ${backed.toFixed(1)}`)
+  expect(climbed > 1.5, `climbed ${climbed.toFixed(2)}`)
+  expect(s.minUp > 0.85, `up ${s.minUp}`)
+}, 2.6)
+
+await scenario('nitro walks the nose up', () => 0, (t) => input({
+  throttle: t > 0.35 && t < 3.6 ? 1 : 0,
+  nitro: t > 0.55 && t < 2.95 ? 1 : 0,
+}), (s) => {
+  const between = (a, b) => s.samples.filter((sample) => sample.t > a && sample.t < b)
+  const mean = (rows, key) => rows.reduce((sum, sample) => sum + sample[key], 0) / rows.length
+  const early = between(0.7, 1.05)
+  const mid = between(1.45, 1.75)
+  const late = between(2.35, 2.85)
+  const earlyNose = mean(early, 'nose')
+  const midNose = mean(mid, 'nose')
+  const lateNose = mean(late, 'nose')
+  const peak = Math.max(...s.samples.map((sample) => sample.nose))
+  const settled = between(3.65, 4.3)
+  const lateClear = late.filter((sample) => sample.frontDown === 0 && sample.rearDown === 2).length
+  expect(midNose > earlyNose + 0.01, `nose ${earlyNose.toFixed(3)} -> ${midNose.toFixed(3)}`)
+  expect(lateNose > earlyNose + 0.015, `nose ${earlyNose.toFixed(3)} -> ${lateNose.toFixed(3)}`)
+  expect(early.every((sample) => sample.frontDown === 2), 'front left at the start of the burn')
+  expect(lateClear > late.length * 0.7, `front stayed down ${lateClear}/${late.length}`)
+  expect(late.every((sample) => sample.rearDown === 2 && sample.y < 0.45), 'body floated')
+  expect(peak > 0.1 && peak < 0.22, `nose peaked at ${peak.toFixed(3)}`)
+  expect(settled.every((sample) => sample.frontDown === 2 && sample.nose < 0.04 && sample.nose > -0.05), 'did not settle')
+  expect(s.minUp > 0.92, `up ${s.minUp}`)
+}, 4.5)
+
+await scenario('boost with the front up goes straight', () => 0, (t) => input({
+  throttle: t > 0.35 && t < 3.6 ? 1 : 0,
+  nitro: t > 0.55 && t < 2.95 ? 1 : 0,
+  steer: t > 0.7 ? 1 : 0,
+}), (s) => {
+  const turned = s.at(1.15).yaw - s.at(0.75).yaw
+  const held = s.at(2.5).yaw - s.at(1.7).yaw
+  const late = s.samples.filter((sample) => sample.t > 1.7 && sample.t < 2.5)
+  const yawRate = Math.max(...late.map((sample) => Math.abs(sample.yawRate)))
+  const frontUp = late.filter((sample) => sample.frontDown === 0 && sample.rearDown === 2).length
+  expect(Math.abs(turned) > 0.08, `steer did nothing before the front lifted ${turned.toFixed(3)}`)
+  expect(frontUp > late.length * 0.7, `front was down ${frontUp}/${late.length}`)
+  expect(Math.abs(held) < 0.03, `still turning ${held.toFixed(3)}`)
+  expect(yawRate < 0.12, `yaw rate ${yawRate.toFixed(3)}`)
+}, 3.4)
+
 await scenario('brake lamps then reverse', () => 0, (t) => input({
   throttle: t < 2 ? 1 : t >= 7 ? 1 : 0,
   brake: t >= 2.5 && t < 7 ? 1 : 0,
@@ -271,6 +324,7 @@ function measure(body, vehicle, t) {
     speed,
     x: p.x,
     y: p.y,
+    z: p.z,
     up,
     grounded: vehicle.grounded,
     mass: body.mass(),
@@ -278,7 +332,18 @@ function measure(body, vehicle, t) {
     rearComp: compression(vehicle, 2, 3),
     braking: vehicle.braking,
     reversing: vehicle.reversing,
+    nose: forwardY(q),
+    frontDown: (vehicle.wheelIsInContact(0) ? 1 : 0) + (vehicle.wheelIsInContact(1) ? 1 : 0),
+    rearDown: (vehicle.wheelIsInContact(2) ? 1 : 0) + (vehicle.wheelIsInContact(3) ? 1 : 0),
   }
+}
+
+function forwardY(q) {
+  const z = { x: 0, y: 0, z: 1 }
+  const tx = 2 * (q.y * z.z - q.z * z.y)
+  const ty = 2 * (q.z * z.x - q.x * z.z)
+  const tz = 2 * (q.x * z.y - q.y * z.x)
+  return z.y + q.w * ty + (q.z * tx - q.x * tz)
 }
 
 function compression(vehicle, a, b) {

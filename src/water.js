@@ -12,7 +12,7 @@ import {
   vec3,
   viewportDepthTexture,
 } from 'three/tsl'
-import { WATER_LEVEL } from './track.js'
+import { WATER_LEVEL, terrainHeight } from './track.js'
 import { WaterMesh } from './WaterMesh.js'
 
 // Flat sheet with drifting normal-map ripples, reflecting a sky color rather than the scene. It spans well past the ground
@@ -21,6 +21,56 @@ import { WaterMesh } from './WaterMesh.js'
 const BED_SIZE = 8000
 // Mean of the open-sea bed in heightFrom. The grid edge sits on this, give or take the slow swell.
 const BED_Y = -7.5
+
+// Meters from the nearest dry ground. Depth alone dies in a few meters on a steep bank,
+// so the cyan shallows never read from the chase camera.
+const SHORE_STEP = 6
+const SHORE_X0 = -312
+const SHORE_Z0 = -270
+const SHORE_COLS = 105
+const SHORE_ROWS = 91
+let shoreDist = null
+
+function buildShoreDist() {
+  const dist = new Float32Array(SHORE_COLS * SHORE_ROWS)
+  dist.fill(1e6)
+  for (let j = 0; j < SHORE_ROWS; j++) {
+    for (let i = 0; i < SHORE_COLS; i++) {
+      const depth = WATER_LEVEL - terrainHeight(SHORE_X0 + i * SHORE_STEP, SHORE_Z0 + j * SHORE_STEP)
+      if (depth <= 0.35) dist[j * SHORE_COLS + i] = 0
+    }
+  }
+  const ortho = 1
+  const diag = Math.SQRT2
+  for (let j = 0; j < SHORE_ROWS; j++) {
+    for (let i = 0; i < SHORE_COLS; i++) {
+      const n = j * SHORE_COLS + i
+      let d = dist[n]
+      if (i > 0) d = Math.min(d, dist[n - 1] + ortho)
+      if (j > 0) d = Math.min(d, dist[n - SHORE_COLS] + ortho)
+      if (i > 0 && j > 0) d = Math.min(d, dist[n - SHORE_COLS - 1] + diag)
+      if (i + 1 < SHORE_COLS && j > 0) d = Math.min(d, dist[n - SHORE_COLS + 1] + diag)
+      dist[n] = d
+    }
+  }
+  for (let j = SHORE_ROWS - 1; j >= 0; j--) {
+    for (let i = SHORE_COLS - 1; i >= 0; i--) {
+      const n = j * SHORE_COLS + i
+      let d = dist[n]
+      if (i + 1 < SHORE_COLS) d = Math.min(d, dist[n + 1] + ortho)
+      if (j + 1 < SHORE_ROWS) d = Math.min(d, dist[n + SHORE_COLS] + ortho)
+      if (i + 1 < SHORE_COLS && j + 1 < SHORE_ROWS) d = Math.min(d, dist[n + SHORE_COLS + 1] + diag)
+      if (i > 0 && j + 1 < SHORE_ROWS) d = Math.min(d, dist[n + SHORE_COLS - 1] + diag)
+      dist[n] = d
+    }
+  }
+  return dist
+}
+
+function shoreFade(meters, start, span) {
+  const t = Math.max(0, Math.min(1, (meters - start) / span))
+  return 1 - t * t * (3 - 2 * t)
+}
 
 // One quad, past the camera far plane from anywhere on the island. Drawn only in pixels the
 // ground mesh left empty, so the shore and the canyon keep their own surface.
@@ -57,6 +107,24 @@ export function createWater(scene) {
   normals.wrapS = THREE.RepeatWrapping
   normals.wrapT = THREE.RepeatWrapping
 
+  if (!shoreDist) shoreDist = buildShoreDist()
+  const shoreData = new Uint8Array(SHORE_COLS * SHORE_ROWS * 4)
+  for (let j = 0; j < SHORE_ROWS; j++) {
+    for (let i = 0; i < SHORE_COLS; i++) {
+      const meters = shoreDist[j * SHORE_COLS + i] * SHORE_STEP
+      const n = (j * SHORE_COLS + i) * 4
+      shoreData[n] = Math.round(shoreFade(meters, 6, 64) * 255)
+      shoreData[n + 1] = Math.round(shoreFade(meters, 3, 32) * 255)
+      shoreData[n + 3] = 255
+    }
+  }
+  const shoreMap = new THREE.DataTexture(shoreData, SHORE_COLS, SHORE_ROWS, THREE.RGBAFormat, THREE.UnsignedByteType)
+  shoreMap.colorSpace = THREE.NoColorSpace
+  shoreMap.flipY = false
+  shoreMap.needsUpdate = true
+  shoreMap.magFilter = THREE.LinearFilter
+  shoreMap.minFilter = THREE.LinearFilter
+
   const water = new WaterMesh(new THREE.PlaneGeometry(2000, 2000), {
     waterNormals: normals,
     waterColor: 0x066c74,
@@ -68,6 +136,9 @@ export function createWater(scene) {
     reflections: false,
     skyColor: 0x5698a0,
     fog: true,
+    shoreMap,
+    shoreOrigin: new THREE.Vector2(SHORE_X0, SHORE_Z0),
+    shoreSize: new THREE.Vector2((SHORE_COLS - 1) * SHORE_STEP, (SHORE_ROWS - 1) * SHORE_STEP),
   })
   water.rotation.x = -Math.PI / 2
   water.position.y = WATER_LEVEL

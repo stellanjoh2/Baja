@@ -8,6 +8,7 @@ import {
   Mesh,
   NodeMaterial,
   NodeUpdateType,
+  Vector2,
   Vector3,
 } from 'three/webgpu'
 import {
@@ -126,7 +127,23 @@ export class WaterMesh extends Mesh {
     const foamEdge = add(0.85, noise.x.mul(0.4))
     const patch = smoothstep(float(-0.15), float(0.5), noise.y)
     const foam = smoothstep(foamEdge.mul(0.15), foamEdge, gap).oneMinus().mul(mix(float(0.35), float(1), patch))
-    const alpha = mix(float(0.22), float(0.9), smoothstep(float(0.15), float(3.2), gap)).mul(this.alpha)
+    // Shore mask from a baked field (1 in the shallows, 0 offshore), so the beach
+    // stays lighter even when the view-space gap reads as deep water.
+    const shoreOrigin = uniform(new Vector2(options.shoreOrigin.x, options.shoreOrigin.y))
+    const shoreSize = uniform(new Vector2(options.shoreSize.x, options.shoreSize.y))
+    const shoreUv = positionWorld.xz.sub(shoreOrigin).div(shoreSize)
+    const shoreMask = smoothstep(float(-0.001), float(0), shoreUv.x)
+      .mul(smoothstep(float(-0.001), float(0), shoreUv.y))
+      .mul(smoothstep(float(-0.001), float(0), float(1).sub(shoreUv.x)))
+      .mul(smoothstep(float(-0.001), float(0), float(1).sub(shoreUv.y)))
+    const shoreColor = texture(options.shoreMap, shoreUv).mul(shoreMask)
+    const shore = shoreColor.x
+    const clear = shoreColor.y
+    const shallowCyan = vec3(0.1, 0.58, 0.6)
+    const waterTint = mix(this.waterColor, shallowCyan, shore.mul(0.5))
+    const alpha = mix(float(0.22), float(0.9), smoothstep(float(0.15), float(3.2), gap))
+      .mul(mix(float(0.34), float(1), clear.oneMinus()))
+      .mul(this.alpha)
     material.opacityNode = mix(alpha, float(1), foam)
 
     material.colorNode = Fn(() => {
@@ -134,10 +151,11 @@ export class WaterMesh extends Mesh {
       const oneMinusTheta = sub(1.0, theta)
       const oneMinusTheta2 = oneMinusTheta.mul(oneMinusTheta)
       const reflectance = add(0.02, mul(0.98, oneMinusTheta2.mul(oneMinusTheta2).mul(oneMinusTheta)))
-      const scatter = this.waterColor.mul(theta)
+      const scatter = waterTint.mul(theta)
       // Sun is warm sand; light the ripples in the water color so the surface stays cyan.
-      const sunOnWater = diffuseLight.mul(this.waterColor).mul(2.2)
-      const body = mix(sunOnWater.add(scatter), mirror.add(specularLight), reflectance)
+      const sunOnWater = diffuseLight.mul(waterTint).mul(2.2)
+      const reflected = mix(mirror, shallowCyan, shore.mul(0.3))
+      const body = mix(sunOnWater.add(scatter), reflected.add(specularLight), reflectance)
       return mix(body, vec3(1), foam)
     })()
   }

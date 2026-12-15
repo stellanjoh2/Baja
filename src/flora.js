@@ -4,7 +4,9 @@ import {
   BRIDGE_S,
   firstTurnRockSpots,
   groundColorAt,
+  groundFace,
   nearestOnTrack,
+  setForestPatches,
   nearPaddock,
   nearStartArch,
   nearVillaLane,
@@ -19,6 +21,7 @@ import { nearFoodTruck } from './foodTruck.js'
 import { nearLighthouse } from './lighthouse.js'
 import { LOTS } from './neighbourhood.js'
 import { nearVillas } from './villas.js'
+import { nearPowerLine } from './powerline.js'
 import { nearYacht } from './yacht.js'
 import { barrierSpots } from './barriers.js'
 import { roadBarrierSpots } from './roadBarriers.js'
@@ -28,27 +31,30 @@ const CACTI = [
   { url: '/models/cactus_saguaro.glb', count: 22, scale: [5, 7.5] },
   { url: '/models/cactus_pear.glb', count: 16, scale: [2.35, 3.6] },
 ]
+// How far a cactus may lean when spacing footprints. The pose itself follows the ground face.
 const CACTUS_TILT = 0.16
 const CACTUS_STRETCH = 0.1
 // Diffuse multiplier: the scans read dark against the graded sand.
 const CACTUS_BRIGHTNESS = 1.2
 // Palm_01/03/04 from TankU's vegetation pack, via scripts/palms_from_tanku_blender.py; 4.3–6.3 m tall at source.
 const PALMS = { url: '/models/palms.glb', scale: [1.61, 2.3] }
-const PALM_TILT = 0.18
+// A few centimeters into the triangle, on top of the usual trunk bury. The coarser
+// ground faces sit a little below the height the trees used to be planted on.
+const PALM_SINK = 0.04
 const PALM_STRETCH = 0.08
 // Bushes, broad leaves and dry ground cover from the same pack, via scripts/plants_from_tanku_blender.py.
 // Authored about 0.2–3.4 m tall, drawn at 1.5–1.875 times that. Weights match TankU's vegetation catalog.
-const PLANTS = { url: '/models/plants.glb', count: 84, scale: [1.5, 1.875] }
+const PLANTS = { url: '/models/plants.glb', count: 158, scale: [1.5, 1.875] }
 const PLANT_WEIGHT = {
   Bush_01: 1.1, Bush_02: 1, Bush_03: 0.7, Bush_04: 0.85,
   Plant_01: 0.9, Plant_02: 0.9, Plant_03: 1, Plant_04: 0.55,
   Plant_05: 1, Plant_06: 1.05, Plant_07: 1.15, Plant_08: 1,
   Dry_Plant_01: 1.2, Dry_Plant_02: 1.1, Dry_Plant_03: 0.9, Dry_Plant_04: 1.15,
 }
+// Same footprint allowance as the cacti. Bushes and ground cover lean with the face too.
 const PLANT_TILT = 0.16
 const PLANT_STRETCH = 0.08
-// Garden beds are walled and already hold palms, so these stay upright and shrub-sized.
-const GARDEN_PLANT_TILT = 0.08
+// Garden beds are walled and already hold palms, so these stay shrub-sized.
 const GARDEN_PLANT_STRETCH = 0.05
 // Air between footprints, so a plant stands on its own ground.
 const STAND_GAP = 0.5
@@ -56,6 +62,13 @@ const STAND_GAP = 0.5
 const TRUCK_REACH = 2.8
 // A few meters past the truck's reach. Farther than this and a low plant drops out of the cab view.
 const PLANT_BAND = 2.4
+// Pale washes beside the road. Red desert rock sits near a green/red ratio of 0.54;
+// the washes sit above that, and the scrub stands go there, close to the track.
+const FOREST_GREEN = 0.555
+const FOREST_FLOOR = 0.545
+const FOREST_GAP = 46
+const FOREST_REACH = 40
+const BRIDGE_STAND = 30
 // Dev-menu gain on the palm color maps. The trees load after the first look apply, so the gain is kept
 // and painted on once the materials exist.
 let palmGain = 1
@@ -77,7 +90,7 @@ const PALM_SPACING = 3.4
 // past it, and the widest scaled trunk is 0.92 m in radius, so nothing can touch a palm.
 const PALM_NEAR = 3.75
 
-// Megascans canyon sandstone boulder, ~1 m across at source; blown up to outcrop size so its ~830 tris pay their way.
+// Megascans canyon sandstone boulder, ~1 m across at source; blown up to outcrop size so its 625 tris pay their way.
 const BOULDERS = { url: '/models/canyon_boulder.glb', count: 50, width: [9, 36], height: [1.1, 2.1], tilt: 0.45 }
 // Mean linear albedo of the scan's color map (UV padding excluded); instances are tinted from this to the ground they sit on.
 const ROCK_ALBEDO = [0.124, 0.041, 0.021]
@@ -100,6 +113,15 @@ const ROCKLET_WEIGHT = { Rock_03: 0.25, Rock_04: 0.5 }
 const ROCKLET_ALBEDO = [0.28, 0.256, 0.223]
 // Small rocks are mostly shadowed side, so they carry the sand's albedo or a bit over to read as the same palette.
 const ROCKLET_SHADE = 1.15
+// TankU Rocks_low through Rocks_low.004, via scripts/rocks_from_tanku_blender.py.
+// Authored size, so the 1 m stone and the 6 m one stay different rocks.
+const TANKU_ROCKS = { url: '/models/tanku_rocks.glb', count: 32, scale: [0.9, 1.15], tilt: 0.22 }
+// Mean linear albedo of the pack map. It is neutral gray; instances are tinted onto the sand
+// the same way the small rocks are, so these read sandy instead of flat gray.
+const TANKU_ALBEDO = [0.165, 0.175, 0.174]
+const TANKU_ROCK_WEIGHT = {
+  RockLow_01: 1.3, RockLow_02: 0.4, RockLow_03: 0.22, RockLow_04: 0.65, RockLow_05: 1,
+}
 const BRIDGE_CLEAR = 34
 
 const GROUND = { x0: -250, x1: 250, z0: -190, z1: 190 }
@@ -154,7 +176,7 @@ function clear(x, z, placed, spacing) {
 
 function fits(x, z, nearCrowd) {
   if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) return false
-  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearVillas(x, z) || nearVillaLane(x, z, 2)) return false
+  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearVillas(x, z) || nearVillaLane(x, z, 2) || nearPowerLine(x, z)) return false
   if (pastReach(x, z) < NEAR) return false
   const y = terrainHeight(x, z)
   if (y < WATER_LEVEL + 0.8) return false
@@ -210,7 +232,7 @@ function placeGardenPlants(rand, kinds) {
   for (const lot of LOTS) {
     const trunks = (lot.palms ?? []).map((p) => ({ x: lot.x + p.x, z: lot.z + p.z }))
     for (const bed of lot.beds) {
-      const want = bed.w > 2 ? 3 : 1
+      const want = bed.w > 2 ? 4 : 2
       const anchors = [[bed.x, bed.z]]
       if (bed.w > 2) {
         anchors.push(
@@ -314,6 +336,7 @@ function boulderFits(x, z, r, nearCrowd) {
   if (!fits(x, z, nearCrowd)) return false
   if (nearLighthouse(x, z, r)) return false
   if (nearPaddock(x, z, r + 4)) return false
+  if (nearPowerLine(x, z, r)) return false
   return footprint(x, z, r * 0.75).every(
     (p) =>
       pastReach(p.x, p.z) > NEAR &&
@@ -321,7 +344,8 @@ function boulderFits(x, z, r, nearCrowd) {
       !nearStartArch(p.x, p.z) &&
       !nearVillas(p.x, p.z) &&
       !nearVillaLane(p.x, p.z, 1) &&
-      !nearPaddock(p.x, p.z, 2),
+      !nearPaddock(p.x, p.z, 2) &&
+      !nearPowerLine(p.x, p.z),
   )
 }
 
@@ -353,7 +377,7 @@ function placeBoulders(rand, nearCrowd, avoid) {
 
 function rockletFits(x, z, nearCrowd, bridge) {
   if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) return false
-  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearVillas(x, z) || nearFoodTruck(x, z) || nearVillaLane(x, z, 1.5)) return false
+  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearVillas(x, z) || nearFoodTruck(x, z) || nearVillaLane(x, z, 1.5) || nearPowerLine(x, z)) return false
   if (Math.hypot(x - bridge.x, z - bridge.z) < BRIDGE_CLEAR || roadDistance(x, z) < ROCKLET_BAND[0]) return false
   if (nearPaddock(x, z, 1.5)) return false
   const y = terrainHeight(x, z)
@@ -420,7 +444,8 @@ function addRocklets(scene, parts, spots, rand) {
   })
   for (const mesh of meshes) {
     mesh.computeBoundingSphere()
-    mesh.castShadow = true
+    // Under a texel on the 130 m shadow map, so they only receive.
+    mesh.castShadow = false
     mesh.receiveShadow = true
     scene.add(mesh)
   }
@@ -466,11 +491,11 @@ function partBounds(parts) {
   return { radius: Math.max(size.x, size.z) * 0.5, height: size.y }
 }
 
-async function loadNamed(url) {
+async function loadNamed(url, weights = PLANT_WEIGHT) {
   const root = (await new GLTFLoader().loadAsync(url)).scene
   return root.children.map((child) => {
     const parts = bakeParts(child)
-    return { name: child.name, parts, weight: PLANT_WEIGHT[child.name] ?? 1, ...partBounds(parts) }
+    return { name: child.name, parts, weight: weights[child.name] ?? 1, ...partBounds(parts) }
   })
 }
 
@@ -525,7 +550,7 @@ function overlaps(x, z, r, circles) {
 function plantFits(x, z, radius) {
   if (x < GROUND.x0 + radius || x > GROUND.x1 - radius || z < GROUND.z0 + radius || z > GROUND.z1 - radius) return false
   if (Math.hypot(x, z) < 8 + radius) return false
-  if (nearStartArch(x, z, radius) || nearLighthouse(x, z, radius) || nearVillas(x, z, radius) || nearYacht(x, z, radius)) return false
+  if (nearStartArch(x, z, radius) || nearLighthouse(x, z, radius) || nearVillas(x, z, radius) || nearYacht(x, z, radius) || nearPowerLine(x, z, radius)) return false
   if (pastReach(x, z) < TRUCK_REACH + radius + STAND_GAP) return false
   const road = nearestOnTrack(x, z)
   const dx = road.x - x
@@ -546,16 +571,80 @@ function pickKind(rand, kinds, weight) {
   return kinds.find((k) => (pick -= k.weight) < 0) ?? kinds.at(-1)
 }
 
-// In the near band, beside a palm, so the shrub sits with the tree and closer to the road than the crown.
-function besidePalm(rand, palm, radius) {
-  const road = nearestOnTrack(palm.x, palm.z)
-  const side = Math.sign(road.lateral) || 1
-  const along = (rand() - 0.5) * 8
-  const past = TRUCK_REACH + radius + STAND_GAP + rand() ** 1.8 * PLANT_BAND
-  return pastLine(road.s + along, side, past)
+function oasisKinds(kinds) {
+  const foliage = []
+  for (const kind of kinds) {
+    if (kind.height < 0.45 || kind.name.startsWith('Dry_')) continue
+    const boost = kind.name.startsWith('Bush_') ? 2.6 : 1
+    foliage.push({ kind, weight: kind.weight * boost })
+  }
+  return foliage
 }
 
-function placeRoadPlants(rand, kinds, taken, groves) {
+function clearOfPalms(x, z, palms, pad) {
+  for (const p of palms) if (Math.hypot(p.x - x, p.z - z) < PALM_TRUNK + pad) return false
+  return true
+}
+
+function oasisFits(x, z, grove) {
+  if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) return false
+  if (nearStartArch(x, z) || nearLighthouse(x, z) || nearVillas(x, z) || nearYacht(x, z) || nearPowerLine(x, z)) return false
+  if (pastReach(x, z) < TRUCK_REACH + 0.35) return false
+  if (terrainHeight(x, z) < WATER_LEVEL + 0.35) return false
+  if (grove.some((p) => Math.hypot(p.x - x, p.z - z) < 3.6)) return true
+  const slope = Math.max(
+    Math.abs(terrainHeight(x + 1, z) - terrainHeight(x - 1, z)),
+    Math.abs(terrainHeight(x, z + 1) - terrainHeight(x, z - 1)),
+  )
+  return slope <= 2.8
+}
+
+// Bushes and leafy plants under and around a palm grove, packed as a small oasis.
+function placeGroveOasis(rand, kinds, taken, groves) {
+  const foliage = oasisKinds(kinds)
+  if (!foliage.length) return []
+  const weight = foliage.reduce((n, k) => n + k.weight, 0)
+  const placed = []
+  // Own trunks are cleared separately. Huge boulder circles were swallowing whole groves.
+  const blocked = taken.filter((c) => c.r < 3.2 && c.r !== PALM_TRUNK)
+  const trySpot = (grove, clump, inner, scale) => {
+    const kind = (pickKind(rand, foliage, weight) ?? foliage.at(-1)).kind
+    const radius = grownRadius(kind, scale, PLANT_TILT, PLANT_STRETCH)
+    const palm = grove[Math.floor(rand() * grove.length)]
+    const ang = rand() * Math.PI * 2
+    const dist = inner ? PALM_TRUNK + 0.4 + rand() * 1.8 : PALM_TRUNK + 1.5 + rand() * 4.2
+    const x = palm.x + Math.cos(ang) * dist
+    const z = palm.z + Math.sin(ang) * dist
+    if (!clearOfPalms(x, z, grove, 0.22)) return null
+    if (!oasisFits(x, z, grove)) return null
+    if (overlaps(x, z, Math.max(0.55, radius * 0.45), blocked)) return null
+    if (clump.some((p) => Math.hypot(p.x - x, p.z - z) < 0.95)) return null
+    return { x, z, scale, kind, r: radius }
+  }
+  for (const grove of groves) {
+    const want = 12 + grove.length * 2
+    const clump = []
+    for (let k = 0; k < want * 80 && clump.length < want; k++) {
+      const inner = rand() < 0.65
+      const scale = inner ? 1.15 + rand() * 0.45 : PLANTS.scale[0] + rand() * (PLANTS.scale[1] - PLANTS.scale[0])
+      const spot = trySpot(grove, clump, inner, scale)
+      if (spot) clump.push(spot)
+    }
+    if (clump.length < 6) {
+      for (let k = 0; k < grove.length * 40 && clump.length < 6; k++) {
+        const spot = trySpot(grove, clump, true, 1.05 + rand() * 0.25)
+        if (spot) clump.push(spot)
+      }
+    }
+    for (const spot of clump) {
+      placed.push(spot)
+      blocked.push({ x: spot.x, z: spot.z, r: Math.max(0.7, spot.r * 0.5) })
+    }
+  }
+  return placed
+}
+
+function placeRoadPlants(rand, kinds, taken) {
   const placed = []
   const blocked = taken.slice()
   const weight = kinds.reduce((n, k) => n + k.weight, 0)
@@ -572,17 +661,6 @@ function placeRoadPlants(rand, kinds, taken, groves) {
       placed.push(spot)
       blocked.push({ x: spot.x, z: spot.z, r: spot.r })
     }
-  }
-
-  for (const grove of groves) {
-    const want = 4 + Math.floor(rand() * 3)
-    const clump = []
-    for (let k = 0; k < want * 24 && clump.length < want && placed.length + clump.length < PLANTS.count; k++) {
-      const palm = grove[Math.floor(rand() * grove.length)]
-      const spot = consider((radius) => besidePalm(rand, palm, radius), clump)
-      if (spot) clump.push(spot)
-    }
-    if (clump.length >= 2) commit(clump)
   }
 
   for (let tries = 0; tries < PLANTS.count * 30 && placed.length < PLANTS.count; tries++) {
@@ -605,15 +683,221 @@ function placeRoadPlants(rand, kinds, taken, groves) {
   return placed
 }
 
+function loopGap(a, b) {
+  const d = Math.abs(a - b)
+  return Math.min(d, TRACK_LENGTH - d)
+}
+
+function soilGreen(x, z) {
+  const sample = groundColorAt(x, z, [0, 0, 0])
+  return sample[1] / (sample[0] + 1e-4)
+}
+
+// Bushes carry the stand. Broad plants fill it. Dry sprigs stay rare so the clump reads green.
+function forestKinds(kinds) {
+  const foliage = []
+  for (const kind of kinds) {
+    if (kind.height < 0.4) continue
+    const boost = kind.name.startsWith('Bush_') ? 2.2 : kind.name.startsWith('Dry_') ? 0.22 : 0.85
+    foliage.push({ kind, weight: kind.weight * boost })
+  }
+  return foliage
+}
+
+function forestFits(x, z, radius, bridge) {
+  if (Math.hypot(x - bridge.x, z - bridge.z) < BRIDGE_STAND + radius) return false
+  const slope = Math.max(
+    Math.abs(terrainHeight(x + 1.2, z) - terrainHeight(x - 1.2, z)),
+    Math.abs(terrainHeight(x, z + 1.2) - terrainHeight(x, z - 1.2)),
+  )
+  if (slope > 0.9) return false
+  if (nearFoodTruck(x, z, radius + 1.2) || nearPaddock(x, z, radius + 2) || nearVillaLane(x, z, radius)) return false
+  return plantFits(x, z, radius)
+}
+
+// Ellipse under a thicket, a little larger than the plants, aligned with the road.
+function forestEllipse(clump) {
+  let x = 0
+  let z = 0
+  for (const p of clump) {
+    x += p.x
+    z += p.z
+  }
+  x /= clump.length
+  z /= clump.length
+  const road = nearestOnTrack(x, z)
+  let alongR = 0
+  let acrossR = 0
+  for (const p of clump) {
+    const dx = p.x - x
+    const dz = p.z - z
+    alongR = Math.max(alongR, Math.abs(dx * road.fx + dz * road.fz))
+    acrossR = Math.max(acrossR, Math.abs(dx * road.fz - dz * road.fx))
+  }
+  return {
+    x, z,
+    fx: road.fx, fz: road.fz,
+    lx: road.fz, lz: -road.fx,
+    a: Math.max(2.6, alongR + 1.5),
+    b: Math.max(2.2, acrossR + 1.2),
+  }
+}
+
+// Tight scrub stands on the greener shoulders, packed so the canopies read as one thicket.
+function placeForest(rand, kinds, taken) {
+  const foliage = forestKinds(kinds)
+  if (!foliage.length) {
+    setForestPatches([])
+    return []
+  }
+  const weight = foliage.reduce((n, k) => n + k.weight, 0)
+  const bridge = pointAtS(BRIDGE_S)
+  const placed = []
+  const patches = []
+  const blocked = taken.slice()
+  const anchors = []
+  const candidates = []
+  for (let s = 0; s < TRACK_LENGTH; s += 8) {
+    for (const side of [-1, 1]) {
+      const probe = pastLine(s, side, 6)
+      if (roadDistance(probe.x, probe.z) > FOREST_REACH) continue
+      const g = soilGreen(probe.x, probe.z)
+      if (g < FOREST_GREEN || !forestFits(probe.x, probe.z, 1.2, bridge)) continue
+      candidates.push({ s, side, g })
+    }
+  }
+  candidates.sort((a, b) => b.g - a.g)
+
+  const pickFoliage = () => {
+    let pick = rand() * weight
+    return (foliage.find((k) => (pick -= k.weight) < 0) ?? foliage.at(-1)).kind
+  }
+
+  for (const spot of candidates) {
+    if (anchors.some((a) => a.side === spot.side && loopGap(a.s, spot.s) < FOREST_GAP)) continue
+    const rich = spot.g > 0.6
+    const want = (rich ? 25 : 18) + Math.floor(rand() * (rich ? 8 : 5))
+    const reach = rich ? 7 : 5.5
+    const span = rich ? 5.5 : 4.5
+    const clump = []
+    for (let k = 0; k < want * 24 && clump.length < want; k++) {
+      const kind = pickFoliage()
+      let x
+      let z
+      let depthT
+      let scale
+      if (clump.length && rand() < 0.7) {
+        const buddy = clump[Math.floor(rand() * clump.length)]
+        const ang = rand() * Math.PI * 2
+        const dist = 1.45 + rand() * 1.35
+        x = buddy.x + Math.cos(ang) * dist
+        z = buddy.z + Math.sin(ang) * dist
+        depthT = buddy.depth
+        scale = 1.55 + depthT * 0.9 + rand() * 0.42
+      } else {
+        const along = (rand() - 0.5) * 2 * span
+        depthT = rand() ** 1.15
+        scale = 1.55 + depthT * 0.9 + rand() * 0.42
+        const reachRadius = grownRadius(kind, scale, PLANT_TILT, PLANT_STRETCH)
+        const at = pastLine(spot.s + along, spot.side, TRUCK_REACH + reachRadius + STAND_GAP + 0.15 + depthT * reach)
+        x = at.x
+        z = at.z
+      }
+      const radius = grownRadius(kind, scale, PLANT_TILT, PLANT_STRETCH)
+      if (soilGreen(x, z) < FOREST_FLOOR) continue
+      if (!forestFits(x, z, radius, bridge)) continue
+      if (overlaps(x, z, Math.max(1.15, radius * 0.65), blocked)) continue
+      if (clump.some((p) => Math.hypot(p.x - x, p.z - z) < 1.55)) continue
+      clump.push({ x, z, scale, kind, r: radius, depth: depthT })
+    }
+    if (clump.length < (rich ? 12 : 9)) continue
+    for (const plant of clump) {
+      placed.push(plant)
+      blocked.push({ x: plant.x, z: plant.z, r: Math.max(1.15, plant.r * 0.65) })
+    }
+    anchors.push(spot)
+    patches.push(forestEllipse(clump))
+  }
+  setForestPatches(patches)
+  return placed
+}
+
+function tankuRockFits(x, z, radius, nearCrowd) {
+  if (x < GROUND.x0 + radius || x > GROUND.x1 - radius || z < GROUND.z0 + radius || z > GROUND.z1 - radius) return false
+  if (Math.hypot(x, z) < 8 + radius || nearCrowd(x, z)) return false
+  if (nearStartArch(x, z, radius) || nearLighthouse(x, z, radius) || nearVillas(x, z, radius) || nearYacht(x, z, radius)) return false
+  if (nearFoodTruck(x, z, radius) || nearVillaLane(x, z, radius) || nearPowerLine(x, z, radius) || nearPaddock(x, z, radius + 1)) return false
+  const bridge = pointAtS(BRIDGE_S)
+  if (Math.hypot(x - bridge.x, z - bridge.z) < BRIDGE_CLEAR + radius) return false
+  if (roadDistance(x, z) < ROCKLET_BAND[0] + radius) return false
+  if (pastReach(x, z) < TRUCK_REACH + radius + STAND_GAP) return false
+  if (terrainHeight(x, z) < WATER_LEVEL + 0.8) return false
+  const drop = Math.max(
+    Math.abs(terrainHeight(x + radius, z) - terrainHeight(x - radius, z)),
+    Math.abs(terrainHeight(x, z + radius) - terrainHeight(x, z - radius)),
+  )
+  return drop <= 0.45 * radius + 0.2
+}
+
+// The vegetation-pack rocks, at the size they were sculpted, off the racing line.
+function placeTankuRocks(rand, kinds, taken, nearCrowd) {
+  const placed = []
+  const blocked = taken.slice()
+  const weight = kinds.reduce((n, k) => n + k.weight, 0)
+  const tryKind = (kind) => {
+    const scale = TANKU_ROCKS.scale[0] + rand() * (TANKU_ROCKS.scale[1] - TANKU_ROCKS.scale[0])
+    const radius = kind.radius * scale
+    const p = pointAtS(rand() * TRACK_LENGTH)
+    const side = rand() < 0.5 ? -1 : 1
+    // Big stones sit further out. A power under 1 pushes the draw toward the far side of the band.
+    const outward = radius > 2 ? 0.65 : 1.5
+    const lateral = ROCKLET_BAND[0] + radius + 1.2 + rand() ** outward * 20
+    const x = p.x + p.fz * lateral * side
+    const z = p.z - p.fx * lateral * side
+    if (!tankuRockFits(x, z, radius, nearCrowd) || overlaps(x, z, radius, blocked)) return false
+    const ground = Math.min(terrainHeight(x, z), ...footprint(x, z, radius * 0.7).map((q) => terrainHeight(q.x, q.z)))
+    placed.push({
+      x, z, scale, kind, r: radius,
+      bury: terrainHeight(x, z) - ground + kind.height * scale * 0.08,
+    })
+    blocked.push({ x, z, r: radius })
+    return true
+  }
+  for (const kind of kinds) {
+    for (let tries = 0; tries < 200 && !tryKind(kind); tries++) {}
+  }
+  for (let tries = 0; tries < TANKU_ROCKS.count * 60 && placed.length < TANKU_ROCKS.count; tries++) {
+    tryKind(pickKind(rand, kinds, weight))
+  }
+  return placed
+}
+
+const _up = new THREE.Vector3(0, 1, 0)
+const _lean = new THREE.Vector3()
+
+// Halfway from straight up to the face normal. On a face tilted by θ that is a lean of θ/2,
+// a few degrees on a hill, in the same direction as the slope.
+function leanHalfway(face) {
+  return _lean.set(face.nx, 1 + face.ny, face.nz).normalize()
+}
+
 // stretch: how far height and girth may drift apart, so repeats of one mesh read as different plants.
-function addInstances(scene, parts, spots, range, tilt, rand, stretch = 0) {
-  if (!spots.length) return
+// onFace: sit on the ground triangle and lean halfway with it. sink is extra bury, used by palms.
+function addInstances(scene, parts, spots, range, tilt, rand, stretch = 0, castShadow = true, onFace = false, sink = 0) {
+  if (!spots.length) return []
   const dummy = new THREE.Object3D()
   const meshes = parts.map(({ geometry, material }) => new THREE.InstancedMesh(geometry, material, spots.length))
   spots.forEach((p, j) => {
     const scale = p.scale ?? range[0] + rand() * (range[1] - range[0])
-    dummy.position.set(p.x, terrainHeight(p.x, p.z) - 0.04 * scale, p.z)
-    dummy.rotation.set((rand() - 0.5) * tilt, rand() * Math.PI * 2, (rand() - 0.5) * tilt)
+    const face = onFace ? groundFace(p.x, p.z) : null
+    const bury = (p.bury ?? 0.04 * scale) + (face ? sink : 0)
+    dummy.position.set(p.x, (face ? face.y : terrainHeight(p.x, p.z)) - bury, p.z)
+    if (face) {
+      dummy.quaternion.setFromUnitVectors(_up, leanHalfway(face))
+      dummy.rotateY(rand() * Math.PI * 2)
+    } else {
+      dummy.rotation.set((rand() - 0.5) * tilt, rand() * Math.PI * 2, (rand() - 0.5) * tilt)
+    }
     const tall = 1 + (rand() - 0.5) * 2 * stretch
     dummy.scale.set(scale / Math.sqrt(tall), scale * tall, scale / Math.sqrt(tall))
     dummy.updateMatrix()
@@ -621,10 +905,11 @@ function addInstances(scene, parts, spots, range, tilt, rand, stretch = 0) {
   })
   for (const mesh of meshes) {
     mesh.computeBoundingSphere()
-    mesh.castShadow = true
+    mesh.castShadow = castShadow
     mesh.receiveShadow = true
     scene.add(mesh)
   }
+  return meshes
 }
 
 // Rebased so the rock is 1 m across its widest side and rests on y = 0.
@@ -640,9 +925,6 @@ function unitRock(parts) {
   for (const { geometry } of parts) geometry.translate(-center.x, -box.min.y, -center.z).scale(s, s, s)
   return size.y * s
 }
-
-// Outcrops are their own objects so the placer can move one. The first-turn cluster stays instanced.
-const BIG_ROCK = 8
 
 function boulderPose(p, rand, tall) {
   const lift = p.lift ?? BOULDERS.height[0] + rand() * (BOULDERS.height[1] - BOULDERS.height[0])
@@ -666,51 +948,23 @@ function boulderTint(p, tint, sample) {
   return tint
 }
 
-function addBoulderProp(scene, parts, p, pose, tint, index) {
-  const group = new THREE.Group()
-  group.name = `Boulder_${index}`
-  group.userData.placeable = true
-  group.position.set(p.x, pose.y, p.z)
-  group.rotation.set(pose.tx, pose.ty, pose.tz)
-  group.scale.set(p.width, p.width * pose.lift, p.width)
-  for (const { geometry, material } of parts) {
-    const mat = material.clone()
-    mat.color.copy(tint)
-    const mesh = new THREE.Mesh(geometry, mat)
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    group.add(mesh)
-  }
-  scene.add(group)
-}
-
 function addBoulders(scene, parts, spots, rand) {
   if (!spots.length) return
   const tall = unitRock(parts)
   const dummy = new THREE.Object3D()
   const tint = new THREE.Color()
   const sample = [0, 0, 0]
-  const loose = []
-  let big = 0
-  for (const p of spots) {
+  const meshes = parts.map(({ geometry, material }) => new THREE.InstancedMesh(geometry, material, spots.length))
+  spots.forEach((p, j) => {
     const pose = boulderPose(p, rand, tall)
     boulderTint(p, tint, sample)
-    if (p.width >= BIG_ROCK) {
-      addBoulderProp(scene, parts, p, pose, tint, big++)
-      continue
-    }
-    loose.push({ p, pose, color: tint.clone() })
-  }
-  if (!loose.length) return
-  const meshes = parts.map(({ geometry, material }) => new THREE.InstancedMesh(geometry, material, loose.length))
-  loose.forEach(({ p, pose, color }, j) => {
     dummy.position.set(p.x, pose.y, p.z)
     dummy.rotation.set(pose.tx, pose.ty, pose.tz)
     dummy.scale.set(p.width, p.width * pose.lift, p.width)
     dummy.updateMatrix()
     for (const mesh of meshes) {
       mesh.setMatrixAt(j, dummy.matrix)
-      mesh.setColorAt(j, color)
+      mesh.setColorAt(j, tint)
     }
   })
   for (const mesh of meshes) {
@@ -732,11 +986,12 @@ export async function createFlora(scene, crowdSpots = []) {
   const boulders = [...placeBoulders(rockRand, nearCrowd, [...palms, ...cacti]), ...firstTurnRockSpots()]
   const rockletRand = mulberry32(5150)
   const rocklets = placeRocklets(rockletRand, nearCrowd, [...palms, ...cacti], boulders)
-  const [rock, rockletScene, palmKinds, plantNodes, ...cactusKinds] = await Promise.all([
+  const [rock, rockletScene, palmKinds, plantNodes, tankuNodes, ...cactusKinds] = await Promise.all([
     loadPlant(BOULDERS.url),
     new GLTFLoader().loadAsync(ROCKLETS.url).then((gltf) => gltf.scene),
     loadPlants(PALMS.url),
     loadNamed(PLANTS.url),
+    loadNamed(TANKU_ROCKS.url, TANKU_ROCK_WEIGHT),
     ...CACTI.map((k) => loadPlant(k.url)),
   ])
   addBoulders(scene, rock, boulders, rockRand)
@@ -761,27 +1016,52 @@ export async function createFlora(scene, crowdSpots = []) {
     }
   }
   setPalmBrightness(palmGain)
-  palmKinds.forEach((parts, i) => addInstances(scene, parts, byKind[i], PALMS.scale, PALM_TILT, rand, PALM_STRETCH))
+  palmKinds.forEach((parts, i) => addInstances(scene, parts, byKind[i], PALMS.scale, 0, rand, PALM_STRETCH, true, true, PALM_SINK))
   const garden = gardenPalms()
   const gardenRand = mulberry32(3301)
   const gardenByKind = palmKinds.map(() => [])
   for (const p of garden) gardenByKind[Math.floor(gardenRand() * palmKinds.length)].push(p)
-  palmKinds.forEach((parts, i) => addInstances(scene, parts, gardenByKind[i], PALMS.scale, PALM_TILT, gardenRand, PALM_STRETCH))
+  palmKinds.forEach((parts, i) => addInstances(scene, parts, gardenByKind[i], PALMS.scale, 0, gardenRand, PALM_STRETCH, true, true, PALM_SINK))
   let next = 0
   CACTI.forEach((kind, i) => {
     for (const { material } of cactusKinds[i]) material.color.multiplyScalar(CACTUS_BRIGHTNESS)
-    addInstances(scene, cactusKinds[i], cacti.slice(next, next + kind.count), kind.scale, CACTUS_TILT, rand, CACTUS_STRETCH)
+    addInstances(scene, cactusKinds[i], cacti.slice(next, next + kind.count), kind.scale, 0, rand, CACTUS_STRETCH, true, true)
     next += kind.count
   })
 
   const plantRand = mulberry32(7721)
   const taken = sceneryCircles(crowdSpots, palms, cacti, cactusKinds, boulders, rocklets)
+  const tankuRand = mulberry32(6281)
+  const tankuRocks = placeTankuRocks(tankuRand, tankuNodes, taken, nearCrowd)
+  const tankuTint = new THREE.Color()
+  const tankuSoil = [0, 0, 0]
+  const tankuShade = mulberry32(2099)
+  for (const kind of tankuNodes) {
+    const spots = tankuRocks.filter((p) => p.kind === kind)
+    const meshes = addInstances(scene, kind.parts, spots, TANKU_ROCKS.scale, TANKU_ROCKS.tilt, tankuRand)
+    spots.forEach((p, j) => {
+      groundColorAt(p.x, p.z, tankuSoil)
+      const shade = ROCKLET_SHADE * (0.9 + tankuShade() * 0.2)
+      tankuTint.setRGB(...tankuSoil.map((g, c) => (g * shade) / TANKU_ALBEDO[c]), THREE.LinearSRGBColorSpace)
+      for (const mesh of meshes) mesh.setColorAt(j, tankuTint)
+    })
+  }
+  for (const p of tankuRocks) taken.push({ x: p.x, z: p.z, r: p.r })
   for (const p of garden) taken.push({ x: p.x, z: p.z, r: PALM_TRUNK })
-  const plants = placeRoadPlants(plantRand, plantNodes, taken, groves)
+  const oasis = placeGroveOasis(mulberry32(5503), plantNodes, taken, groves)
+  for (const p of oasis) taken.push({ x: p.x, z: p.z, r: Math.max(0.85, p.r * 0.55) })
+  const plants = placeRoadPlants(plantRand, plantNodes, taken)
+  const forest = placeForest(
+    mulberry32(4419),
+    plantNodes,
+    taken.concat(plants.map((p) => ({ x: p.x, z: p.z, r: p.r }))),
+  )
+  const roadside = oasis.concat(plants, forest)
   const gardenPlantRand = mulberry32(8843)
   const gardenPlants = placeGardenPlants(gardenPlantRand, plantNodes)
+  // Shrubs are under a shadow texel. Palms, cacti and the larger rocks still cast.
   for (const kind of plantNodes) {
-    addInstances(scene, kind.parts, plants.filter((p) => p.kind === kind), PLANTS.scale, PLANT_TILT, plantRand, PLANT_STRETCH)
-    addInstances(scene, kind.parts, gardenPlants.filter((p) => p.kind === kind), PLANTS.scale, GARDEN_PLANT_TILT, gardenPlantRand, GARDEN_PLANT_STRETCH)
+    addInstances(scene, kind.parts, roadside.filter((p) => p.kind === kind), PLANTS.scale, 0, plantRand, PLANT_STRETCH, false, true)
+    addInstances(scene, kind.parts, gardenPlants.filter((p) => p.kind === kind), PLANTS.scale, 0, gardenPlantRand, GARDEN_PLANT_STRETCH, false, true)
   }
 }

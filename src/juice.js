@@ -42,6 +42,12 @@ const BUMP_LEVEL = 1.9
 // Bumps between two rivals: full volume nearby, silent past HEAR.
 const BUMP_NEAR = 12
 const BUMP_HEAR = 70
+// Overrun pops: the first crack from the homemade gunshot take.
+// That take is clipped, so this gain keeps a pop under the engine. Gone past HEAR.
+const POP_URL = '/sounds/exhaust-pop.wav'
+const CRACKLE_LEVEL = 0.84
+const CRACKLE_NEAR = 16
+const CRACKLE_HEAR = 78
 // Supporters parked on the finish line. Full in the grid, gone once the road has left them behind.
 // The lap folds back within about 215 m, so the tail has to end inside that or it never leaves.
 const START_CROWD_LEVEL = 1.45
@@ -135,7 +141,7 @@ export function createJuice(scene) {
   let musicStarting = null
   let musicLive = false
   const bursts = []
-  const listener = { x: 0, z: 0 }
+  const listener = { x: 0, z: 0, fx: 0, fz: 1 }
   // One-shot samples: { raw, buffer, decoding } per file.
   const landSample = { raw: null, buffer: null, decoding: null }
   const bumpSamples = BUMP_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
@@ -143,6 +149,7 @@ export function createJuice(scene) {
   const gravelSample = { raw: null, buffer: null, decoding: null }
   const gravelVoice = { source: null, gain: null, pan: null }
   const revSamples = REV_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
+  const popSample = { raw: null, buffer: null, decoding: null }
   const playerEngine = { source: null, gain: null, pan: null, rev: null, cursor: 0, detune: 1, phase: 0.2 }
   const rivalEngines = []
   ;[
@@ -150,6 +157,7 @@ export function createJuice(scene) {
     ...BUMP_URLS.map((url, i) => [url, bumpSamples[i]]),
     [ENGINE_URL, engineSample],
     [GRAVEL_URL, gravelSample],
+    [POP_URL, popSample],
     ...REV_URLS.map((url, i) => [url, revSamples[i]]),
   ].forEach(([url, sample]) => {
     fetch(url)
@@ -481,6 +489,49 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  // One overrun pop. tip is -1 / 1 for a single pipe, 0 when both light.
+  function crackle(x, z, strength, tip = 0) {
+    if (!nodes || muted || !ctx || strength <= 0 || !popSample.buffer) return
+    try {
+      const dx = x - listener.x
+      const dz = z - listener.z
+      const d = Math.hypot(dx, dz)
+      let heard = 1
+      let panAmt = tip * 0.32
+      if (d > 3.5) {
+        if (d >= CRACKLE_HEAR) return
+        const fade = clamp((CRACKLE_HEAR - d) / (CRACKLE_HEAR - CRACKLE_NEAR), 0, 1)
+        heard = fade * fade
+        const side = (dx * listener.fz - dz * listener.fx) / d
+        panAmt = clamp(side * 0.72, -0.75, 0.75)
+      }
+      const now = ctx.currentTime
+      const level = CRACKLE_LEVEL * (0.5 + 0.5 * clamp(strength, 0, 1)) * heard
+      const source = ctx.createBufferSource()
+      source.buffer = popSample.buffer
+      // A few semitones either way so a burst is not the same crack repeated.
+      source.playbackRate.value = rand(0.9, 1.12)
+      const gain = ctx.createGain()
+      gain.gain.value = level
+      const pan = ctx.createStereoPanner()
+      pan.pan.value = clamp(panAmt + rand(-0.05, 0.05), -0.8, 0.8)
+      source.connect(gain)
+      gain.connect(pan)
+      pan.connect(nodes.master)
+      source.start(now)
+      bursts.push(gain)
+      source.onended = () => {
+        try {
+          source.disconnect()
+          gain.disconnect()
+          pan.disconnect()
+        } catch (err) {}
+        const index = bursts.indexOf(gain)
+        if (index >= 0) bursts.splice(index, 1)
+      }
+    } catch (err) {}
+  }
+
   function stopNitroVoice(voice, fade = 0.08) {
     if (!voice.gain || !ctx) {
       voice.source = null
@@ -770,6 +821,7 @@ export function createJuice(scene) {
       bumpSamples.forEach(decodeSample)
       decodeSample(engineSample)
       decodeSample(gravelSample)
+      decodeSample(popSample)
       revSamples.forEach(decodeSample)
     } catch (err) {
       try { if (ctx) ctx.close() } catch (closeErr) {}
@@ -1080,9 +1132,14 @@ export function createJuice(scene) {
       if (!startCrowdBuffer && startCrowdRaw) decodeStartCrowd()
       if (!musicBuffer && musicRaw) decodeMusic()
       decodeSample(landSample)
+      decodeSample(popSample)
       bumpSamples.forEach(decodeSample)
       listener.x = sample.position?.x ?? listener.x
       listener.z = sample.position?.z ?? listener.z
+      if (sample.heading) {
+        listener.fx = sample.heading.x
+        listener.fz = sample.heading.z
+      }
       updateStartCrowd(sample, now)
       if (musicGain) {
         const music = muted || !musicOn ? 0 : MUSIC_LEVEL * (sample.paused ? 0.55 : 1)
@@ -1137,6 +1194,7 @@ export function createJuice(scene) {
     resume,
     beep,
     bump,
+    crackle,
     engineStart,
     startLine,
     startMusic,

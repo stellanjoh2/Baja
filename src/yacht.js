@@ -1,10 +1,14 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { WATER_LEVEL } from './track.js'
 
 const MODEL_URL = '/models/yacht.glb'
 // In the water by the lighthouse.
 export const SPOT = { x: 216.86, z: -26.68 }
-const HULL_Y = 7.32
+// Pivot above the sea. The hull sat at 7.32 while the sea was about -0.182,
+// and that gap is the draft, so a higher sea carries both boats.
+const HULL_ABOVE_SEA = 7.502
+const HULL_Y = WATER_LEVEL + HULL_ABOVE_SEA
 // Half the diagonal of the 70 m hull, so scenery stays off the deck and the bow.
 const HULL_R = 38
 
