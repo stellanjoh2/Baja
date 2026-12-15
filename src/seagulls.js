@@ -7,7 +7,7 @@ import { terrainHeight, WATER_LEVEL } from './track.js'
 import { SPOT as YACHT, YAW as YACHT_YAW } from './yacht.js'
 
 const MODEL_URL = '/models/seagulls_animated.glb'
-const SOUND_URL = '/sounds/510917__lydmakeren__seagulls_short.wav'
+const SOUND_URL = '/sounds/510917__lydmakeren__seagulls_short.opus'
 const FPS = 30
 // Lighthouse, yacht and east flocks sit 60–80 m off the road, so this reaches
 // farther than the crowd. Full volume once you're under a flock.

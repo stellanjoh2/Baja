@@ -67,8 +67,9 @@ const SECTIONS = [
   ['Cars', [
     ['carBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
   ]],
-  ['Palms', [
+  ['Foliage', [
     ['palmBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
+    ['foliageHue', 'Hue', -180, 180, 1],
   ]],
 ]
 

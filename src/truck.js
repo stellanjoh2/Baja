@@ -215,10 +215,13 @@ export function poseWheels(rig, vehicle, steer, travels) {
 // the pipe, and it only lights once the throttle shuts, in a burst that thins
 // out as the pipe clears. Below a jog the engine is too slow to pop. Boost
 // burns that fuel in the jet, so the pipe stays quiet until the boost is off.
+// A fresh throttle press coughs a short puff of soot. Holding the pedal stays
+// clean, and boost burns that too.
 const POP_MIN = 8
 const POP_LIFT = 0.18
 const POP_LOAD = 0.4
 const POP_SIZE = 2
+const SOOT_BURST = 0.38
 
 function createFlame(model) {
   const bumper = model.getObjectByName('BumperR')
@@ -288,10 +291,14 @@ function createFlame(model) {
   }
   let level = 0
   // charge: mixture left in the pipe. open: throttle has been on since the last lift.
-  const crack = { charge: 0, open: false, waitBoost: false, left: 0, wait: 0, heat: [0, 0] }
+  // gas: pedal is down. soot: seconds of tip-in smoke still left.
+  const crack = { charge: 0, open: false, waitBoost: false, left: 0, wait: 0, heat: [0, 0], gas: false, soot: 0 }
   const api = {
     bang: 0,
     tip: 0,
+    soot: 0,
+    pipes: jets,
+    sootEmit: [0, 0],
     update(on, dt, drive) {
       level += ((on ? 1 : 0) - level) * (1 - Math.exp(-dt * (on ? 18 : 10)))
       const show = level > 0.03
@@ -342,8 +349,20 @@ function createFlame(model) {
     if (Math.random() < 0.36) crack.wait *= 0.42
   }
 
+  function stepSoot(nitroOn, dt, throttle) {
+    if (throttle < 0.2) crack.gas = false
+    else if (!crack.gas && throttle > 0.5) {
+      crack.gas = true
+      if (!nitroOn) crack.soot = SOOT_BURST
+    }
+    if (nitroOn) crack.soot = 0
+    crack.soot = Math.max(0, crack.soot - dt)
+    api.soot = nitroOn ? 0 : crack.soot / SOOT_BURST
+  }
+
   function stepPops(nitroOn, dt, drive) {
     api.bang = 0
+    api.soot = 0
     if (nitroOn) {
       crack.left = 0
       crack.heat[0] = 0
@@ -376,6 +395,7 @@ function createFlame(model) {
       crack.waitBoost = false
       if (closed && pace > 0.12 && crack.charge > 0.45) arm(pace)
     }
+    stepSoot(nitroOn, dt, throttle)
     if (nitroOn || pace < 0.05) crack.left = 0
     if (crack.left <= 0) return
     crack.left -= dt

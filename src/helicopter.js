@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { nearStartArch, onPavement, pointAtS, terrainHeight, TRACK_LENGTH } from './track.js'
 
 const MODEL_URL = '/models/low_poly_helicopter.glb'
-const SOUND_URL = '/sounds/heli-loop.wav'
+const SOUND_URL = '/sounds/heli-loop.opus'
 // Raw mesh is ~5 km in FBX units; this lands near a 20 m news ship.
 const SCALE = 0.0038
 const HEAR_DIST = 140

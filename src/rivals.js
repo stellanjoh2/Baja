@@ -116,6 +116,9 @@ export function createRivals(world, scene, template) {
           speed: pace,
         } : null)
         if (r.rig.flame.bang) juice.crackle(r.model.position.x, r.model.position.z, r.rig.flame.bang, r.rig.flame.tip)
+        if (r.rig.flame.soot > 0) {
+          juice.exhaust(dt, r.rig.flame.pipes, r.rig.flame.sootEmit, r.rig.flame.soot, r.velocity, r.heading)
+        }
         r.rig.lamps.update(r.braking, r.reversing, dt)
         r.rig.corners.forEach((_, i) => {
           const c = r.contacts[i]

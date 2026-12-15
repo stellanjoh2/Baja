@@ -1,0 +1,155 @@
+import * as THREE from 'three/webgpu'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { framePoint, pointAtS, terrainHeight } from './track.js'
+import { WORLD_GROUPS } from './vehicle.js'
+
+// Source is already meters. 20% over that, then another 15%. A sedan lands
+// near 6.9 × 2.8, beside the 6.8 × 2.55 ice cream truck.
+const SCALE = 1.2 * 1.15
+const MODELS = [
+  { url: '/models/Classic%20Car_9.glb' },
+  { url: '/models/Hatchback%20Car_15.glb' },
+  { url: '/models/N%20Van_10.glb' },
+  { url: '/models/Pick%20Up_11.glb' },
+]
+// Nose (local +Z) faces back up the lap. Shoulders sit a few meters past the
+// dirt edge. A pair on the early right shoulder, a row of three on the way
+// to the finish. The classic sedan is in the yellow pit stall.
+const SPOTS = [
+  { kind: 0, pit: true, fwd: 13.8, lat: -29 },
+  { kind: 1, s: 104, side: 1, lateral: 10.2 },
+  { kind: 2, s: 111.1, side: 1, lateral: 10.2 },
+  { kind: 1, s: 776, side: 1, lateral: 9.8 },
+  { kind: 0, s: 783.2, side: 1, lateral: 9.8 },
+  { kind: 3, s: 791.5, side: 1, lateral: 9.8 },
+]
+const CLEAR = 5.3
+const SINK = 0.04
+
+function poseOf(spot) {
+  if (spot.pit) {
+    const at = framePoint(spot.fwd, spot.lat)
+    return { x: at.x, z: at.z, yaw: at.yaw }
+  }
+  const p = pointAtS(spot.s)
+  const lat = spot.side * spot.lateral
+  return {
+    x: p.x + p.fz * lat,
+    z: p.z - p.fx * lat,
+    yaw: p.yaw,
+  }
+}
+
+export function nearParkedCar(x, z, pad = 0) {
+  for (const spot of SPOTS) {
+    const s = poseOf(spot)
+    if (Math.hypot(x - s.x, z - s.z) < CLEAR + pad) return true
+  }
+  return false
+}
+
+function paint(mat) {
+  if (!mat || mat.userData.parked) return
+  mat.userData.parked = true
+  // The atlas omits metallicFactor, so glTF's default of 1 would chrome them.
+  mat.metalness = 0
+  mat.roughness = mat.name?.includes('Bloom') ? 0.28 : 0.72
+  if (mat.map) mat.map.anisotropy = 8
+}
+
+function slice(geo, start, count) {
+  const sliced = new THREE.BufferGeometry()
+  for (const name of Object.keys(geo.attributes)) sliced.setAttribute(name, geo.getAttribute(name))
+  const src = geo.index.array
+  const idx = new src.constructor(count)
+  idx.set(src.subarray(start, start + count))
+  sliced.setIndex(new THREE.BufferAttribute(idx, 1))
+  return sliced
+}
+
+// Wheels on y = 0, body centered. Nose stays on local +Z.
+function bake(root) {
+  root.scale.setScalar(SCALE)
+  root.updateMatrixWorld(true)
+  const box = new THREE.Box3().setFromObject(root)
+  const center = box.getCenter(new THREE.Vector3())
+  const shift = new THREE.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z)
+  const size = box.getSize(new THREE.Vector3())
+  const parts = []
+  root.traverse((obj) => {
+    if (!obj.isMesh) return
+    const geo = obj.geometry.clone()
+    geo.applyMatrix4(obj.matrixWorld)
+    geo.applyMatrix4(shift)
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+    const groups = geo.groups.length ? geo.groups : [{ start: 0, count: geo.index.count, materialIndex: 0 }]
+    for (const group of groups) {
+      const mat = mats[group.materialIndex] ?? mats[0]
+      paint(mat)
+      parts.push({ geometry: slice(geo, group.start, group.count), material: mat })
+    }
+  })
+  return { parts, size }
+}
+
+function plant(obj, spot, length, width) {
+  const s = poseOf(spot)
+  const ry = s.yaw + Math.PI
+  const halfL = length / 2
+  const halfW = width / 2
+  const noseY = terrainHeight(s.x + Math.sin(ry) * halfL, s.z + Math.cos(ry) * halfL)
+  const tailY = terrainHeight(s.x - Math.sin(ry) * halfL, s.z - Math.cos(ry) * halfL)
+  const rx = Math.cos(ry)
+  const rz = -Math.sin(ry)
+  const rightY = terrainHeight(s.x + rx * halfW, s.z + rz * halfW)
+  const leftY = terrainHeight(s.x - rx * halfW, s.z - rz * halfW)
+  obj.position.set(s.x, (noseY + tailY) / 2 - SINK, s.z)
+  obj.quaternion.setFromEuler(new THREE.Euler(0, ry, 0))
+  obj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.atan2(tailY - noseY, length)))
+  obj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.atan2(rightY - leftY, width)))
+  obj.scale.set(1, 1, 1)
+  obj.updateMatrix()
+}
+
+export async function createParkedCars(scene, world, RAPIER) {
+  const root = new THREE.Group()
+  root.name = 'ParkedCars'
+  scene.add(root)
+  const byKind = new Map()
+  SPOTS.forEach((spot) => {
+    if (!byKind.has(spot.kind)) byKind.set(spot.kind, [])
+    byKind.get(spot.kind).push(spot)
+  })
+  const dummy = new THREE.Object3D()
+  for (const [kind, spots] of byKind) {
+    const gltf = await new GLTFLoader().loadAsync(MODELS[kind].url)
+    const { parts, size } = bake(gltf.scene)
+    for (const { geometry, material } of parts) {
+      const mesh = new THREE.InstancedMesh(geometry, material, spots.length)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      spots.forEach((spot, i) => {
+        plant(dummy, spot, size.z, size.x)
+        mesh.setMatrixAt(i, dummy.matrix)
+      })
+      mesh.instanceMatrix.needsUpdate = true
+      mesh.computeBoundingSphere()
+      root.add(mesh)
+    }
+    for (const spot of spots) {
+      plant(dummy, spot, size.z, size.x)
+      const center = new THREE.Vector3(0, size.y / 2, 0).applyQuaternion(dummy.quaternion).add(dummy.position)
+      const q = dummy.quaternion
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
+      world.createCollider(
+        RAPIER.ColliderDesc.cuboid(size.x / 2, size.y / 2, size.z / 2)
+          .setCollisionGroups(WORLD_GROUPS)
+          .setFriction(0.8)
+          .setTranslation(center.x, center.y, center.z)
+          .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }),
+        body,
+      )
+    }
+  }
+  return root
+}

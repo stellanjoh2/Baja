@@ -1,9 +1,11 @@
 import * as THREE from 'three/webgpu'
+import { hue, materialColor, uniform, vec4 } from 'three/tsl'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import {
   BRIDGE_S,
   firstTurnRockSpots,
   groundColorAt,
+  GRASS_FADE,
   groundFace,
   nearestOnTrack,
   setForestPatches,
@@ -18,6 +20,7 @@ import {
   WATER_LEVEL,
 } from './track.js'
 import { nearFoodTruck } from './foodTruck.js'
+import { nearParkedCar } from './parkedCars.js'
 import { nearLighthouse } from './lighthouse.js'
 import { LOTS } from './neighbourhood.js'
 import { nearVillas } from './villas.js'
@@ -69,14 +72,19 @@ const FOREST_FLOOR = 0.545
 const FOREST_GAP = 46
 const FOREST_REACH = 40
 const BRIDGE_STAND = 30
-// Dev-menu gain on the palm color maps. The trees load after the first look apply, so the gain is kept
-// and painted on once the materials exist.
+// Dev-menu gain and hue on palm and plant color maps. Cacti stay out of this list.
+// The models load after the first look apply, so both are kept and painted on once the materials exist.
 let palmGain = 1
+const FOLIAGE_HUE = uniform(0)
 const palmMaterials = []
 
 export function setPalmBrightness(gain) {
   palmGain = gain
   for (const mat of palmMaterials) mat.color.copy(mat.userData.baseColor).multiplyScalar(gain)
+}
+
+export function setFoliageHue(degrees) {
+  FOLIAGE_HUE.value = THREE.MathUtils.degToRad(degrees)
 }
 
 const GROVES = 10
@@ -176,7 +184,7 @@ function clear(x, z, placed, spacing) {
 
 function fits(x, z, nearCrowd) {
   if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) return false
-  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearVillas(x, z) || nearVillaLane(x, z, 2) || nearPowerLine(x, z)) return false
+  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearVillas(x, z) || nearVillaLane(x, z, 2) || nearPowerLine(x, z) || nearFoodTruck(x, z) || nearParkedCar(x, z)) return false
   if (pastReach(x, z) < NEAR) return false
   const y = terrainHeight(x, z)
   if (y < WATER_LEVEL + 0.8) return false
@@ -377,7 +385,7 @@ function placeBoulders(rand, nearCrowd, avoid) {
 
 function rockletFits(x, z, nearCrowd, bridge) {
   if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) return false
-  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearVillas(x, z) || nearFoodTruck(x, z) || nearVillaLane(x, z, 1.5) || nearPowerLine(x, z)) return false
+  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearVillas(x, z) || nearFoodTruck(x, z) || nearParkedCar(x, z) || nearVillaLane(x, z, 1.5) || nearPowerLine(x, z)) return false
   if (Math.hypot(x - bridge.x, z - bridge.z) < BRIDGE_CLEAR || roadDistance(x, z) < ROCKLET_BAND[0]) return false
   if (nearPaddock(x, z, 1.5)) return false
   const y = terrainHeight(x, z)
@@ -422,6 +430,7 @@ function placeRocklets(rand, nearCrowd, plants, boulders) {
 
 function addRocklets(scene, parts, spots, rand) {
   if (!spots.length) return
+  layRock(parts)
   const tall = unitRock(parts)
   const dummy = new THREE.Object3D()
   const tint = new THREE.Color()
@@ -550,7 +559,7 @@ function overlaps(x, z, r, circles) {
 function plantFits(x, z, radius) {
   if (x < GROUND.x0 + radius || x > GROUND.x1 - radius || z < GROUND.z0 + radius || z > GROUND.z1 - radius) return false
   if (Math.hypot(x, z) < 8 + radius) return false
-  if (nearStartArch(x, z, radius) || nearLighthouse(x, z, radius) || nearVillas(x, z, radius) || nearYacht(x, z, radius) || nearPowerLine(x, z, radius)) return false
+  if (nearStartArch(x, z, radius) || nearLighthouse(x, z, radius) || nearVillas(x, z, radius) || nearYacht(x, z, radius) || nearPowerLine(x, z, radius) || nearFoodTruck(x, z, radius) || nearParkedCar(x, z, radius)) return false
   if (pastReach(x, z) < TRUCK_REACH + radius + STAND_GAP) return false
   const road = nearestOnTrack(x, z)
   const dx = road.x - x
@@ -656,11 +665,13 @@ function placeRoadPlants(rand, kinds, taken) {
     if (!plantFits(x, z, radius) || overlaps(x, z, radius, blocked) || overlaps(x, z, radius, extra)) return null
     return { x, z, scale, kind, r: radius }
   }
+  const clumps = []
   const commit = (spots) => {
     for (const spot of spots) {
       placed.push(spot)
       blocked.push({ x: spot.x, z: spot.z, r: spot.r })
     }
+    clumps.push(spots)
   }
 
   for (let tries = 0; tries < PLANTS.count * 30 && placed.length < PLANTS.count; tries++) {
@@ -680,7 +691,7 @@ function placeRoadPlants(rand, kinds, taken) {
     }
     if (clump.length >= 3) commit(clump)
   }
-  return placed
+  return { placed, clumps }
 }
 
 function loopGap(a, b) {
@@ -711,12 +722,15 @@ function forestFits(x, z, radius, bridge) {
     Math.abs(terrainHeight(x, z + 1.2) - terrainHeight(x, z - 1.2)),
   )
   if (slope > 0.9) return false
-  if (nearFoodTruck(x, z, radius + 1.2) || nearPaddock(x, z, radius + 2) || nearVillaLane(x, z, radius)) return false
+  if (nearFoodTruck(x, z, radius + 1.2) || nearParkedCar(x, z, radius + 1.2) || nearPaddock(x, z, radius + 2) || nearVillaLane(x, z, radius)) return false
   return plantFits(x, z, radius)
 }
 
-// Ellipse under a thicket, a little larger than the plants, aligned with the road.
-function forestEllipse(clump) {
+// Ellipse under a stand. The solid grass (inside GRASS_FADE[0]) covers every stem,
+// and the patch is still at least the wide lawn around the foliage.
+const GRASS_SPREAD = 2.5
+const STEM = 1.2
+function foliageEllipse(clump, yard = false) {
   let x = 0
   let z = 0
   for (const p of clump) {
@@ -725,35 +739,83 @@ function forestEllipse(clump) {
   }
   x /= clump.length
   z /= clump.length
-  const road = nearestOnTrack(x, z)
+  const road = yard ? { fx: 1, fz: 0 } : nearestOnTrack(x, z)
+  const lx = yard ? 0 : road.fz
+  const lz = yard ? 1 : -road.fx
   let alongR = 0
   let acrossR = 0
-  for (const p of clump) {
+  const coords = clump.map((p) => {
     const dx = p.x - x
     const dz = p.z - z
-    alongR = Math.max(alongR, Math.abs(dx * road.fx + dz * road.fz))
-    acrossR = Math.max(acrossR, Math.abs(dx * road.fz - dz * road.fx))
+    const along = dx * road.fx + dz * road.fz
+    const across = dx * lx + dz * lz
+    alongR = Math.max(alongR, Math.abs(along))
+    acrossR = Math.max(acrossR, Math.abs(across))
+    return { along, across }
+  })
+  let maxA = STEM
+  let maxB = STEM
+  for (const c of coords) {
+    maxA = Math.max(maxA, Math.abs(c.along) + STEM)
+    maxB = Math.max(maxB, Math.abs(c.across) + STEM)
   }
-  return {
-    x, z,
-    fx: road.fx, fz: road.fz,
-    lx: road.fz, lz: -road.fx,
-    a: Math.max(2.6, alongR + 1.5),
-    b: Math.max(2.2, acrossR + 1.2),
+  let grow = 1
+  for (const c of coords) {
+    const d = ((Math.abs(c.along) + STEM) / maxA) ** 2 + ((Math.abs(c.across) + STEM) / maxB) ** 2
+    grow = Math.max(grow, Math.sqrt(d / GRASS_FADE[0]))
   }
+  const a = Math.max(maxA * grow, Math.max(2.6, alongR + 1.5) * GRASS_SPREAD)
+  const b = Math.max(maxB * grow, Math.max(2.2, acrossR + 1.2) * GRASS_SPREAD)
+  return { x, z, fx: road.fx, fz: road.fz, lx, lz, a: yard ? -a : a, b }
+}
+
+function onSolidGrass(patch, x, z) {
+  const a = Math.abs(patch.a)
+  if (a < 0.5) return false
+  const dx = x - patch.x
+  const dz = z - patch.z
+  const along = dx * patch.fx + dz * patch.fz
+  const across = dx * patch.lx + dz * patch.lz
+  return (along / a) ** 2 + (across / patch.b) ** 2 <= GRASS_FADE[0]
+}
+
+// A green plant left on the feather or the desert grows the nearest lawn until its stem is on solid grass.
+function seatOnGrass(patches, points) {
+  for (const p of points) {
+    if (patches.some((patch) => onSolidGrass(patch, p.x, p.z))) continue
+    let best = null
+    let bestD = Infinity
+    for (const patch of patches) {
+      const dist = (p.x - patch.x) ** 2 + (p.z - patch.z) ** 2
+      if (dist < bestD) {
+        bestD = dist
+        best = patch
+      }
+    }
+    if (!best || bestD > 18 * 18) {
+      patches.push(foliageEllipse([p]))
+      continue
+    }
+    const a0 = Math.abs(best.a)
+    const along = Math.abs((p.x - best.x) * best.fx + (p.z - best.z) * best.fz) + STEM
+    const across = Math.abs((p.x - best.x) * best.lx + (p.z - best.z) * best.lz) + STEM
+    const grow = Math.sqrt(((along / a0) ** 2 + (across / best.b) ** 2) / GRASS_FADE[0])
+    if (grow > 1) {
+      best.a = Math.sign(best.a) * a0 * grow
+      best.b *= grow
+    }
+  }
+  return patches
 }
 
 // Tight scrub stands on the greener shoulders, packed so the canopies read as one thicket.
 function placeForest(rand, kinds, taken) {
   const foliage = forestKinds(kinds)
-  if (!foliage.length) {
-    setForestPatches([])
-    return []
-  }
+  const patches = []
+  if (!foliage.length) return { placed: [], patches }
   const weight = foliage.reduce((n, k) => n + k.weight, 0)
   const bridge = pointAtS(BRIDGE_S)
   const placed = []
-  const patches = []
   const blocked = taken.slice()
   const anchors = []
   const candidates = []
@@ -816,17 +878,16 @@ function placeForest(rand, kinds, taken) {
       blocked.push({ x: plant.x, z: plant.z, r: Math.max(1.15, plant.r * 0.65) })
     }
     anchors.push(spot)
-    patches.push(forestEllipse(clump))
+    patches.push(foliageEllipse(clump))
   }
-  setForestPatches(patches)
-  return placed
+  return { placed, patches }
 }
 
 function tankuRockFits(x, z, radius, nearCrowd) {
   if (x < GROUND.x0 + radius || x > GROUND.x1 - radius || z < GROUND.z0 + radius || z > GROUND.z1 - radius) return false
   if (Math.hypot(x, z) < 8 + radius || nearCrowd(x, z)) return false
   if (nearStartArch(x, z, radius) || nearLighthouse(x, z, radius) || nearVillas(x, z, radius) || nearYacht(x, z, radius)) return false
-  if (nearFoodTruck(x, z, radius) || nearVillaLane(x, z, radius) || nearPowerLine(x, z, radius) || nearPaddock(x, z, radius + 1)) return false
+  if (nearFoodTruck(x, z, radius) || nearParkedCar(x, z, radius) || nearVillaLane(x, z, radius) || nearPowerLine(x, z, radius) || nearPaddock(x, z, radius + 1)) return false
   const bridge = pointAtS(BRIDGE_S)
   if (Math.hypot(x - bridge.x, z - bridge.z) < BRIDGE_CLEAR + radius) return false
   if (roadDistance(x, z) < ROCKLET_BAND[0] + radius) return false
@@ -910,6 +971,22 @@ function addInstances(scene, parts, spots, range, tilt, rand, stretch = 0, castS
     scene.add(mesh)
   }
   return meshes
+}
+
+// Rocks 05 and 08–11 in the pack are modeled standing on end. Tip those so the
+// long axis lies on the ground and the narrow side points up.
+function layRock(parts) {
+  const box = new THREE.Box3()
+  for (const { geometry } of parts) {
+    geometry.computeBoundingBox()
+    box.union(geometry.boundingBox)
+  }
+  const size = box.getSize(new THREE.Vector3())
+  if (size.y <= Math.max(size.x, size.z)) return
+  const m = new THREE.Matrix4()
+  if (size.x < size.z) m.makeRotationZ(Math.PI / 2)
+  else m.makeRotationX(-Math.PI / 2)
+  for (const { geometry } of parts) geometry.applyMatrix4(m)
 }
 
 // Rebased so the rock is 1 m across its widest side and rests on y = 0.
@@ -1007,11 +1084,12 @@ export async function createFlora(scene, crowdSpots = []) {
 
   const byKind = palmKinds.map(() => [])
   for (const p of palms) byKind[Math.floor(rand() * palmKinds.length)].push(p)
-  // Bushes and low plants ship in the same pack, so the palm brightness gain paints them too.
+  // Bushes and low plants ship in the same pack, so the palm brightness and hue paint them too.
   for (const parts of [...palmKinds, ...plantNodes.map((kind) => kind.parts)]) {
     for (const { material } of parts) {
       if (!material.map || palmMaterials.includes(material)) continue
       material.userData.baseColor = material.color.clone()
+      material.colorNode = vec4(hue(materialColor.rgb, FOLIAGE_HUE), materialColor.a)
       palmMaterials.push(material)
     }
   }
@@ -1050,15 +1128,34 @@ export async function createFlora(scene, crowdSpots = []) {
   for (const p of garden) taken.push({ x: p.x, z: p.z, r: PALM_TRUNK })
   const oasis = placeGroveOasis(mulberry32(5503), plantNodes, taken, groves)
   for (const p of oasis) taken.push({ x: p.x, z: p.z, r: Math.max(0.85, p.r * 0.55) })
-  const plants = placeRoadPlants(plantRand, plantNodes, taken)
-  const forest = placeForest(
+  const road = placeRoadPlants(plantRand, plantNodes, taken)
+  const plants = road.placed
+  const forestPack = placeForest(
     mulberry32(4419),
     plantNodes,
     taken.concat(plants.map((p) => ({ x: p.x, z: p.z, r: p.r }))),
   )
+  const forest = forestPack.placed
   const roadside = oasis.concat(plants, forest)
   const gardenPlantRand = mulberry32(8843)
   const gardenPlants = placeGardenPlants(gardenPlantRand, plantNodes)
+  const onLot = (lot, p) => Math.abs(p.x - lot.x) <= lot.hx + 1.5 && Math.abs(p.z - lot.z) <= lot.hz + 1.5
+  const nearGrove = (grove, p) => grove.some((g) => Math.hypot(g.x - p.x, g.z - p.z) < 9)
+  const yards = LOTS.map((lot) => foliageEllipse([
+    { x: lot.x + lot.hx, z: lot.z + lot.hz },
+    { x: lot.x - lot.hx, z: lot.z + lot.hz },
+    { x: lot.x + lot.hx, z: lot.z - lot.hz },
+    { x: lot.x - lot.hx, z: lot.z - lot.hz },
+    ...garden.filter((p) => onLot(lot, p)),
+    ...gardenPlants.filter((p) => onLot(lot, p)),
+  ], true))
+  const green = [...palms, ...garden, ...oasis, ...plants, ...forest, ...gardenPlants]
+  setForestPatches(seatOnGrass([
+    ...yards,
+    ...groves.map((grove) => foliageEllipse([...grove, ...oasis.filter((p) => nearGrove(grove, p))])),
+    ...forestPack.patches,
+    ...road.clumps.map((clump) => foliageEllipse(clump)),
+  ], green))
   // Shrubs are under a shadow texel. Palms, cacti and the larger rocks still cast.
   for (const kind of plantNodes) {
     addInstances(scene, kind.parts, roadside.filter((p) => p.kind === kind), PLANTS.scale, 0, plantRand, PLANT_STRETCH, false, true)

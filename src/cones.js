@@ -1,0 +1,238 @@
+import * as THREE from 'three/webgpu'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { pointAtS, terrainHeight, TRACK_HALF } from './track.js'
+import { WORLD_GROUPS } from './vehicle.js'
+
+// Road cone from models/source/RoadCone.obj. The MTL had no texture, so the
+// glb is a 0.92 m cone with an orange body and a white band. SCALE lifts that
+// another 20%. The wider spacing leaves a quarter fewer cones along the same corners.
+const URL = '/models/road_cone.glb'
+const SCALE = 1.2
+const HEIGHT = 0.92 * SCALE
+const RADIUS = 0.27 * SCALE
+const SPACING = 4.9
+// Light plastic. The truck throw is scripted, same idea as a spectator, so the mass
+// only matters once the cone is in the air and hitting the ground.
+const MASS = 2
+// Same box the crowd uses, so a bumper clip throws a cone the way it throws a person.
+const TRUCK_HALF = { x: 1.3, y: 0.65, z: 2.6 }
+const TRUCK_CENTER = new THREE.Vector3(0, 1.2, 0)
+// Off the world group while airborne, so the hull does not pin the cone it just threw.
+// Still meets the ground (filter includes GROUP_WORLD) and other cones.
+const GROUP_FLYING = 0x8
+const FLYING_GROUPS = (GROUP_FLYING << 16) | (0x1 | GROUP_FLYING)
+// Base sits on the lip, just outside the 5.75 m dirt edge, before the berm drops.
+const LATERAL = TRACK_HALF + 0.53
+
+// Shoulders of corners that are still open. Water barriers, boulders, parked
+// cars, food trucks, the bridge and the spectator banks stay as they are.
+const RUNS = [
+  // Inside of the first corner. Boulders line the other shoulder.
+  { s0: 104, s1: 136, side: -1 },
+  // Kink into the east S, before the barriers and the food truck.
+  { s0: 174, s1: 186, side: -1 },
+  { s0: 174, s1: 188, side: 1 },
+  // Inside of the east S. Water barriers already hold the outside.
+  { s0: 256, s1: 276, side: -1 },
+  // Inside of the corner that feeds the north bowl.
+  { s0: 322, s1: 340, side: -1 },
+  // Bowl entry. Nothing else stands on either shoulder, and the jump is further on.
+  { s0: 352, s1: 370, side: -1 },
+  { s0: 352, s1: 370, side: 1 },
+  // Inside of the next tight corner. Barriers line the outside.
+  { s0: 530, s1: 544, side: -1 },
+  // Inside of the sweeper toward the bridge. Spectators take the other side.
+  { s0: 590, s1: 626, side: -1 },
+  // Inside of the west bend, clear of the bridge parapets and the south crowd.
+  { s0: 722, s1: 782, side: -1 },
+]
+
+function poseAt(s, side) {
+  const p = pointAtS(s)
+  const lat = side * LATERAL
+  const x = p.x + p.fz * lat
+  const z = p.z - p.fx * lat
+  return { x, z, y: terrainHeight(x, z), yaw: p.yaw }
+}
+
+export function coneSpots() {
+  const spots = []
+  for (const run of RUNS) {
+    let prev = null
+    let acc = SPACING
+    for (let s = run.s0; s <= run.s1 + 1e-4; s += 0.05) {
+      const p = poseAt(s, run.side)
+      if (prev) acc += Math.hypot(p.x - prev.x, p.z - prev.z)
+      if (acc >= SPACING - 1e-4) {
+        const back = poseAt(s - RADIUS, run.side)
+        const front = poseAt(s + RADIUS, run.side)
+        const rx = Math.cos(p.yaw)
+        const rz = -Math.sin(p.yaw)
+        const yR = terrainHeight(p.x + rx * RADIUS, p.z + rz * RADIUS)
+        const yL = terrainHeight(p.x - rx * RADIUS, p.z - rz * RADIUS)
+        spots.push({
+          x: p.x,
+          y: p.y + 0.01,
+          z: p.z,
+          yaw: p.yaw,
+          pitch: -Math.atan2(front.y - back.y, RADIUS * 2),
+          roll: Math.atan2(yR - yL, RADIUS * 2),
+        })
+        acc = 0
+      }
+      prev = p
+    }
+  }
+  return spots
+}
+
+function place(dummy, spot) {
+  dummy.position.set(spot.x, spot.y, spot.z)
+  dummy.quaternion.setFromEuler(new THREE.Euler(0, spot.yaw, 0))
+  dummy.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), spot.pitch))
+  dummy.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), spot.roll))
+  dummy.scale.setScalar(SCALE)
+  dummy.updateMatrix()
+}
+
+// The mesh origin is the base. The body sits at mid-height so the cone collider,
+// which is centered on the body with its tip up, lines up with the mesh.
+function addBodies(world, RAPIER, spots) {
+  const dummy = new THREE.Object3D()
+  const center = new THREE.Vector3()
+  const bodies = []
+  for (const spot of spots) {
+    place(dummy, spot)
+    center.set(0, HEIGHT / 2, 0).applyQuaternion(dummy.quaternion).add(dummy.position)
+    const q = dummy.quaternion
+    const body = world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(center.x, center.y, center.z)
+        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+        .setLinearDamping(0.04)
+        .setAngularDamping(0.15)
+        .setCcdEnabled(true),
+    )
+    const collider = world.createCollider(
+      RAPIER.ColliderDesc.cone(HEIGHT / 2, RADIUS)
+        .setMass(MASS)
+        .setFriction(0.45)
+        .setRestitution(0.3)
+        .setCollisionGroups(WORLD_GROUPS),
+      body,
+    )
+    bodies.push({ body, collider, ignore: null })
+  }
+  return bodies
+}
+
+function addInstances(group, src, count) {
+  if (!src || count === 0) return null
+  const mesh = new THREE.InstancedMesh(src.geometry, src.material, count)
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  mesh.frustumCulled = false
+  mesh.computeBoundingSphere()
+  group.add(mesh)
+  return mesh
+}
+
+// Bodies go in now. The mesh follows the bodies once the glb arrives.
+export function addCones(world, scene, RAPIER) {
+  const spots = coneSpots()
+  const bodies = addBodies(world, RAPIER, spots)
+  const group = new THREE.Group()
+  group.name = 'RoadCones'
+  scene.add(group)
+  const meshes = []
+  const dummy = new THREE.Object3D()
+  const foot = new THREE.Vector3()
+  const inv = new THREE.Quaternion()
+  const center = new THREE.Vector3()
+  const local = new THREE.Vector3()
+
+  function overlaps(body, truck) {
+    const t = truck.translation()
+    const r = truck.rotation()
+    inv.set(r.x, r.y, r.z, r.w).invert()
+    const p = body.translation()
+    local.set(p.x - t.x, p.y - t.y, p.z - t.z).applyQuaternion(inv).sub(TRUCK_CENTER)
+    return Math.abs(local.x) <= TRUCK_HALF.x + RADIUS
+      && Math.abs(local.y) <= TRUCK_HALF.y + HEIGHT * 0.5
+      && Math.abs(local.z) <= TRUCK_HALF.z + RADIUS
+  }
+
+  // Carry the truck's speed, shove outward, and pop up. Same numbers as a thrown spectator.
+  function launch(cone, truck) {
+    const t = truck.translation()
+    const r = truck.rotation()
+    inv.set(r.x, r.y, r.z, r.w)
+    center.copy(TRUCK_CENTER).applyQuaternion(inv).add(t)
+    const p = cone.body.translation()
+    const v = truck.linvel()
+    const dx = p.x - center.x
+    const dz = p.z - center.z
+    const len = Math.hypot(dx, dz) || 1
+    const speed = Math.hypot(v.x, v.z)
+    const carry = 1.1 + Math.random() * 0.3
+    const kick = 1.5 + speed * 0.25
+    const tumble = (Math.random() < 0.5 ? -1 : 1) * (3 + speed * 0.35)
+    cone.body.setLinvel({
+      x: v.x * carry + (dx / len) * kick,
+      y: 2 + speed * (0.2 + Math.random() * 0.2),
+      z: v.z * carry + (dz / len) * kick,
+    }, true)
+    cone.body.setAngvel({
+      x: (-dz / len) * tumble,
+      y: (Math.random() - 0.5) * (4 + speed * 0.4),
+      z: (dx / len) * tumble,
+    }, true)
+    cone.collider.setCollisionGroups(FLYING_GROUPS)
+    cone.ignore = truck
+    cone.body.wakeUp()
+  }
+
+  function hit(trucks) {
+    for (const cone of bodies) {
+      if (cone.ignore) {
+        if (overlaps(cone.body, cone.ignore)) continue
+        cone.ignore = null
+        cone.collider.setCollisionGroups(WORLD_GROUPS)
+      }
+      for (const truck of trucks) {
+        if (!overlaps(cone.body, truck)) continue
+        launch(cone, truck)
+        break
+      }
+    }
+  }
+
+  function sync() {
+    if (meshes.length === 0) return
+    for (let i = 0; i < bodies.length; i++) {
+      const t = bodies[i].body.translation()
+      const r = bodies[i].body.rotation()
+      dummy.position.set(t.x, t.y, t.z)
+      dummy.quaternion.set(r.x, r.y, r.z, r.w)
+      dummy.scale.setScalar(SCALE)
+      foot.set(0, -HEIGHT / 2, 0).applyQuaternion(dummy.quaternion)
+      dummy.position.add(foot)
+      dummy.updateMatrix()
+      for (const mesh of meshes) mesh.setMatrixAt(i, dummy.matrix)
+    }
+    for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true
+  }
+
+  new GLTFLoader().loadAsync(URL).then((gltf) => {
+    const byName = {}
+    gltf.scene.traverse((o) => {
+      if (o.isMesh) byName[o.name] = o
+    })
+    for (const name of ['ConeOrange', 'ConeWhite']) {
+      const mesh = addInstances(group, byName[name], spots.length)
+      if (mesh) meshes.push(mesh)
+    }
+    sync()
+  })
+  return { sync, hit }
+}

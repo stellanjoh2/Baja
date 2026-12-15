@@ -2,7 +2,8 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { attribute, clamp, cos, float, floor, fract, instancedDynamicBufferAttribute, int, ivec2, mix, mod, select, sin, smoothstep, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
 import { CROWD_BEHIND } from './barriers.js'
-import { foodTruckGuests } from './foodTruck.js'
+import { foodTruckGuests, nearFoodTruck } from './foodTruck.js'
+import { nearParkedCar } from './parkedCars.js'
 import { LOTS } from './neighbourhood.js'
 import { BRIDGE_S, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL, WING_END } from './track.js'
 import { paddockCrew } from './paddock.js'
@@ -10,7 +11,7 @@ import { nearPowerLine } from './powerline.js'
 import { yachtGuests } from './yacht.js'
 
 const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
-const CHEER_URLS = ['/sounds/crowd-cheer.wav', '/sounds/crowd-cheer-2.wav']
+const CHEER_URLS = ['/sounds/crowd-cheer.opus', '/sounds/crowd-cheer-2.opus']
 const FPS = 30
 // The model stands 1.59 m without the cap; this brings people to about 1.72 m next to the 2.5 m-wide truck.
 const SCALE = 1.08
@@ -23,21 +24,21 @@ const CLIPS = [
 const HEAR_DIST = 52
 const FULL_DIST = 18
 const CHEER_LEVEL = 0.4
-const OUCH_URLS = ['/sounds/crowd-ouch-1.wav', '/sounds/crowd-ouch-2.wav', '/sounds/crowd-ouch-3.wav']
+const OUCH_URLS = ['/sounds/crowd-ouch-1.opus', '/sounds/crowd-ouch-2.opus', '/sounds/crowd-ouch-3.opus']
 const OUCH_LEVEL = 0.7 * 10 ** (-10 / 20)
 const OUCH_HEAR_DIST = 60
 // Plowing through a crowd hits many people in one step; cap the yelps so they don't stack into noise.
 const OUCH_MAX_VOICES = 3
 const OUCH_GAP = 0.09
 // Body thud under the yelps. Its own gap so plowing a crowd stays one impact, not a drum roll.
-const THUMP_URL = '/sounds/crowd-thump.wav'
+const THUMP_URL = '/sounds/crowd-thump.opus'
 const THUMP_LEVEL = 1.05
 const THUMP_HEAR_DIST = 60
 const THUMP_MAX_VOICES = 2
 const THUMP_GAP = 0.14
 // Camera flashes from spectators as a truck passes. Rate is flashes per second for a whole
 // cluster with the truck on top of it at FLASH_FULL_SPEED; it thins out with distance and pace.
-const FLASH_URL = '/sounds/camera-flash.wav'
+const FLASH_URL = '/sounds/camera-flash.opus'
 const FLASH_DIST = 45
 const FLASH_RATE = 7
 const FLASH_FULL_SPEED = 18
@@ -449,6 +450,10 @@ function placeSpot(spot, rand, taken) {
       if (nearPaddock(x, z, 2)) break
       if (nearPowerLine(x, z, 1.2)) {
         latAbs += 2
+        continue
+      }
+      if (nearFoodTruck(x, z) || nearParkedCar(x, z)) {
+        latAbs += 2.4
         continue
       }
       if (seat.dist < minStand || nearStartArch(x, z)) {

@@ -8,11 +8,13 @@ const MODEL_URL = '/models/stylized_food_truck.glb'
 const MODEL = { w: 2.22, l: 5.611 }
 // Another 15% on the truck that was already 25% over the source.
 const SCALE = 1.25 * 1.15
-// Right shoulder just before the finish grandstand, and the left shoulder on the
-// north straight. The finish crowd fills 23 m either side of the line.
+// Right shoulder just before the finish grandstand, the left shoulder on the
+// north straight, and the inland shoulder across from the swim beach.
+// The finish crowd fills 23 m either side of the line.
 const PARKS = [
   { along: -30, side: 1 },
   { s: 516, side: -1 },
+  { s: 236, side: -1, lateral: 14 },
 ]
 const LATERAL = 8.7
 // Half the diagonal of a parked truck, plus a meter so rocks stay off the body.
@@ -26,7 +28,7 @@ const GUESTS = 2
 function poseOf(park) {
   const finish = pointAtT(0)
   const p = pointAtS(park.s != null ? park.s : finish.s + park.along)
-  const lat = park.side * LATERAL
+  const lat = park.side * (park.lateral ?? LATERAL)
   return {
     x: p.x + p.fz * lat,
     z: p.z - p.fx * lat,

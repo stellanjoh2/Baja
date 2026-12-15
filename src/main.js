@@ -6,14 +6,17 @@ import { createSunLensFlare } from './lensFlare.js'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { addStartBarriers } from './barriers.js'
 import { addRoadBarriers } from './roadBarriers.js'
+import { addCones } from './cones.js'
 import { createBalloons } from './balloons.js'
 import { createCrowd } from './crowd.js'
 import { createFlag } from './flag.js'
 import { createFoodTruck } from './foodTruck.js'
-import { createFlora, setPalmBrightness } from './flora.js'
+import { createParkedCars } from './parkedCars.js'
+import { createFlora, setFoliageHue, setPalmBrightness } from './flora.js'
 import { createLook } from './grade.js'
 import { createLighthouse } from './lighthouse.js'
 import { createBeach } from './beach.js'
+import { createRings } from './rings.js'
 import { createPowerLine } from './powerline.js'
 import { createSeagulls } from './seagulls.js'
 import { createVistas } from './vistas.js'
@@ -467,6 +470,7 @@ async function main() {
   function applyLook(s) {
     if (truckModel) setTruckBrightness(truckModel, s.carBrightness)
     setPalmBrightness(s.palmBrightness)
+    setFoliageHue(s.foliageHue)
     renderer.toneMappingExposure = s.exposure
     sun.color.set(s.sunColor)
     sun.intensity = s.sunIntensity
@@ -520,6 +524,7 @@ async function main() {
   addVillas(world, scene, RAPIER)
   const startBarriers = addStartBarriers(world, scene, RAPIER)
   addRoadBarriers(world, scene, RAPIER)
+  const cones = addCones(world, scene, RAPIER)
   const crowd = await createCrowd(scene)
   createFlora(scene, crowd.spots)
   const heli = await createHelicopter(scene)
@@ -528,6 +533,7 @@ async function main() {
   const seagulls = await createSeagulls(scene)
   createLighthouse(scene)
   const beach = await createBeach(scene)
+  const rings = await createRings(scene)
   await createPowerLine(scene)
   lensFlare = await createSunLensFlare({ camera, RAPIER, world, sunDir })
   vistas = createVistas(scene)
@@ -538,6 +544,7 @@ async function main() {
   const jetskis = await createJetskis(scene)
   const flag = await createFlag(scene, world, RAPIER)
   await createFoodTruck(scene, world, RAPIER)
+  await createParkedCars(scene, world, RAPIER)
   const armAudio = () => {
     juice.resume()
     crowd.resume()
@@ -905,6 +912,7 @@ async function main() {
     world.step()
     detectBumps(dt)
     crowd.hit(truckBodies)
+    cones.hit(truckBodies)
     tick(race, dt)
     rivals.settle(dt, aiPhase, playerView, race.raceTime)
     if (race.phase === 'countdown') {
@@ -1166,17 +1174,22 @@ async function main() {
       accumulator = 0
     }
     startBarriers.sync()
+    cones.sync()
     const alpha = clamp(accumulator * 60, 0, 1)
     syncVisuals(appliedSteer, alpha)
     rivals.sync(alpha, paused ? 0 : dt, juice)
     crowd.update(paused ? 0 : dt, model.position.x, model.position.z, paused || hud.isMuted())
     beach.update(paused ? 0 : dt)
+    rings.update(paused ? 0 : dt)
     forward.set(0, 0, 1).applyQuaternion(model.quaternion)
     nitroVisual = truck.flame.update(!paused && nitro.active, dt, paused ? null : {
       throttle: latestInput.throttle,
       speed: Math.max(0, forward.dot(velocity)),
     })
     if (truck.flame.bang) juice.crackle(model.position.x, model.position.z, truck.flame.bang, truck.flame.tip)
+    if (truck.flame.soot > 0) {
+      juice.exhaust(dt, truck.flame.pipes, truck.flame.sootEmit, truck.flame.soot, velocity, forward)
+    }
     truck.lamps.update(vehicle.braking, vehicle.reversing, dt)
     const kmh = Math.abs(forward.dot(velocity)) * 3.6
     const lateral = forward.z * velocity.x - forward.x * velocity.z

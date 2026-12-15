@@ -967,16 +967,28 @@ function lakeBowl(x, z, h, q) {
 function centerLake(x, z, h, q) {
   const carved = lakeBowl(x, z, h, q)
   const od = Math.hypot(x, z)
-  if (od >= 11) return carved
-  if (rockShelf == null) {
-    const q0 = closest(0, 0)
-    skipLake = true
-    const h0 = heightFrom(0, 0, q0)
-    skipLake = false
-    rockShelf = lakeBowl(0, 0, h0, q0)
+  let y = carved
+  if (od < 11) {
+    if (rockShelf == null) {
+      const q0 = closest(0, 0)
+      skipLake = true
+      const h0 = heightFrom(0, 0, q0)
+      skipLake = false
+      rockShelf = lakeBowl(0, 0, h0, q0)
+    }
+    const pad = smoothstep((od - 3.2) / 6)
+    y = lerp(rockShelf, carved, pad)
   }
-  const pad = smoothstep((od - 3.2) / 6)
-  return lerp(rockShelf, carved, pad)
+  // The bowl's bank reaches the finish apron and was cutting the graded pit
+  // back into a slope, so the tents sat above the mesh. Hold the pad and its
+  // blend, then let the hillside fall toward the lake over the next run.
+  const pit = paddockInside(x, z)
+  const hold = PADDOCK_BLEND + 24
+  if (pit > -hold) {
+    const keep = pit >= -PADDOCK_BLEND ? 1 : 1 - smoothstep((-pit - PADDOCK_BLEND) / 24)
+    y = lerp(y, h, keep)
+  }
+  return y
 }
 
 // Lot pads from neighbourhood.js. The nearest lot wins, so two pads never stack.
@@ -1456,40 +1468,10 @@ export function groundGrid() {
   let v = 0
   for (let n = 0; n < used.length; n++) if (used[n]) remap[n] = v++
 
-  const positions = new Float32Array(v * 3)
-  const colors = new Float32Array(v * 3)
-  const layers = new Float32Array(v * 4)
-  const uvs = new Float32Array(v * 2)
-  const road = new Float32Array(v * 4)
-  for (let j = 0; j <= rows; j++) {
-    for (let i = 0; i <= cols; i++) {
-      const dst = remap[j * stride + i]
-      if (dst < 0) continue
-      const x = x0 + i * spacing
-      const z = z0 + j * spacing
-      const q = closest(x, z)
-      const y = heightFrom(x, z, q)
-      positions[dst * 3] = x
-      positions[dst * 3 + 1] = y
-      positions[dst * 3 + 2] = z
-      const col = groundTint(x, z, y)
-      colors[dst * 3] = col[0]
-      colors[dst * 3 + 1] = col[1]
-      colors[dst * 3 + 2] = col[2]
-      layers.set(groundLayers(x, z, q, y), dst * 4)
-      uvs[dst * 2] = x
-      uvs[dst * 2 + 1] = z
-      const [end, edge] = paveInside(q)
-      const tile = 2 * PAVE_HALF
-      road.set([0.5 + q.lateral / tile, fromFinish(q) / tile, end, edge], dst * 4)
-    }
-  }
-
   const at = (i, j) => remap[j * stride + i]
-  const indices = new Uint32Array(rows * cols * 6)
-  let t = 0
-  const ring = []
-  const collect = (i0, j0, i1, j1, di, dj) => {
+  const rings = []
+  let extra = 0
+  const collect = (ring, i0, j0, i1, j1, di, dj) => {
     let i = i0
     let j = j0
     while (i !== i1 || j !== j1) {
@@ -1503,16 +1485,80 @@ export function groundGrid() {
     const i = quads[q]
     const j = quads[q + 1]
     const s = quads[q + 2]
-    ring.length = 0
-    collect(i, j, i, j + s, 0, 1)
-    collect(i, j + s, i + s, j + s, 1, 0)
-    collect(i + s, j + s, i + s, j, 0, -1)
-    collect(i + s, j, i, j, -1, 0)
-    const a = ring[0]
-    for (let k = 1; k < ring.length - 1; k++) {
-      indices[t++] = a
-      indices[t++] = ring[k]
-      indices[t++] = ring[k + 1]
+    const ring = []
+    collect(ring, i, j, i, j + s, 0, 1)
+    collect(ring, i, j + s, i + s, j + s, 1, 0)
+    collect(ring, i + s, j + s, i + s, j, 0, -1)
+    collect(ring, i + s, j, i, j, -1, 0)
+    rings.push(ring)
+    // A corner fan on an edge that finer quads have split is a vertical sliver:
+    // the corner and two edge vertices share one x or one z, so the UV collapses
+    // and the tangent basis streaks the ground. Those quads get an interior vertex.
+    if (ring.length > 4) extra++
+  }
+
+  const count = v + extra
+  const positions = new Float32Array(count * 3)
+  const colors = new Float32Array(count * 3)
+  const layers = new Float32Array(count * 4)
+  const uvs = new Float32Array(count * 2)
+  const road = new Float32Array(count * 4)
+  const paint = (dst, x, z) => {
+    const q = closest(x, z)
+    const y = heightFrom(x, z, q)
+    positions[dst * 3] = x
+    positions[dst * 3 + 1] = y
+    positions[dst * 3 + 2] = z
+    const col = groundTint(x, z, y)
+    colors[dst * 3] = col[0]
+    colors[dst * 3 + 1] = col[1]
+    colors[dst * 3 + 2] = col[2]
+    layers.set(groundLayers(x, z, q, y), dst * 4)
+    uvs[dst * 2] = x
+    uvs[dst * 2 + 1] = z
+    const [end, edge] = paveInside(q)
+    const tile = 2 * PAVE_HALF
+    road.set([0.5 + q.lateral / tile, fromFinish(q) / tile, end, edge], dst * 4)
+  }
+  for (let j = 0; j <= rows; j++) {
+    for (let i = 0; i <= cols; i++) {
+      const dst = remap[j * stride + i]
+      if (dst < 0) continue
+      paint(dst, x0 + i * spacing, z0 + j * spacing)
+    }
+  }
+
+  const centerOf = new Int32Array(rings.length)
+  centerOf.fill(-1)
+  let dst = v
+  for (let r = 0; r < rings.length; r++) {
+    if (rings[r].length <= 4) continue
+    const i = quads[r * 3]
+    const j = quads[r * 3 + 1]
+    const s = quads[r * 3 + 2]
+    paint(dst, x0 + (i + s * 0.5) * spacing, z0 + (j + s * 0.5) * spacing)
+    centerOf[r] = dst++
+  }
+
+  const indices = new Uint32Array(rows * cols * 6)
+  let t = 0
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r]
+    const hub = centerOf[r]
+    if (hub >= 0) {
+      const n = ring.length
+      for (let k = 0; k < n; k++) {
+        indices[t++] = hub
+        indices[t++] = ring[k]
+        indices[t++] = ring[(k + 1) % n]
+      }
+    } else {
+      const a = ring[0]
+      for (let k = 1; k < ring.length - 1; k++) {
+        indices[t++] = a
+        indices[t++] = ring[k]
+        indices[t++] = ring[k + 1]
+      }
     }
   }
   const index = indices.slice(0, t)
@@ -1673,8 +1719,12 @@ const GRASS = {
   roughBias: 0.92,
 }
 const GRASS_WEIGHT = 0.72
-// One ellipse per forest cluster. Empty slots stay at radius 0.
-const FOREST_PATCHES = 40
+// Squared-radius band. 1.5× the old feather, measured in meters, so the edge is 50% softer.
+// Below the first value the grass is solid; plants are kept inside that.
+export const GRASS_FADE = [0.46, 1.13]
+// One ellipse per foliage stand or yard. Empty slots stay at radius 0.
+// A negative along-radius is a yard: grass covers the sand pad, not only desert and dirt.
+const FOREST_PATCHES = 96
 const forestSpots = Array.from({ length: FOREST_PATCHES }, () => new THREE.Vector4())
 const forestAxes = Array.from({ length: FOREST_PATCHES }, () => new THREE.Vector4())
 const forestSpotNodes = uniformArray(forestSpots, 'vec4')
@@ -1708,16 +1758,19 @@ function roadGravelMask(x, z) {
   return smoothstep((sec - a) / (b - a))
 }
 
-// 1 inside a forest ellipse, falling off across the outer half. Matches forestCover.
-function forestGrassMask(x, z) {
+// 1 inside a foliage or yard ellipse, falling off across the outer half. Matches forestCover.
+// Yards (negative along-radius) paint sand too. Other stands stay on desert and dirt.
+function forestGrassMask(x, z, soil) {
   let cover = 0
   for (const p of forestList) {
+    const a = Math.abs(p.a)
+    if (a < 0.5) continue
     const dx = x - p.x
     const dz = z - p.z
     const along = dx * p.fx + dz * p.fz
     const across = dx * p.lx + dz * p.lz
-    const d = (along / p.a) ** 2 + (across / p.b) ** 2
-    const m = 1 - smoothstep((d - 0.55) / 0.45)
+    const d = (along / a) ** 2 + (across / p.b) ** 2
+    const m = (1 - smoothstep((d - GRASS_FADE[0]) / (GRASS_FADE[1] - GRASS_FADE[0]))) * (p.a < 0 ? 1 : soil)
     if (m > cover) cover = m
   }
   return cover
@@ -1779,7 +1832,7 @@ export function groundColorAt(x, z, out = [0, 0, 0]) {
   const [end, edge] = paveInside(q)
   const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
   const gravelAmt = worldGravelMask(x, z) * (w[0] + w[1]) * (1 - paved) * 0.28
-  const grassAmt = forestGrassMask(x, z) * (w[0] + w[1]) * (1 - paved) * 0.34
+  const grassAmt = forestGrassMask(x, z, w[0] + w[1]) * (1 - paved) * 0.34
   for (let c = 0; c < 3; c++) {
     out[c] = lerp(out[c], GRAVEL.avg[c] * GRAVEL.tint[c] * tint[c] * variation, gravelAmt)
     out[c] = lerp(out[c], GRASS.avg[c] * GRASS.tint[c] * tint[c] * variation, grassAmt)
@@ -1829,10 +1882,10 @@ function samplePacked(world, spec, luma) {
 
 // Same deep height cutoff as the layer blend. The patch opens a region; the grain
 // frays the mix so stones and the ground underneath trade off instead of a hard edge.
-function fray(patch, over, under) {
+function fray(patch, over, under, soften = 0.35) {
   const a = patch.add(over)
   const b = float(1).sub(patch).add(under)
-  const cut = max(a, b).sub(0.35)
+  const cut = max(a, b).sub(soften)
   const g = max(a.sub(cut), 0)
   const o = max(b.sub(cut), 0)
   return g.div(g.add(o))
@@ -1848,8 +1901,9 @@ function roadGravelPatch(world, lobes) {
   return smoothstepNode(ROAD_GRAVEL_EDGE[0], ROAD_GRAVEL_EDGE[1], sec.add(lobes.mul(0.12)))
 }
 
-// Same falloff as forestGrassMask. Radius 0 slots (no cluster) stay clear.
-const forestCover = Fn(([world]) => {
+// Same falloff as forestGrassMask. Radius 0 slots stay clear. A negative along-radius
+// is a yard, so the patch is not limited to the desert and dirt weights.
+const forestCover = Fn(([world, soil]) => {
   const cover = float(0).toVar()
   Loop(FOREST_PATCHES, ({ i }) => {
     const spot = forestSpotNodes.element(i)
@@ -1858,11 +1912,12 @@ const forestCover = Fn(([world]) => {
     const dz = world.y.sub(spot.y)
     const along = dx.mul(axis.x).add(dz.mul(axis.y))
     const across = dx.mul(axis.z).add(dz.mul(axis.w))
-    const a = max(spot.z, 1e-3)
+    const a = max(abs(spot.z), 1e-3)
     const b = max(spot.w, 1e-3)
     const d = along.div(a).mul(along.div(a)).add(across.div(b).mul(across.div(b)))
-    const falloff = float(1).sub(smoothstepNode(0.55, 1, d))
-    cover.assign(max(cover, spot.z.greaterThan(0.5).select(falloff, float(0))))
+    const falloff = float(1).sub(smoothstepNode(GRASS_FADE[0], GRASS_FADE[1], d))
+    const gain = spot.z.lessThan(0).select(float(1), soil)
+    cover.assign(max(cover, abs(spot.z).greaterThan(0.5).select(falloff.mul(gain), float(0))))
   })
   return cover
 })
@@ -1933,9 +1988,10 @@ function groundMaterial() {
     blend('height'),
   )
   const grassAmt = fray(
-    forestCover(world).mul(soil).mul(float(1).sub(paved)).mul(GRASS_WEIGHT),
+    forestCover(world, soil).mul(float(1).sub(paved)).mul(GRASS_WEIGHT),
     grass.height,
     blend('height'),
+    0.525,
   )
   const roadAmt = fray(
     roadGravelPatch(world, lobes).mul(paved).mul(ROAD_GRAVEL_WEIGHT),

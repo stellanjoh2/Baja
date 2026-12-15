@@ -5,15 +5,15 @@ import { GATES, groundColorAt, onPavement, terrainHeight, WATER_LEVEL } from './
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
 const POOL = 4500
 const WIND = { x: 0.7, z: 0.35 }
-const WIND_URL = '/sounds/desert-wind.wav'
-const NITRO_URL = '/sounds/nitro.mp3'
-const START_URL = '/sounds/v8-engine-start.wav'
-const MUSIC_URL = '/sounds/soundtrack.mp3'
-const LAND_URL = '/sounds/landing.wav'
-const BUMP_URLS = ['/sounds/car-bump-1.wav', '/sounds/car-bump-2.wav']
-const ENGINE_URL = '/sounds/engine-run.wav'
-const GRAVEL_URL = '/sounds/gravel.wav'
-const REV_URLS = [1, 2, 3, 4, 5].map((i) => `/sounds/engine-rev-${i}.wav`)
+const WIND_URL = '/sounds/desert-wind.opus'
+const NITRO_URL = '/sounds/nitro.opus'
+const START_URL = '/sounds/v8-engine-start.opus'
+const MUSIC_URL = '/sounds/soundtrack.opus'
+const LAND_URL = '/sounds/landing.opus'
+const BUMP_URLS = ['/sounds/car-bump-1.opus', '/sounds/car-bump-2.opus']
+const ENGINE_URL = '/sounds/engine-run.opus'
+const GRAVEL_URL = '/sounds/gravel.opus'
+const REV_URLS = [1, 2, 3, 4, 5].map((i) => `/sounds/engine-rev-${i}.opus`)
 // Cruise was lost under the wind. Idle stays small; driving is the loud part.
 const REV_LEVEL = 2.6
 const ENGINE_NEAR = 22
@@ -22,7 +22,7 @@ const ENGINE_HEAR = 155
 const RIVAL_ENGINE = 0.62
 // Peaks near full scale. Full dirt pace stays under the engine.
 const GRAVEL_LEVEL = 1.05
-const START_CROWD_URL = '/sounds/735058__kevp888__240414_191448_it_supporters_during_basketball_game_in_florence.wav'
+const START_CROWD_URL = '/sounds/735058__kevp888__240414_191448_it_supporters_during_basketball_game_in_florence.opus'
 // The wind take peaks around -39 dBFS, so this is mostly makeup. It stays a bed under the song.
 const WIND_LEVEL = 0.55 * 10 ** (22 / 20)
 const NITRO_LEVEL = 0.9
@@ -32,7 +32,7 @@ const NITRO_NEAR = 16
 const NITRO_HEAR = 90
 // Straight to the output, in front of the 0.2 master bus, so the crank reads over crowd and heli.
 const START_LEVEL = 0.55
-// The take is a long idle. Hold through the open, then fade so the live engine can take over.
+// First 20s of the long idle take. Hold plus fade has to stay inside that.
 const START_HOLD = 10
 const START_FADE = 3
 // Loud parts of the song land about 6 dB under one car on the gas.
@@ -44,7 +44,7 @@ const BUMP_NEAR = 12
 const BUMP_HEAR = 70
 // Overrun pops: the first crack from the homemade gunshot take.
 // That take is clipped, so this gain keeps a pop under the engine. Gone past HEAR.
-const POP_URL = '/sounds/exhaust-pop.wav'
+const POP_URL = '/sounds/exhaust-pop.opus'
 const CRACKLE_LEVEL = 0.84
 const CRACKLE_NEAR = 16
 const CRACKLE_HEAR = 78
@@ -199,6 +199,8 @@ export function createJuice(scene) {
     })
     .catch(() => {})
 
+  const tip = new THREE.Vector3()
+
   function spawn(color, x, y, z, vx, vy, vz, max, size0, size1, peak, drag = 2.4) {
     const slot = cursor
     const m = motes[slot]
@@ -222,6 +224,114 @@ export function createJuice(scene) {
     tints[slot * 3] = color[0] * light[0]
     tints[slot * 3 + 1] = color[1] * light[1]
     tints[slot * 3 + 2] = color[2] * light[2]
+  }
+
+  // Soot needs its own sprites. Dust stays partly see-through, so a black puff
+  // there just disappears into the sand. These have a solid dark core.
+  const SMOKE_N = 64
+  const smokeOff = new Float32Array(SMOKE_N * 3)
+  const smokeSize = new Float32Array(SMOKE_N)
+  const smokeAlpha = new Float32Array(SMOKE_N)
+  const smokeSpin = new Float32Array(SMOKE_N)
+  const smokeShade = new Float32Array(SMOKE_N)
+  const smokeMotes = []
+  for (let i = 0; i < SMOKE_N; i++) {
+    smokeOff[i * 3 + 1] = -999
+    smokeMotes.push({ x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size0: 0, size1: 0, spin: 0, spinRate: 0 })
+  }
+  let smokeCursor = 0
+  const smokeOffAttr = new THREE.InstancedBufferAttribute(smokeOff, 3)
+  const smokeSizeAttr = new THREE.InstancedBufferAttribute(smokeSize, 1)
+  const smokeAlphaAttr = new THREE.InstancedBufferAttribute(smokeAlpha, 1)
+  const smokeSpinAttr = new THREE.InstancedBufferAttribute(smokeSpin, 1)
+  const smokeShadeAttr = new THREE.InstancedBufferAttribute(smokeShade, 1)
+  const smokeMat = new THREE.SpriteNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+  })
+  smokeMat.positionNode = instancedDynamicBufferAttribute(smokeOffAttr)
+  smokeMat.scaleNode = instancedDynamicBufferAttribute(smokeSizeAttr)
+  smokeMat.rotationNode = instancedDynamicBufferAttribute(smokeSpinAttr)
+  const smokeShadeN = instancedDynamicBufferAttribute(smokeShadeAttr)
+  const smokeUv = uv().sub(0.5)
+  const smokeDist = smokeUv.length()
+  const smokeRadial = float(1).sub(smoothstep(float(0), float(0.5), smokeDist))
+  const smokeLumps = mx_noise_float(vec3(smokeUv.mul(3.2), smokeShadeN.mul(23))).mul(0.5).add(0.5)
+  const smokeCore = float(1).sub(smoothstep(float(0.06), float(0.42), smokeDist))
+  smokeMat.colorNode = vec3(0.12, 0.11, 0.1)
+  smokeMat.opacityNode = smokeRadial.mul(mix(float(0.45), float(0.8), smokeLumps)).add(smokeCore.mul(0.9)).mul(instancedDynamicBufferAttribute(smokeAlphaAttr)).clamp(0, 1)
+  const smokeSprite = new THREE.Sprite(smokeMat)
+  smokeSprite.count = SMOKE_N
+  smokeSprite.frustumCulled = false
+  smokeSprite.renderOrder = 3
+  scene.add(smokeSprite)
+
+  function spawnSmoke(x, y, z, vx, vy, vz, max, size0, size1) {
+    const slot = smokeCursor
+    smokeCursor = (smokeCursor + 1) % SMOKE_N
+    const m = smokeMotes[slot]
+    m.x = x
+    m.y = y
+    m.z = z
+    m.vx = vx
+    m.vy = vy
+    m.vz = vz
+    m.life = max
+    m.max = max
+    m.size0 = size0
+    m.size1 = size1
+    m.spin = Math.random() * Math.PI * 2
+    m.spinRate = rand(-0.8, 0.8)
+    smokeShade[slot] = Math.random()
+  }
+
+  function updateSmoke(step) {
+    let dirty = false
+    for (let i = 0; i < SMOKE_N; i++) {
+      const m = smokeMotes[i]
+      const p = i * 3
+      if (m.life <= 0) {
+        if (smokeSize[i] !== 0) {
+          smokeOff[p + 1] = -999
+          smokeSize[i] = 0
+          smokeAlpha[i] = 0
+          dirty = true
+        }
+        continue
+      }
+      dirty = true
+      m.life -= step
+      if (m.life <= 0) {
+        m.life = 0
+        continue
+      }
+      const drag = Math.exp(-1.1 * step)
+      m.vx = (m.vx - WIND.x) * drag + WIND.x
+      m.vz = (m.vz - WIND.z) * drag + WIND.z
+      m.vy = m.vy * drag - 0.55 * step
+      m.x += m.vx * step
+      m.y += m.vy * step
+      m.z += m.vz * step
+      m.spin += m.spinRate * step
+      const age = 1 - m.life / m.max
+      const fadeIn = clamp(age / 0.05, 0, 1)
+      const fadeOut = (1 - age) * (1 - age)
+      const grow = 1 - (1 - age) * (1 - age) * (1 - age)
+      smokeOff[p] = m.x
+      smokeOff[p + 1] = m.y + grow * m.size1 * 0.12
+      smokeOff[p + 2] = m.z
+      smokeSize[i] = m.size0 + (m.size1 - m.size0) * grow
+      smokeAlpha[i] = fadeIn * fadeOut
+      smokeSpin[i] = m.spin
+    }
+    if (!dirty) return
+    smokeOffAttr.needsUpdate = true
+    smokeSizeAttr.needsUpdate = true
+    smokeAlphaAttr.needsUpdate = true
+    smokeSpinAttr.needsUpdate = true
+    smokeShadeAttr.needsUpdate = true
   }
 
   function tireDust(step, sample, emit) {
@@ -334,6 +444,7 @@ export function createJuice(scene) {
     spinAttr.needsUpdate = true
     shadeAttr.needsUpdate = true
     tintAttr.needsUpdate = true
+    updateSmoke(step)
   }
 
   function count() {
@@ -977,15 +1088,15 @@ export function createJuice(scene) {
     const step = clamp(dt || 0, 0, 0.05)
     const gas = car.paused ? 0 : clamp(car.throttle ?? 0, 0, 1)
     if (voice.load == null) voice.load = gas
-    // The pedal leads. It climbs into the driving note, then falls back to idle.
+    // The pedal opens the note. Road speed keeps lifting it, so a fast cruise sits above idle.
     const rising = gas > voice.load
     const tau = rising ? 0.09 : 0.28
     voice.load += (gas - voice.load) * (1 - Math.exp(-step / tau))
     const load = voice.load
     const drive = clamp(Math.abs(car.speed) / 36, 0, 1)
     const gasBoost = !muted && !car.paused && car.gainScale > 0.04 && car.nitro > 0.45 && car.throttle > 0.25
-    const rate = clamp((0.76 + load * 0.34 + drive * 0.08) * voice.detune, 0.72, 1.22)
-    const cutoff = 680 + load * 4600 + drive * 700
+    const rate = clamp((0.76 + load * 0.34 + drive * 0.52) * voice.detune, 0.72, 1.68)
+    const cutoff = 680 + load * 4600 + drive * 1800
     let level = (2.2 + load * 4.05 + drive * 0.9) * car.gainScale
     if (car.airborne) level *= 0.75
     if (gasBoost) level *= 0.32
@@ -1246,6 +1357,38 @@ export function createJuice(scene) {
           rand(0.4, 0.7),
           1.05,
         )
+      }
+    },
+    // Soot from a throttle tip-in. amount is 1 on the press and falls off.
+    // Call before update(), which moves every mote.
+    exhaust(dt, pipes, emit, amount, velocity, heading) {
+      const step = clamp(dt, 0, 0.05)
+      if (step <= 0 || amount <= 0) return
+      const rate = 34 * amount
+      const hx = heading.x
+      const hy = heading.y
+      const hz = heading.z
+      for (let i = 0; i < pipes.length; i++) {
+        emit[i] += rate * step
+        let n = 0
+        while (emit[i] >= 1 && n < 3) {
+          emit[i] -= 1
+          n++
+          pipes[i].getWorldPosition(tip)
+          const kick = rand(2.2, 3.8)
+          const side = rand(-0.25, 0.25)
+          spawnSmoke(
+            tip.x - hx * 0.5 + rand(-0.05, 0.05),
+            tip.y + 0.15 + rand(0, 0.06),
+            tip.z - hz * 0.5 + rand(-0.05, 0.05),
+            velocity.x - hx * kick + hz * side,
+            velocity.y - hy * kick + rand(1.4, 2.4),
+            velocity.z - hz * kick - hx * side,
+            rand(0.7, 1.05),
+            rand(0.42, 0.68),
+            rand(1.13, 1.8),
+          )
+        }
       }
     },
     // Dust from another truck. Call before update(), which moves every mote.
