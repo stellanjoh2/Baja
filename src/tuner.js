@@ -59,7 +59,6 @@ const SECTIONS = [
     ['vignette', 'Vignette', 0, 1, 0.01],
     ['vignetteInner', 'Vignette inner', 0, 1, 0.01],
     ['vignetteOuter', 'Vignette outer', 0.05, 1.2, 0.01],
-    ['grain', 'Grain', 0, 1, 0.01],
     ['aberration', 'Chromatic aberration', 0, 1, 0.01],
     ['aberrationScale', 'Aberration scale', 0, 2, 0.01],
     ['lensDirt', 'Dirt strength', 0, 4, 0.01],

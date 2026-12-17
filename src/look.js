@@ -35,7 +35,6 @@ export const LOOK = {
   vignette: 0.63,
   vignetteInner: 0.58,
   vignetteOuter: 1.08,
-  grain: 0,
   aberration: 0.36,
   aberrationScale: 0.05,
   carBrightness: 0.73,

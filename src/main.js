@@ -534,6 +534,8 @@ async function main() {
   const tuner = createTuner(applyLook)
   applyLook(tuner.settings)
   grade = createLook(renderer, scene, camera, tuner.settings)
+  // Dev only: lets profiling tools read renderer.info and walk the scene. Stripped from builds.
+  if (import.meta.env.DEV) globalThis.__baja = { renderer, scene, camera, world, grade }
   buildWorld(world, scene, RAPIER)
   addPaddock(world, scene, RAPIER)
   addVillas(world, scene, RAPIER)

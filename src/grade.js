@@ -1,7 +1,6 @@
 import { ACESFilmicToneMapping, AgXToneMapping, ClampToEdgeWrapping, LinearToneMapping, NeutralToneMapping, NoColorSpace, ReinhardToneMapping, RenderPipeline, SRGBColorSpace, TextureLoader, Vector3 } from 'three/webgpu'
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
-import { film } from 'three/addons/tsl/display/FilmNode.js'
 import { motionBlur } from 'three/addons/tsl/display/MotionBlur.js'
 import { convertToTexture, dot, float, int, luminance, mix, pass, renderOutput, screenUV, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 
@@ -30,7 +29,6 @@ export function createLook(renderer, scene, camera, settings) {
     vignette: uniform(0),
     vignetteInner: uniform(0.45),
     vignetteOuter: uniform(0.98),
-    grain: uniform(0),
     aberration: uniform(0),
     aberrationScale: uniform(0.25),
     nitro: uniform(0),
@@ -65,23 +63,37 @@ export function createLook(renderer, scene, camera, settings) {
 
   const pipeline = new RenderPipeline(renderer)
   pipeline.outputColorTransform = false
-  let toneMapping = null
+  // Nitro blur and aberration are only in the chain while they do something. Each copies the
+  // frame to a texture and runs another full-screen pass, and at zero strength they still ran
+  // every frame. Each combination is built once and kept, so nitro switching the blur on and
+  // off does not rebuild shaders mid-race.
+  const want = { toneMapping: null, blur: false, aberration: false }
+  const variants = new Map()
+  let current = null
 
-  function build(name) {
-    toneMapping = name
+  function chain({ toneMapping: name, blur, aberration }) {
     const mapped = renderOutput(vec4(graded, lit.a), TONE_MAPPINGS[name] ?? ACESFilmicToneMapping, SRGBColorSpace)
     const edge = smoothstep(u.vignetteInner, u.vignetteOuter, uv().sub(0.5).length())
-    const framed = vec4(mapped.rgb.mul(float(1).sub(edge.mul(u.vignette))), mapped.a)
-    const grained = film(framed, u.grain)
+    let out = vec4(mapped.rgb.mul(float(1).sub(edge.mul(u.vignette))), mapped.a)
     // Radial screen-space streaks from center — fake velocity, no MRT needed.
-    const velocity = uv().sub(0.5).mul(u.nitro.mul(0.08))
-    const blurred = motionBlur(convertToTexture(grained), velocity, int(10))
-    pipeline.outputNode = chromaticAberration(blurred, u.aberration, vec2(0.5, 0.5), u.aberrationScale)
+    if (blur) out = motionBlur(convertToTexture(out), uv().sub(0.5).mul(u.nitro.mul(0.08)), int(10))
+    if (aberration) out = chromaticAberration(out, u.aberration, vec2(0.5, 0.5), u.aberrationScale)
+    return out
+  }
+
+  function select() {
+    const key = `${want.toneMapping}|${want.blur}|${want.aberration}`
+    if (key === current) return
+    current = key
+    if (!variants.has(key)) variants.set(key, chain(want))
+    pipeline.outputNode = variants.get(key)
     pipeline.needsUpdate = true
   }
 
   function apply(s) {
-    if (s.toneMapping !== toneMapping) build(s.toneMapping)
+    want.toneMapping = s.toneMapping
+    want.aberration = s.aberration > 0
+    select()
     glow.strength.value = s.bloomStrength
     glow.radius.value = s.bloomRadius
     glow.threshold.value = s.bloomThreshold
@@ -94,7 +106,6 @@ export function createLook(renderer, scene, camera, settings) {
     u.vignette.value = s.vignette
     u.vignetteInner.value = s.vignetteInner
     u.vignetteOuter.value = Math.max(s.vignetteOuter, s.vignetteInner + 0.001)
-    u.grain.value = s.grain
     u.aberration.value = s.aberration
     u.aberrationScale.value = s.aberrationScale
     u.lensDirt.value = s.lensDirt
@@ -106,7 +117,16 @@ export function createLook(renderer, scene, camera, settings) {
     apply,
     setNitro(amount) {
       u.nitro.value = amount
+      // Called every frame: only touch the pipeline when the blur actually turns on or off.
+      const blur = amount > 0.001
+      if (blur === want.blur) return
+      want.blur = blur
+      select()
     },
+    // Dev profiling only.
+    pipeline,
+    want,
+    select,
     // smoothstep(0.62, 0.93, dot(view, sun)) — off until aimed well into the sun.
     setSun(direction) {
       if (!direction) {
