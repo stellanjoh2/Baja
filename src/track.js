@@ -2178,7 +2178,9 @@ export function firstTurnRockSpots() {
   const phy = (pb.max.y - pb.min.y) / 2
   const phz = (pb.max.z - pb.min.z) / 2
   const spots = []
-  for (let i = 0; i < 10; i++) {
+  // The first two (t 0.06, 0.072) stood inside the t 0.06 spectator cluster: hidden by
+  // the people and solid, they stopped the truck dead. The row starts past the crowd.
+  for (let i = 2; i < 10; i++) {
     const specT = 0.06 + i * 0.012
     const lateral = ROAD_HALF + 3 + (i % 5) * 0.45
     const scale = 1.05 + (i % 4) * 0.22
