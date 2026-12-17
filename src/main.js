@@ -19,6 +19,7 @@ import { createBeach } from './beach.js'
 import { createRings } from './rings.js'
 import { createPowerLine } from './powerline.js'
 import { createSeagulls } from './seagulls.js'
+import { setSlowmo } from './slowmoAudio.js'
 import { createVistas } from './vistas.js'
 import { createJetskis } from './jetski.js'
 import { createDocks } from './dock.js'
@@ -57,6 +58,20 @@ const REPLAY_CAMS = ['game', 'heli', 'drone', 'crowd', 'fps']
 // C while driving. The first two are the chase rig; the last two replace it.
 const PLAY_CAMS = ['high', 'close', 'fps', 'top']
 let playCam = 0
+// Slow-motion crash cam: CRASH_HITS spectators thrown within CRASH_WINDOW seconds.
+// Afterwards it rests for CRASH_REST seconds of driving. Each crash also leaves a
+// little fatigue that raises the next count; that drains over CRASH_DRAIN.
+const CRASH_HITS = 10
+const CRASH_WINDOW = 1.2
+const CRASH_REST = 10
+const CRASH_DRAIN = 45
+const CRASH_FATIGUE_HITS = 2
+// Ignore crawling bumps — those read as a freeze, not a crash.
+const CRASH_MIN_SPEED = 8
+// Real seconds on the crash cam, and the time scale it holds.
+const CRASH_LENGTH = 3.4
+const CRASH_SCALE = 0.2
+const CRASH_INTO = 0.1
 let paused = false
 let tunerToggledAt = -Infinity
 let unlockPausedAt = -Infinity
@@ -436,7 +451,6 @@ async function main() {
   scene.environment = hdri
   scene.environmentIntensity = LOOK.hdriBrightness * 0.28
   const skyDiffuse = upwardDiffuse(hdri)
-  const water = createWater(scene)
 
   // The ranges sit past the old clip, still short of where the fog hides them.
   const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 900)
@@ -456,6 +470,7 @@ async function main() {
   sun.shadow.camera.bottom = -65
   sun.shadow.bias = -0.0004
   scene.add(sun, sun.target)
+  const water = createWater(scene, sun)
   const SUN_DISTANCE = 65
   const SUN_OFFSET = new THREE.Vector3()
   const sunDir = new THREE.Vector3()
@@ -623,6 +638,7 @@ async function main() {
   }
   hud = createHud()
   function startRace(asAuto = false) {
+    endCrash()
     autoRace = asAuto
     replayCam = 0
     replayCamT = 0
@@ -672,6 +688,7 @@ async function main() {
     setPaused(false)
   })
   function returnToMenu() {
+    endCrash()
     autoRace = false
     race.phase = 'menu'
     cine.armed = false
@@ -911,7 +928,8 @@ async function main() {
     })
     world.step()
     detectBumps(dt)
-    crowd.hit(truckBodies)
+    const struck = crowd.hit(truckBodies)
+    if (struck > 0) noteCrowdHit(struck)
     cones.hit(truckBodies)
     tick(race, dt)
     rivals.settle(dt, aiPhase, playerView, race.raceTime)
@@ -1039,6 +1057,138 @@ async function main() {
     touchingObjects = touchingNow
   }
 
+  const crash = {
+    on: false,
+    placed: false,
+    t: 0,
+    rest: 0,
+    fatigue: 0,
+    hits: [],
+    focus: { n: 0, x: 0, y: 0, z: 0, r: 0 },
+    px: 0, py: 0, pz: 0,
+    angle: 0, spin: 0, radius: 0, rise: 0,
+    lx: 0, ly: 0, lz: 0,
+    fov: 40,
+  }
+
+  function crashNeeded() {
+    return Math.round(CRASH_HITS + crash.fatigue * CRASH_FATIGUE_HITS)
+  }
+
+  function noteCrowdHit(n) {
+    if (crash.on || race.phase === 'countdown') return
+    const v = body.linvel()
+    if (Math.hypot(v.x, v.z) < CRASH_MIN_SPEED) return
+    // Keep counting through the rest period so a plow that spans the cooldown
+    // can fire the moment rest expires, instead of feeling like a missed trigger.
+    crash.hits.push({ t: bumpClock, n })
+    while (crash.hits.length && bumpClock - crash.hits[0].t > CRASH_WINDOW) crash.hits.shift()
+    if (crash.rest > 0) return
+    let total = 0
+    for (const h of crash.hits) total += h.n
+    if (total < crashNeeded()) return
+    crash.on = true
+    crash.placed = false
+    // Start already inside the hold so the first frame is slow, not a full-speed tease.
+    crash.t = CRASH_INTO
+    crash.hits.length = 0
+    crash.fatigue += 1
+    setSlowmo(1)
+  }
+
+  function endCrash() {
+    if (!crash.on) return
+    crash.on = false
+    crash.rest = CRASH_REST
+    crash.hits.length = 0
+    cameraSnap = true
+    setSlowmo(0)
+    document.body.classList.remove('crash-cam')
+  }
+
+  // Snaps into slow motion, holds, then eases back to full speed just before the cut home.
+  function crashScale() {
+    if (!crash.on) return 1
+    const into = smooth01(crash.t / CRASH_INTO)
+    const out = smooth01((CRASH_LENGTH - crash.t) / 0.8)
+    return 1 - (1 - CRASH_SCALE) * Math.min(into, out)
+  }
+
+  // Low and to the road side of the bodies, a little ahead of the truck so they fly at the lens.
+  // The shot orbits the impact in the direction the truck was travelling.
+  function placeCrashCam() {
+    const f = crowd.thrownFocus(crash.focus)
+    const cx = f.n ? f.x : model.position.x
+    const cz = f.n ? f.z : model.position.z
+    let hx = velocity.x
+    let hz = velocity.z
+    let len = Math.hypot(hx, hz)
+    if (len < 1) {
+      hx = forward.x
+      hz = forward.z
+      len = Math.hypot(hx, hz) || 1
+    }
+    hx /= len
+    hz /= len
+    const road = nearestOnTrack(cx, cz)
+    let sx
+    let sz
+    if (road.dist > 2.5) {
+      const away = Math.sign(road.lateral) || 1
+      sx = -road.fz * away
+      sz = road.fx * away
+    } else {
+      const flip = Math.random() < 0.5 ? 1 : -1
+      sx = hz * flip
+      sz = -hx * flip
+    }
+    crash.radius = clamp(7.5 + f.r * 0.9, 7.5, 15)
+    const ox = sx * crash.radius + hx * 4
+    const oz = sz * crash.radius + hz * 4
+    crash.px = cx
+    crash.py = f.n ? f.y : model.position.y + 0.9
+    crash.pz = cz
+    crash.angle = Math.atan2(ox, oz)
+    crash.radius = Math.hypot(ox, oz)
+    crash.rise = 1.4 + Math.random() * 0.8
+    const tangent = Math.cos(crash.angle) * hx - Math.sin(crash.angle) * hz
+    crash.spin = (Math.sign(tangent) || 1) * 0.22
+    crash.lx = (cx + model.position.x) / 2
+    crash.ly = (crash.py + model.position.y + 0.9) / 2
+    crash.lz = (cz + model.position.z) / 2
+    crash.fov = 48
+    crash.placed = true
+  }
+
+  function crashCam(dt) {
+    if (!crash.placed) placeCrashCam()
+    const f = crowd.thrownFocus(crash.focus)
+    const tx = f.n ? f.x * 0.65 + model.position.x * 0.35 : model.position.x
+    const ty = f.n ? f.y * 0.65 + (model.position.y + 0.9) * 0.35 : model.position.y + 0.9
+    const tz = f.n ? f.z * 0.65 + model.position.z * 0.35 : model.position.z
+    const follow = 1 - Math.exp(-0.8 * dt)
+    crash.px += (tx - crash.px) * follow
+    crash.py += (ty - crash.py) * follow
+    crash.pz += (tz - crash.pz) * follow
+    crash.angle += crash.spin * dt
+    crash.radius = Math.max(5.5, crash.radius - 0.5 * dt)
+    const x = crash.px + Math.sin(crash.angle) * crash.radius
+    const z = crash.pz + Math.cos(crash.angle) * crash.radius
+    const y = Math.max(crash.py - 0.6 + crash.rise, terrainHeight(x, z) + 0.9)
+    const aim = 1 - Math.exp(-5 * dt)
+    crash.lx += (tx - crash.lx) * aim
+    crash.ly += (ty - crash.ly) * aim
+    crash.lz += (tz - crash.lz) * aim
+    crash.fov += (36 - crash.fov) * (1 - Math.exp(-0.9 * dt))
+    camera.position.set(x, y, z)
+    look.set(crash.lx, crash.ly, crash.lz)
+    camera.up.set(0, 1, 0)
+    camera.lookAt(look)
+    camera.rotateZ(0.06 * crash.spin / 0.22)
+    camera.fov = crash.fov
+    camera.updateProjectionMatrix()
+  }
+
   // Physics runs at a fixed 60 Hz but the display may not, so visuals blend the
   // last two physics states instead of showing whichever step happened to land.
   const prevPos = new THREE.Vector3()
@@ -1155,8 +1305,21 @@ async function main() {
   function frame(now) {
     const dt = Math.min((now - last) / 1000, 0.05)
     last = now
+    const timeScale = paused ? 0 : crashScale()
+    // World time. Cameras and the HUD stay on the real clock.
+    const simDt = dt * timeScale
     if (!paused) {
-      accumulator += dt
+      if (crash.on) {
+        crash.t += dt
+        setSlowmo((1 - timeScale) / (1 - CRASH_SCALE))
+        if (crash.t >= CRASH_LENGTH) endCrash()
+      } else {
+        crash.rest = Math.max(0, crash.rest - simDt)
+        crash.fatigue = Math.max(0, crash.fatigue - simDt / CRASH_DRAIN)
+      }
+    }
+    if (!paused) {
+      accumulator += simDt
       let steps = 0
       while (accumulator >= 1 / 60 && steps < 4) {
         captureState(prevPos, prevQuat, prevVel)
@@ -1164,7 +1327,9 @@ async function main() {
           latestInput = simulate(1 / 60)
         } catch (error) {
           hud.setStatus(error.message || String(error))
-          return
+          endCrash()
+          accumulator = 0
+          break
         }
         accumulator -= 1 / 60
         steps++
@@ -1177,18 +1342,18 @@ async function main() {
     cones.sync()
     const alpha = clamp(accumulator * 60, 0, 1)
     syncVisuals(appliedSteer, alpha)
-    rivals.sync(alpha, paused ? 0 : dt, juice)
-    crowd.update(paused ? 0 : dt, model.position.x, model.position.z, paused || hud.isMuted())
-    beach.update(paused ? 0 : dt)
-    rings.update(paused ? 0 : dt)
+    rivals.sync(alpha, simDt, juice)
+    crowd.update(simDt, model.position.x, model.position.z, paused || hud.isMuted())
+    beach.update(simDt)
+    rings.update(simDt)
     forward.set(0, 0, 1).applyQuaternion(model.quaternion)
-    nitroVisual = truck.flame.update(!paused && nitro.active, dt, paused ? null : {
+    nitroVisual = truck.flame.update(!paused && nitro.active, paused ? dt : simDt, paused ? null : {
       throttle: latestInput.throttle,
       speed: Math.max(0, forward.dot(velocity)),
     })
     if (truck.flame.bang) juice.crackle(model.position.x, model.position.z, truck.flame.bang, truck.flame.tip)
     if (truck.flame.soot > 0) {
-      juice.exhaust(dt, truck.flame.pipes, truck.flame.sootEmit, truck.flame.soot, velocity, forward)
+      juice.exhaust(simDt, truck.flame.pipes, truck.flame.sootEmit, truck.flame.soot, velocity, forward)
     }
     truck.lamps.update(vehicle.braking, vehicle.reversing, dt)
     const kmh = Math.abs(forward.dot(velocity)) * 3.6
@@ -1205,11 +1370,11 @@ async function main() {
       contact.paved = onPavement(contact.x, contact.y, contact.z)
       groundColorAt(contact.x, contact.z, contact.color)
     })
-    juice.rotorWash(paused ? 0 : dt, heli)
+    juice.rotorWash(simDt, heli)
     camera.getWorldDirection(hearDir)
     const replayHear = autoRace && !placeMode && !document.body.classList.contains('hud-free')
       && (race.phase === 'racing' || race.phase === 'finished')
-    juice.update(dt, {
+    juice.update(paused ? dt : simDt, {
       paused,
       wheels: tireContacts,
       velocity,
@@ -1260,15 +1425,15 @@ async function main() {
         }
         pack = { x: px / n, y: py / n, z: pz / n }
       }
-      balloons.update(paused ? 0 : dt)
-      jetskis.update(paused ? 0 : dt)
-      seagulls.update(paused ? 0 : dt, {
+      balloons.update(simDt)
+      jetskis.update(simDt)
+      seagulls.update(simDt, {
         listenX: camera.position.x,
         listenZ: camera.position.z,
         silent: hud.isMuted(),
       })
-      flag.update(paused ? 0 : dt)
-      heli.update(dt, {
+      flag.update(simDt)
+      heli.update(paused ? dt : simDt, {
         paused,
         silent: hud.isMuted(),
         follow: race.phase === 'racing' || race.phase === 'countdown' || race.phase === 'finished',
@@ -1560,7 +1725,7 @@ async function main() {
       }
     }
 
-    drone.update(dt, {
+    drone.update(paused ? dt : simDt, {
       paused,
       live: (race.phase === 'racing' || race.phase === 'finished') && !counting,
       carX: model.position.x,
@@ -1707,6 +1872,20 @@ async function main() {
     } else {
       spec.on = false
     }
+    // Freecam / placer keep control; everything else yields to the crash shot —
+    // including the start cine and replay cuts, which used to leave you on the
+    // chase cam at 20% speed with no letterbox (reads as a stalled truck).
+    const crashView = crash.on && !placeMode && !hudFree
+    document.body.classList.toggle('crash-cam', crashView && !paused)
+    if (crashView) {
+      if (driverActor) driverActor.visible = true
+      heli.root.visible = true
+      try {
+        crashCam(dt)
+      } catch (error) {
+        hud.setStatus(error.message || String(error))
+      }
+    }
     if (playView !== 'top') topCam.ready = false
 
     // Moving the shadow camera by less than a texel makes every shadow edge crawl.
@@ -1761,7 +1940,7 @@ async function main() {
     if (globalThis.__reflCam) { const c = globalThis.__reflCam; camera.position.set(...c.p); camera.up.set(0, 1, 0); camera.lookAt(...c.l); camera.fov = 50; camera.updateProjectionMatrix() } // TEMP-REFL-DEBUG
     lensFlare.update(dt)
     // Radial blur and the cool tint are the driving lens. Broadcast cuts, freecam, and the start shots stay clean.
-    const playerCam = !placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2
+    const playerCam = !placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2 && !crashView
     grade.setNitro(paused || !playerCam ? 0 : nitroVisual)
     try {
       grade.setSun(sunDir)

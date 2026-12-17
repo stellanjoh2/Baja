@@ -36,6 +36,7 @@
         pointer-events: none;
         font-family: ui-sans-serif, system-ui;
         user-select: none;
+        transition: opacity 0.25s;
       }
       .hud, .hud * { pointer-events: none; }
       .menu, .menu * { pointer-events: auto; }
@@ -198,6 +199,23 @@
       }
       /* Tuner stays available on P so look-dev can run during F3 pause. */
       .hud-free .hud, .hud-free .pause { display: none !important; }
+
+      /* Slow-motion crash cam: the HUD steps aside and bars close in. */
+      .crash-cam .hud { opacity: 0; }
+      body::before, body::after {
+        content: '';
+        position: fixed;
+        left: 0;
+        right: 0;
+        height: 11vh;
+        z-index: 20;
+        background: #000;
+        pointer-events: none;
+        transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+      body::before { top: 0; transform: translateY(-100%); }
+      body::after { bottom: 0; transform: translateY(100%); }
+      .crash-cam::before, .crash-cam::after { transform: translateY(0); }
 
       .wire-hud {
         display: none;

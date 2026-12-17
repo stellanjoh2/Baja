@@ -3,6 +3,7 @@ import { attribute, float, floor, fract, int, ivec2, mix, mod, referenceAttribut
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { foodTruckSpots } from './foodTruck.js'
 import { HEIGHT as TOWER_HEIGHT, SPOT as TOWER } from './lighthouse.js'
+import { outputFor } from './slowmoAudio.js'
 import { terrainHeight, WATER_LEVEL } from './track.js'
 import { SPOT as YACHT, YAW as YACHT_YAW } from './yacht.js'
 
@@ -218,7 +219,7 @@ function createGullAudio(spots) {
       const buffer = await ctx.decodeAudioData(raw.slice(0))
       gain = ctx.createGain()
       gain.gain.value = 0
-      gain.connect(ctx.destination)
+      gain.connect(outputFor(ctx))
       const restMs = buffer.duration * CRY_REST * 1000
       const play = () => {
         if (!gain || !ctx) return

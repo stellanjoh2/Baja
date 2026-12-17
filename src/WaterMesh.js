@@ -36,6 +36,7 @@ import {
   smoothstep,
   uniform,
   reflector,
+  shadow,
   mul,
   mix,
   viewportDepthTexture,
@@ -81,10 +82,19 @@ export class WaterMesh extends Mesh {
     const invDistance = inverseSqrt(dot(worldToEye, worldToEye))
     const eyeDirection = worldToEye.mul(invDistance)
 
+    // Unlit material, so the sun's shadow map is sampled by hand. Registered as the light's own
+    // shadow node so the lit scene and the water share one shadow render.
+    let sunLit = float(1)
+    if (options.shadowLight) {
+      const light = options.shadowLight
+      light.shadow.shadowNode ??= shadow(light)
+      sunLit = light.shadow.shadowNode
+    }
+
     const reflection = reflect(this.sunDirection.negate(), surfaceNormal)
     const direction = max(0.0, dot(eyeDirection, reflection))
-    const specularLight = pow(direction, 100).mul(this.sunColor).mul(2.0)
-    const diffuseLight = max(dot(this.sunDirection, surfaceNormal), 0.0).mul(this.sunColor).mul(0.5)
+    const specularLight = pow(direction, 100).mul(this.sunColor).mul(2.0).mul(sunLit)
+    const diffuseLight = max(dot(this.sunDirection, surfaceNormal), 0.0).mul(this.sunColor).mul(0.5).mul(sunLit)
 
     // Screen-aligned tilt so ripples warp the mirror instead of sliding with world XZ.
     const viewRight = vec2(cameraViewMatrix[0].x, cameraViewMatrix[2].x)

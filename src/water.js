@@ -100,7 +100,7 @@ function createSeabed(scene) {
   scene.add(bed)
 }
 
-export function createWater(scene) {
+export function createWater(scene, sun) {
   createSeabed(scene)
 
   const normals = new THREE.TextureLoader().load('/textures/water/waternormals.jpg')
@@ -136,6 +136,7 @@ export function createWater(scene) {
     reflections: false,
     skyColor: 0x5698a0,
     fog: true,
+    shadowLight: sun,
     shoreMap,
     shoreOrigin: new THREE.Vector2(SHORE_X0, SHORE_Z0),
     shoreSize: new THREE.Vector2((SHORE_COLS - 1) * SHORE_STEP, (SHORE_ROWS - 1) * SHORE_STEP),

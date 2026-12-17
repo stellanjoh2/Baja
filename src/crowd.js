@@ -8,6 +8,7 @@ import { LOTS } from './neighbourhood.js'
 import { BRIDGE_S, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL, WING_END } from './track.js'
 import { paddockCrew } from './paddock.js'
 import { nearPowerLine } from './powerline.js'
+import { outputFor } from './slowmoAudio.js'
 import { yachtGuests } from './yacht.js'
 
 const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
@@ -637,7 +638,7 @@ async function createCheer(clusters) {
         const gain = ctx.createGain()
         gain.gain.value = 0
         source.connect(gain)
-        gain.connect(ctx.destination)
+        gain.connect(outputFor(ctx))
         source.start()
         gains.push(gain)
       }
@@ -677,7 +678,7 @@ async function createCheer(clusters) {
         const gain = ctx.createGain()
         gain.gain.value = OUCH_LEVEL * fade * fade * (0.75 + Math.random() * 0.25)
         source.connect(gain)
-        gain.connect(ctx.destination)
+        gain.connect(outputFor(ctx))
         voices++
         source.onended = () => {
           voices--
@@ -701,7 +702,7 @@ async function createCheer(clusters) {
         const gain = ctx.createGain()
         gain.gain.value = THUMP_LEVEL * fade * fade * (0.85 + Math.random() * 0.15)
         source.connect(gain)
-        gain.connect(ctx.destination)
+        gain.connect(outputFor(ctx))
         thumpVoices++
         source.onended = () => {
           thumpVoices--
@@ -725,7 +726,7 @@ async function createCheer(clusters) {
         const gain = ctx.createGain()
         gain.gain.value = FLASH_LEVEL * fade * fade * (0.6 + Math.random() * 0.4)
         source.connect(gain)
-        gain.connect(ctx.destination)
+        gain.connect(outputFor(ctx))
         clickVoices++
         source.onended = () => {
           clickVoices--
@@ -1103,6 +1104,8 @@ export async function createCrowd(scene) {
   const clusters = []
   const grid = new Map()
   const flying = new Set()
+  // Thrown by the first truck (the player), until they land.
+  const thrown = new Set()
   const truckCenter = new THREE.Vector3()
   const truckInv = new THREE.Quaternion()
   const local = new THREE.Vector3()
@@ -1263,6 +1266,7 @@ export async function createCrowd(scene) {
 
   function land(person) {
     flying.delete(person)
+    thrown.delete(person)
     write(person, person.x, person.y, person.z, person.yaw, 0)
     if (--person.cluster.airborne === 0) person.cluster.mesh.frustumCulled = true
   }
@@ -1518,8 +1522,10 @@ export async function createCrowd(scene) {
       cheer.resume()
     },
     // Truck box against each bystander's box; anyone inside gets thrown.
+    // Returns how many the first truck threw this step.
     hit(trucks) {
       bodies = trucks
+      let struck = 0
       for (const truck of trucks) {
         const t = truck.translation()
         const r = truck.rotation()
@@ -1544,10 +1550,32 @@ export async function createCrowd(scene) {
               launch(person, truckCenter, v, truck)
               cheer.ouch(person.x, person.z)
               cheer.thump(person.x, person.z)
+              if (truck === trucks[0]) {
+                thrown.add(person)
+                struck++
+              }
             }
           }
         }
       }
+      return struck
+    },
+    // Middle and spread of everyone the player has sent flying, for the crash camera.
+    thrownFocus(out) {
+      out.n = 0
+      out.x = out.y = out.z = out.r = 0
+      for (const p of thrown) {
+        out.x += p.px
+        out.y += p.py + HIP * p.scale
+        out.z += p.pz
+        out.n++
+      }
+      if (out.n === 0) return out
+      out.x /= out.n
+      out.y /= out.n
+      out.z /= out.n
+      for (const p of thrown) out.r = Math.max(out.r, Math.hypot(p.px - out.x, p.pz - out.z))
+      return out
     },
     update(dt, x = 0, z = 0, silent = false) {
       time.value += dt

@@ -1,11 +1,21 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { outputFor } from './slowmoAudio.js'
 import { nearStartArch, onPavement, pointAtS, terrainHeight, TRACK_LENGTH } from './track.js'
 
 const MODEL_URL = '/models/low_poly_helicopter.glb'
 const SOUND_URL = '/sounds/heli-loop.opus'
+const MAIN_ROTOR_DISC_URL = '/textures/vfx/Spinning%20Helicopter%20Rotor%20Disc.png'
+const TAIL_ROTOR_DISC_URL = '/textures/vfx/Snurrande%20rotor%20med%20metallnav.png'
 // Raw mesh is ~5 km in FBX units; this lands near a 20 m news ship.
 const SCALE = 0.0038
+// Propeller_2 spans ~4170 units across before SCALE (~15.9 m in world), then +5%.
+const MAIN_ROTOR_SPAN = 4379
+// Tail blades tip-to-tip ~372 units, then +5%, still inside the fenestron rim.
+const TAIL_ROTOR_SPAN = 382
+// Fast enough that the yellow tip arcs read as a continuous blur.
+const MAIN_ROTOR_SPIN = 48
+const TAIL_ROTOR_SPIN = 64
 const HEAR_DIST = 140
 const FULL_DIST = 36
 // Close pass, still under the music.
@@ -92,7 +102,7 @@ function createHeliAudio() {
       gain = ctx.createGain()
       gain.gain.value = 0
       source.connect(gain)
-      gain.connect(ctx.destination)
+      gain.connect(outputFor(ctx))
       source.start()
     } catch (err) {
       try {
@@ -166,20 +176,39 @@ export async function createHelicopter(scene) {
   root.add(visual)
   scene.add(root)
 
-  const mixer = new THREE.AnimationMixer(visual)
-  let rotorAnim = false
-  if (clip) {
-    const rotors = clip.clone()
-    rotors.tracks = clip.tracks.filter((track) => /Propeller/i.test(track.name))
-    if (rotors.tracks.length) {
-      const action = mixer.clipAction(rotors)
-      action.setLoop(THREE.LoopRepeat, Infinity)
-      action.play()
-      rotorAnim = true
-    }
-  }
+  // Disc textures replace both prop clips; we spin the hubs ourselves.
   const mainRotor = visual.getObjectByName('Propeller_2')
   const tailRotor = visual.getObjectByName('Propeller')
+  const loader = new THREE.TextureLoader()
+  function loadDiscMap(url) {
+    const map = loader.load(url)
+    map.colorSpace = THREE.SRGBColorSpace
+    map.anisotropy = 8
+    return map
+  }
+  function addRotorDisc(hub, name, span, map, layFlat, offset) {
+    if (!hub) return
+    hub.traverse((object) => {
+      if (object.isMesh) object.visible = false
+    })
+    const disc = new THREE.Mesh(
+      new THREE.PlaneGeometry(span, span),
+      new THREE.MeshBasicMaterial({
+        map,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    )
+    disc.name = name
+    if (layFlat) disc.rotation.x = -Math.PI / 2
+    if (offset) disc.position.copy(offset)
+    disc.renderOrder = 2
+    hub.add(disc)
+  }
+  addRotorDisc(mainRotor, 'MainRotorDisc', MAIN_ROTOR_SPAN, loadDiscMap(MAIN_ROTOR_DISC_URL), true)
+  // Propeller blades sit in local XY (parent already yaws 90° into the fin). Center on the tip AABB.
+  addRotorDisc(tailRotor, 'TailRotorDisc', TAIL_ROTOR_SPAN, loadDiscMap(TAIL_ROTOR_DISC_URL), false, new THREE.Vector3(-0.2, 4.61, 4.35))
 
   const audio = createHeliAudio()
   let s = 0
@@ -221,9 +250,9 @@ export async function createHelicopter(scene) {
   }
 
   function spinRotors(dt) {
-    if (rotorAnim) return
-    if (mainRotor) mainRotor.rotateY(dt * 22)
-    if (tailRotor) tailRotor.rotateX(dt * 32)
+    if (mainRotor) mainRotor.rotateY(dt * MAIN_ROTOR_SPIN)
+    // Disc sits in local XY; spin around Z so it stays flush with the fenestron.
+    if (tailRotor) tailRotor.rotateZ(dt * TAIL_ROTOR_SPIN)
   }
 
   function lowPassAmount(t) {
@@ -390,7 +419,6 @@ export async function createHelicopter(scene) {
     update(dt, sample) {
       const step = sample.paused ? 0 : clamp(dt, 0, 0.05)
       clock += step
-      mixer.update(step)
 
       const cineShot = sample.cineShot || 0
 

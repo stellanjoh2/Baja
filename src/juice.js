@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { float, instancedDynamicBufferAttribute, mix, mx_noise_float, smoothstep, uv, vec3 } from 'three/tsl'
 import { GATES, groundColorAt, onPavement, terrainHeight, WATER_LEVEL } from './track.js'
+import { outputFor } from './slowmoAudio.js'
 
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
 const POOL = 4500
@@ -462,7 +463,7 @@ export function createJuice(scene) {
     limiter.attack.value = 0.003
     limiter.release.value = 0.15
     master.connect(limiter)
-    limiter.connect(context.destination)
+    limiter.connect(outputFor(context))
     const noise = context.createBuffer(1, context.sampleRate, context.sampleRate)
     const data = noise.getChannelData(0)
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
@@ -748,7 +749,7 @@ export function createJuice(scene) {
       gain.gain.linearRampToValueAtTime(START_LEVEL, now + START_HOLD)
       gain.gain.linearRampToValueAtTime(0, now + START_HOLD + START_FADE)
       source.connect(gain)
-      gain.connect(ctx.destination)
+      gain.connect(outputFor(ctx))
       source.start()
       startStopAt = now + START_HOLD + START_FADE
       source.onended = () => {
