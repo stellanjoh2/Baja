@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { dot, float, texture, uniform, vec3 } from 'three/tsl'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { SUSPENSION } from './vehicle.js'
 
 export const CORNERS = ['FL', 'FR', 'RL', 'RR']
@@ -109,7 +110,7 @@ export function rigTruck(model) {
     return { x: spec.rest.x, y: spec.rest.y, z: spec.rest.z, radius: spec.radius, front: spec.front }
   })
   const steeringWheel = chassis.getObjectByName('SteeringWheel')
-  return {
+  const rig = {
     model,
     chassis,
     wheels,
@@ -118,6 +119,67 @@ export function rigTruck(model) {
     lamps: createLamps(model),
     steeringWheel,
     steeringRest: steeringWheel ? steeringWheel.quaternion.clone() : null,
+  }
+  // Last: the flame, lamps and wheel radius above all look parts up by name first.
+  mergeStaticParts(chassis, wheels, steeringWheel)
+  return rig
+}
+
+// The truck GLB is ~280 separate meshes, each its own draw in the main and shadow passes.
+// Everything that never moves relative to the chassis is baked into one mesh per material
+// (19 for the stock truck). Hubs, wheels, shocks, suspension arms and the steering wheel
+// stay separate because poseWheels moves them. Lamp materials are per truck, so they keep
+// lighting on their own after the merge.
+function mergeStaticParts(chassis, wheels, steeringWheel) {
+  const moving = new Set()
+  const keep = (object) => object?.traverse((o) => moving.add(o))
+  for (const spec of Object.values(wheels)) {
+    keep(spec.hub)
+    keep(spec.wheel)
+    keep(spec.shock)
+    for (const arm of spec.arms) keep(arm.object)
+  }
+  keep(steeringWheel)
+
+  chassis.updateMatrixWorld(true)
+  const toChassis = chassis.matrixWorld.clone().invert()
+  const groups = new Map()
+  const merged = []
+  chassis.traverse((o) => {
+    if (o === chassis || !o.isMesh || o.isSkinnedMesh || moving.has(o) || Array.isArray(o.material)) return
+    const geometry = o.geometry.index ? o.geometry.clone() : o.geometry.toNonIndexed()
+    const matrix = toChassis.clone().multiply(o.matrixWorld)
+    geometry.applyMatrix4(matrix)
+    // Mirrored parts (negative scale) come out inside out once baked: flip their winding back.
+    if (matrix.determinant() < 0 && geometry.index) {
+      const idx = geometry.index.array
+      for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]]
+    }
+    for (const name of Object.keys(geometry.attributes)) {
+      if (!['position', 'normal', 'uv'].includes(name)) geometry.deleteAttribute(name)
+    }
+    const key = o.material
+    if (!groups.has(key)) groups.set(key, { geometries: [], castShadow: false, receiveShadow: false })
+    const group = groups.get(key)
+    group.geometries.push(geometry)
+    group.castShadow ||= o.castShadow
+    group.receiveShadow ||= o.receiveShadow
+    merged.push(o)
+  })
+
+  const layouts = new Set([...groups.values()].flatMap((g) => g.geometries.map((geo) => Object.keys(geo.attributes).sort().join())))
+  if (layouts.size > 1) {
+    console.warn('mergeStaticParts: truck parts have different vertex layouts, leaving them unmerged', [...layouts])
+    return
+  }
+
+  for (const o of merged) o.removeFromParent()
+  for (const [material, group] of groups) {
+    const mesh = new THREE.Mesh(mergeGeometries(group.geometries, false), material)
+    mesh.name = `Static_${material.name || 'unnamed'}`
+    mesh.castShadow = group.castShadow
+    mesh.receiveShadow = group.receiveShadow
+    chassis.add(mesh)
   }
 }
 
