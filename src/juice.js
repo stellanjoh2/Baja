@@ -168,12 +168,6 @@ export function createJuice(scene) {
       })
       .catch(() => {})
   })
-  fetch(WIND_URL)
-    .then((res) => res.arrayBuffer())
-    .then((data) => {
-      windRaw = data
-    })
-    .catch(() => {})
   fetch(NITRO_URL)
     .then((res) => res.arrayBuffer())
     .then((data) => {
@@ -193,12 +187,25 @@ export function createJuice(scene) {
       startCrowdRaw = data
     })
     .catch(() => {})
-  fetch(MUSIC_URL)
-    .then((res) => res.arrayBuffer())
-    .then((data) => {
-      musicRaw = data
-    })
-    .catch(() => {})
+  // The wind bed and the song are the biggest sounds and neither plays before the first input,
+  // so they wait until the world is built instead of competing with the models for bandwidth.
+  let bedsRequested = false
+  function loadBeds() {
+    if (bedsRequested) return
+    bedsRequested = true
+    fetch(WIND_URL)
+      .then((res) => res.arrayBuffer())
+      .then((data) => {
+        windRaw = data
+      })
+      .catch(() => {})
+    fetch(MUSIC_URL)
+      .then((res) => res.arrayBuffer())
+      .then((data) => {
+        musicRaw = data
+      })
+      .catch(() => {})
+  }
 
   const tip = new THREE.Vector3()
 
@@ -1304,6 +1311,7 @@ export function createJuice(scene) {
   }
 
   return {
+    loadBeds,
     resume,
     beep,
     bump,

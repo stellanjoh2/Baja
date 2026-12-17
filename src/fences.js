@@ -119,9 +119,22 @@ export function fenceLayout() {
 }
 
 // For scatter that should keep clear of the fence line.
+let fenceBox = null
+
 export function nearFence(x, z, pad = 0) {
   const r = 0.6 + pad
-  for (const { a, b } of fenceLayout().sections) {
+  const { sections } = fenceLayout()
+  if (!fenceBox) {
+    fenceBox = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity }
+    for (const { a, b } of sections) {
+      fenceBox.x0 = Math.min(fenceBox.x0, a.x, b.x)
+      fenceBox.z0 = Math.min(fenceBox.z0, a.z, b.z)
+      fenceBox.x1 = Math.max(fenceBox.x1, a.x, b.x)
+      fenceBox.z1 = Math.max(fenceBox.z1, a.z, b.z)
+    }
+  }
+  if (x < fenceBox.x0 - r || x > fenceBox.x1 + r || z < fenceBox.z0 - r || z > fenceBox.z1 + r) return false
+  for (const { a, b } of sections) {
     const dx = b.x - a.x
     const dz = b.z - a.z
     const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (SEG * SEG)))

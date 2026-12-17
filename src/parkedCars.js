@@ -26,7 +26,19 @@ const SPOTS = [
 const CLEAR = 5.3
 const SINK = 0.04
 
+// Poses never change, and nearFoodTruck/nearParkedCar run for every candidate plant and person.
+const poseCache = new Map()
+
 function poseOf(spot) {
+  let pose = poseCache.get(spot)
+  if (!pose) {
+    pose = computePose(spot)
+    poseCache.set(spot, pose)
+  }
+  return { ...pose }
+}
+
+function computePose(spot) {
   if (spot.pit) {
     const at = framePoint(spot.fwd, spot.lat)
     return { x: at.x, z: at.z, yaw: at.yaw }
@@ -42,7 +54,7 @@ function poseOf(spot) {
 
 export function nearParkedCar(x, z, pad = 0) {
   for (const spot of SPOTS) {
-    const s = poseOf(spot)
+    const s = poseCache.get(spot) ?? poseOf(spot)
     if (Math.hypot(x - s.x, z - s.z) < CLEAR + pad) return true
   }
   return false

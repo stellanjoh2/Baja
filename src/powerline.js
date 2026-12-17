@@ -249,9 +249,13 @@ function network() {
   return net
 }
 
+let poleList = null
+
 function poles() {
+  if (poleList) return poleList
   const { runs, extra } = network()
-  return [...runs.flat(), ...extra]
+  poleList = [...runs.flat(), ...extra]
+  return poleList
 }
 
 export function nearPowerLine(x, z, pad = 0) {

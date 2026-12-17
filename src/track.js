@@ -384,17 +384,29 @@ function pointAtT(t) {
   return pointOn(0, 0)
 }
 
+// Segment i runs from line[i].s to SEG_END[i]; SEG_LEN is its straight length. Both are sorted
+// by s, so pointAtS finds its segment by bisection instead of walking the lap.
+const SEG_END = new Float64Array(line.length)
+const SEG_LEN = new Float64Array(line.length)
+for (let i = 0; i < line.length; i++) {
+  const a = line[i]
+  const b = line[(i + 1) % line.length]
+  SEG_LEN[i] = Math.hypot(b.x - a.x, b.z - a.z)
+  SEG_END[i] = i === line.length - 1 ? LENGTH : b.s
+}
+
 function pointAtS(s) {
   s = ((s % LENGTH) + LENGTH) % LENGTH
-  const n = line.length
-  for (let i = 0; i < n; i++) {
-    const a = line[i]
-    const b = line[(i + 1) % n]
-    const seg = Math.hypot(b.x - a.x, b.z - a.z)
-    const s1 = i === n - 1 ? LENGTH : b.s
-    if (s + 1e-6 >= a.s && s <= s1 + 1e-6) {
-      return pointOn(i, clamp((s - a.s) / (seg || 1), 0, 1))
-    }
+  // First segment whose end reaches s: the same one a walk from the start would stop at.
+  let lo = 0
+  let hi = line.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (s <= SEG_END[mid] + 1e-6) hi = mid
+    else lo = mid + 1
+  }
+  if (s + 1e-6 >= line[lo].s && s <= SEG_END[lo] + 1e-6) {
+    return pointOn(lo, clamp((s - line[lo].s) / (SEG_LEN[lo] || 1), 0, 1))
   }
   return pointOn(0, 0)
 }
@@ -405,8 +417,12 @@ const segAz = new Float32Array(SEG_N)
 const segEx = new Float32Array(SEG_N)
 const segEz = new Float32Array(SEG_N)
 const segL2 = new Float32Array(SEG_N)
-const CELL = 40
-const buckets = new Map()
+// Segments binned on a flat grid of CELL-sized cells; cellStart/cellSegs is a CSR list per cell.
+const CELL = 20
+let gx0 = Infinity
+let gz0 = Infinity
+let gx1 = -Infinity
+let gz1 = -Infinity
 for (let i = 0; i < SEG_N; i++) {
   const a = line[i]
   const b = line[(i + 1) % SEG_N]
@@ -415,40 +431,50 @@ for (let i = 0; i < SEG_N; i++) {
   segEx[i] = b.x - a.x
   segEz[i] = b.z - a.z
   segL2[i] = segEx[i] * segEx[i] + segEz[i] * segEz[i]
-  const ix0 = Math.floor(Math.min(a.x, b.x) / CELL)
-  const ix1 = Math.floor(Math.max(a.x, b.x) / CELL)
-  const iz0 = Math.floor(Math.min(a.z, b.z) / CELL)
-  const iz1 = Math.floor(Math.max(a.z, b.z) / CELL)
-  for (let ix = ix0; ix <= ix1; ix++) {
-    for (let iz = iz0; iz <= iz1; iz++) {
-      const key = ix * 10007 + iz
-      let list = buckets.get(key)
-      if (!list) {
-        list = []
-        buckets.set(key, list)
-      }
-      list.push(i)
-    }
-  }
+  gx0 = Math.min(gx0, Math.floor(Math.min(a.x, b.x) / CELL))
+  gx1 = Math.max(gx1, Math.floor(Math.max(a.x, b.x) / CELL))
+  gz0 = Math.min(gz0, Math.floor(Math.min(a.z, b.z) / CELL))
+  gz1 = Math.max(gz1, Math.floor(Math.max(a.z, b.z) / CELL))
 }
+const GW = gx1 - gx0 + 1
+const GH = gz1 - gz0 + 1
+const cellStart = new Int32Array(GW * GH + 1)
+const segCells = (i, visit) => {
+  const ax = segAx[i]
+  const az = segAz[i]
+  const bx = ax + segEx[i]
+  const bz = az + segEz[i]
+  const ix0 = Math.floor(Math.min(ax, bx) / CELL)
+  const ix1 = Math.floor(Math.max(ax, bx) / CELL)
+  const iz0 = Math.floor(Math.min(az, bz) / CELL)
+  const iz1 = Math.floor(Math.max(az, bz) / CELL)
+  for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) visit((iz - gz0) * GW + (ix - gx0))
+}
+for (let i = 0; i < SEG_N; i++) segCells(i, (c) => cellStart[c + 1]++)
+for (let c = 0; c < GW * GH; c++) cellStart[c + 1] += cellStart[c]
+const cellSegs = new Int32Array(cellStart[GW * GH])
+{
+  const fill = cellStart.slice(0, GW * GH)
+  for (let i = 0; i < SEG_N; i++) segCells(i, (c) => (cellSegs[fill[c]++] = i))
+}
+// Rings past this many cells cover the whole grid from anywhere in the world.
+const MAX_RING = Math.ceil(700 / CELL)
 const seenSeg = new Uint16Array(SEG_N)
 let segStamp = 1
+let qBest = Infinity
+let qI = 0
+let qU = 0
+let qDx = 0
+let qDz = 0
 
-function closest(x, z) {
-  const ix = Math.floor(x / CELL)
-  const iz = Math.floor(z / CELL)
-  let best = Infinity
-  let bi = 0
-  let bu = 0
-  let bdx = 0
-  let bdz = 0
-  segStamp = (segStamp + 1) & 65535
-  if (segStamp === 0) {
-    seenSeg.fill(0)
-    segStamp = 1
-  }
-  const consider = (i) => {
-    if (seenSeg[i] === segStamp) return
+function scanCell(ix, iz, x, z) {
+  const gx = ix - gx0
+  const gz = iz - gz0
+  if (gx < 0 || gz < 0 || gx >= GW || gz >= GH) return
+  const c = gz * GW + gx
+  for (let k = cellStart[c], end = cellStart[c + 1]; k < end; k++) {
+    const i = cellSegs[k]
+    if (seenSeg[i] === segStamp) continue
     seenSeg[i] = segStamp
     const ex = segEx[i]
     const ez = segEz[i]
@@ -459,30 +485,40 @@ function closest(x, z) {
     const dx = x - (segAx[i] + ex * u)
     const dz = z - (segAz[i] + ez * u)
     const d2 = dx * dx + dz * dz
-    if (d2 < best) {
-      best = d2
-      bi = i
-      bu = u
-      bdx = dx
-      bdz = dz
+    if (d2 < qBest) {
+      qBest = d2
+      qI = i
+      qU = u
+      qDx = dx
+      qDz = dz
     }
   }
-  for (let ring = 0; ring < 24; ring++) {
+}
+
+function closest(x, z) {
+  const ix = Math.floor(x / CELL)
+  const iz = Math.floor(z / CELL)
+  qBest = Infinity
+  qI = 0
+  qU = 0
+  qDx = 0
+  qDz = 0
+  segStamp = (segStamp + 1) & 65535
+  if (segStamp === 0) {
+    seenSeg.fill(0)
+    segStamp = 1
+  }
+  for (let ring = 0; ring < MAX_RING; ring++) {
     if (ring === 0) {
-      const list = buckets.get(ix * 10007 + iz)
-      if (list) for (let k = 0; k < list.length; k++) consider(list[k])
+      scanCell(ix, iz, x, z)
     } else {
       for (let dx = -ring; dx <= ring; dx++) {
-        const row0 = buckets.get((ix + dx) * 10007 + (iz - ring))
-        const row1 = buckets.get((ix + dx) * 10007 + (iz + ring))
-        if (row0) for (let k = 0; k < row0.length; k++) consider(row0[k])
-        if (row1) for (let k = 0; k < row1.length; k++) consider(row1[k])
+        scanCell(ix + dx, iz - ring, x, z)
+        scanCell(ix + dx, iz + ring, x, z)
       }
       for (let dz = -ring + 1; dz <= ring - 1; dz++) {
-        const col0 = buckets.get((ix - ring) * 10007 + (iz + dz))
-        const col1 = buckets.get((ix + ring) * 10007 + (iz + dz))
-        if (col0) for (let k = 0; k < col0.length; k++) consider(col0[k])
-        if (col1) for (let k = 0; k < col1.length; k++) consider(col1[k])
+        scanCell(ix - ring, iz + dz, x, z)
+        scanCell(ix + ring, iz + dz, x, z)
       }
     }
     const bound = Math.min(
@@ -491,8 +527,13 @@ function closest(x, z) {
       z - (iz - ring) * CELL,
       (iz + ring + 1) * CELL - z,
     )
-    if (best <= bound * bound) break
+    if (qBest <= bound * bound) break
   }
+  const best = qBest
+  const bi = qI
+  const bu = qU
+  const bdx = qDx
+  const bdz = qDz
   const ex = segEx[bi]
   const ez = segEz[bi]
   const fl = Math.hypot(ex, ez) || 1
@@ -884,18 +925,34 @@ function paddockInside(x, z) {
 }
 
 // Cubic slip lane. The ends run with the road; the radius grows from the road (r0) to the lot (r1).
+const spurPoints = new Map()
+
+// The curve's sample points, worked out once per spur.
+function spurCurve(spur, n) {
+  let pts = spurPoints.get(spur)
+  if (pts) return pts
+  pts = new Float64Array(n * 2)
+  for (let i = 1; i <= n; i++) {
+    const t = i / n
+    const u = 1 - t
+    pts[(i - 1) * 2] =
+      u * u * u * spur.p0.f + 3 * u * u * t * spur.p1.f + 3 * u * t * t * spur.p2.f + t * t * t * spur.p3.f
+    pts[(i - 1) * 2 + 1] =
+      u * u * u * spur.p0.l + 3 * u * u * t * spur.p1.l + 3 * u * t * t * spur.p2.l + t * t * t * spur.p3.l
+  }
+  spurPoints.set(spur, pts)
+  return pts
+}
+
 function curveInside(fwd, lat, spur) {
   const n = 18
+  const pts = spurCurve(spur, n)
   let best = -1e6
   let ax = spur.p0.f
   let ay = spur.p0.l
   for (let i = 1; i <= n; i++) {
-    const t = i / n
-    const u = 1 - t
-    const bx =
-      u * u * u * spur.p0.f + 3 * u * u * t * spur.p1.f + 3 * u * t * t * spur.p2.f + t * t * t * spur.p3.f
-    const by =
-      u * u * u * spur.p0.l + 3 * u * u * t * spur.p1.l + 3 * u * t * t * spur.p2.l + t * t * t * spur.p3.l
+    const bx = pts[(i - 1) * 2]
+    const by = pts[(i - 1) * 2 + 1]
     const abF = bx - ax
     const abL = by - ay
     const len2 = abF * abF + abL * abL || 1

@@ -40,12 +40,17 @@ function tint(parts, stucco, frame) {
   })
 }
 
+let villaBounds = null
+
 export function nearVillas(x, z, pad = 0) {
   if (LOTS.some((lot) => Math.abs(x - lot.x) < lot.hx + pad && Math.abs(z - lot.z) < lot.hz + pad)) return true
-  const north = Math.max(...LOTS.map((lot) => lot.z + lot.hz)) + PATH_W + 2
-  const south = Math.min(...LOTS.map((lot) => lot.z + lot.hz))
-  const west = Math.min(...LOTS.map((lot) => lot.x - lot.hx))
-  const east = Math.max(...LOTS.map((lot) => lot.x + lot.hx))
+  villaBounds ??= {
+    north: Math.max(...LOTS.map((lot) => lot.z + lot.hz)) + PATH_W + 2,
+    south: Math.min(...LOTS.map((lot) => lot.z + lot.hz)),
+    west: Math.min(...LOTS.map((lot) => lot.x - lot.hx)),
+    east: Math.max(...LOTS.map((lot) => lot.x + lot.hx)),
+  }
+  const { north, south, west, east } = villaBounds
   return x > west - pad && x < east + pad && z > south && z < north + pad
 }
 

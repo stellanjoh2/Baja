@@ -25,7 +25,19 @@ const ROOF = 3.81
 // Two people at the serving window of the north truck, on the road side of the body.
 const GUESTS = 2
 
+// Poses never change, and nearFoodTruck/nearParkedCar run for every candidate plant and person.
+const poseCache = new Map()
+
 function poseOf(park) {
+  let pose = poseCache.get(park)
+  if (!pose) {
+    pose = computePose(park)
+    poseCache.set(park, pose)
+  }
+  return { ...pose }
+}
+
+function computePose(park) {
   const finish = pointAtT(0)
   const p = pointAtS(park.s != null ? park.s : finish.s + park.along)
   const lat = park.side * (park.lateral ?? LATERAL)
@@ -49,7 +61,7 @@ export function foodTruckSpots() {
 
 export function nearFoodTruck(x, z, pad = 0) {
   for (const park of PARKS) {
-    const s = poseOf(park)
+    const s = poseCache.get(park) ?? poseOf(park)
     if (Math.hypot(x - s.x, z - s.z) < CLEAR + pad) return true
   }
   return false

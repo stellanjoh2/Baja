@@ -44,6 +44,7 @@ import { CORNERS, poseWheels, rigTruck, setTruckBrightness } from './truck.js'
 import { createWater } from './water.js'
 import { AIR, airControl, applyDrag, createNitro, createTruckBody, createVehicle, forEachShellContact, placeBody, stepNitro, SUSPENSION } from './vehicle.js'
 import { LOOK } from './look.js'
+import { preloadAssets, releasePreload } from './preload.js'
 
 const MAP_LINE = [...CENTERLINE, CENTERLINE[0]]
 const keys = new Set()
@@ -407,7 +408,20 @@ function readInput() {
   return { steer: clamp(steer, -1, 1), throttle, brake, handbrake, nitro, pitch: clamp(pitch, -1, 1), reset, padName }
 }
 
+const loadingEl = document.getElementById('loading')
+let loadingStage = 'Loading'
+let loadingFiles = ''
+function showLoading(stage) {
+  if (stage) loadingStage = stage
+  if (loadingEl) loadingEl.textContent = `${loadingStage}…${loadingFiles}`
+}
+
 async function main() {
+  preloadAssets((done, total) => {
+    loadingFiles = done < total ? `  ${done}/${total}` : ''
+    showLoading()
+  })
+  showLoading('Starting physics')
   await RAPIER.init()
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
 
@@ -502,6 +516,7 @@ async function main() {
     grade?.invalidate()
     refreshWireHud()
   }
+  showLoading('Loading sky')
   const hdri = await new EXRLoader().loadAsync('/textures/hdri/tanku_env.exr')
   hdri.mapping = THREE.EquirectangularReflectionMapping
   // scene.background skips fog — blend the HDRI into fog color toward the horizon.
@@ -610,6 +625,7 @@ async function main() {
   grade = createLook(renderer, scene, camera, tuner.settings)
   // Dev only: lets profiling tools read renderer.info and walk the scene. Stripped from builds.
   if (import.meta.env.DEV) globalThis.__baja = { renderer, scene, camera, world, grade }
+  showLoading('Building track')
   buildWorld(world, scene, RAPIER)
   addPaddock(world, scene, RAPIER)
   addVillas(world, scene, RAPIER)
@@ -617,8 +633,11 @@ async function main() {
   addRoadBarriers(world, scene, RAPIER)
   addFences(world, scene, RAPIER)
   const cones = addCones(world, scene, RAPIER)
+  showLoading('Placing crowd')
   const crowd = await createCrowd(scene)
+  showLoading('Planting')
   createFlora(scene, crowd.spots)
+  showLoading('Loading props')
   const heli = await createHelicopter(scene)
   const drone = await createDrone(scene)
   const balloons = await createBalloons(scene)
@@ -647,6 +666,7 @@ async function main() {
   window.addEventListener('pointerdown', armAudio)
   window.addEventListener('keydown', armAudio)
 
+  showLoading('Loading truck')
   const gltf = await new GLTFLoader().loadAsync('/baja_truck.glb')
   const model = gltf.scene
   // Clone before the player's rig starts moving hubs and arms; rivals read rest poses from the clone.
@@ -1328,7 +1348,6 @@ async function main() {
     poseWheels(truck, vehicle, steerVisual, suspension)
   }
 
-  document.getElementById('loading').remove()
 
   let last = performance.now()
   let accumulator = 0
@@ -2216,11 +2235,16 @@ async function main() {
 
   respawn(null, gridPose(PLAYER_SLOT))
   rivals.reset()
+  // Build every pipeline behind the overlay so the first frames don't stall on shader compiles.
+  showLoading('Compiling shaders')
+  await renderer.compileAsync(scene, camera)
+  releasePreload()
+  loadingEl?.remove()
+  juice.loadBeds()
   requestAnimationFrame(frame)
 }
 
 main().catch((error) => {
-  const loading = document.getElementById('loading')
-  if (loading) loading.textContent = error.stack || error.message
+  if (loadingEl?.isConnected) loadingEl.textContent = error.stack || error.message
   console.error(error)
 })

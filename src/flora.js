@@ -364,7 +364,7 @@ function growGrove(rand, s, side, nearCrowd, palms, keep = () => true, most = In
   for (let k = 0; k < want * 16 && members.length < want; k++) {
     // Front row hugs the line; the rest step back a little so the grove has depth.
     const { x, z } = pastLine(s + (rand() - 0.5) * 2 * GROVE_LENGTH, side, PALM_NEAR + rand() ** 1.8 * GROVE_DEPTH)
-    if (pastReach(x, z) < PALM_NEAR - 0.1 || !fits(x, z, nearCrowd) || !clear(x, z, palms, PALM_SPACING) || !clear(x, z, members, PALM_SPACING)) continue
+    if (!clear(x, z, palms, PALM_SPACING) || !clear(x, z, members, PALM_SPACING) || pastReach(x, z) < PALM_NEAR - 0.1 || !fits(x, z, nearCrowd)) continue
     if (!keep(x, z)) continue
     members.push({ x, z })
   }
@@ -403,7 +403,7 @@ function placeGreenGroves(rand, nearCrowd, palms, groves, cacti) {
 // Small stands past the reset line, kept off the palm groves so the two read as different patches.
 function placeCacti(total, rand, nearCrowd, palms) {
   const placed = []
-  const ok = (x, z, extra) => fits(x, z, nearCrowd) && clear(x, z, placed, CACTUS_SPACING) && clear(x, z, extra, CACTUS_SPACING) && clear(x, z, palms, 6)
+  const ok = (x, z, extra) => clear(x, z, placed, CACTUS_SPACING) && clear(x, z, extra, CACTUS_SPACING) && clear(x, z, palms, 6) && fits(x, z, nearCrowd)
   for (let tries = 0; tries < total * 40 && placed.length < total; tries++) {
     const s = rand() * TRACK_LENGTH
     const side = roadSide(rand)
@@ -460,8 +460,9 @@ function placeBoulders(rand, nearCrowd, avoid) {
   const [w0, w1] = BOULDERS.width
   const tryAt = (x, z, width) => {
     const r = width / 2
-    if (!boulderFits(x, z, r, nearCrowd) || !clear(x, z, avoid, r + 3)) return false
+    if (!clear(x, z, avoid, r + 3)) return false
     if (placed.some((b) => Math.hypot(b.x - x, b.z - z) < (b.width + width) * 0.42)) return false
+    if (!boulderFits(x, z, r, nearCrowd)) return false
     placed.push({ x, z, width })
     return true
   }
@@ -641,14 +642,53 @@ function sceneryCircles(people, palms, cacti, cactusKinds, boulders, rocklets) {
   return circles
 }
 
+// Big circle lists (the placed plants) get a grid index, grown as the list grows. Lists are only
+// ever appended to, so indexing the new tail on each call keeps the index exact.
+const OVERLAP_CELL = 8
+const overlapIndex = new WeakMap()
+
+function indexOf(circles) {
+  let index = overlapIndex.get(circles)
+  if (!index) {
+    index = { cells: new Map(), count: 0, maxR: 0 }
+    overlapIndex.set(circles, index)
+  }
+  for (; index.count < circles.length; index.count++) {
+    const c = circles[index.count]
+    const key = Math.floor(c.x / OVERLAP_CELL) * 65536 + Math.floor(c.z / OVERLAP_CELL)
+    let cell = index.cells.get(key)
+    if (!cell) index.cells.set(key, (cell = []))
+    cell.push(c)
+    if (c.r > index.maxR) index.maxR = c.r
+  }
+  return index
+}
+
+function hits(c, x, z, need) {
+  const reach = c.r + need
+  const dx = c.x - x
+  const dz = c.z - z
+  return dx * dx + dz * dz < reach * reach
+}
+
 function overlaps(x, z, r, circles) {
   const need = r + STAND_GAP
-  for (let i = 0; i < circles.length; i++) {
-    const c = circles[i]
-    const reach = c.r + need
-    const dx = c.x - x
-    const dz = c.z - z
-    if (dx * dx + dz * dz < reach * reach) return true
+  if (circles.length < 48) {
+    for (let i = 0; i < circles.length; i++) if (hits(circles[i], x, z, need)) return true
+    return false
+  }
+  const { cells, maxR } = indexOf(circles)
+  const span = need + maxR
+  const ix0 = Math.floor((x - span) / OVERLAP_CELL)
+  const ix1 = Math.floor((x + span) / OVERLAP_CELL)
+  const iz0 = Math.floor((z - span) / OVERLAP_CELL)
+  const iz1 = Math.floor((z + span) / OVERLAP_CELL)
+  for (let ix = ix0; ix <= ix1; ix++) {
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const cell = cells.get(ix * 65536 + iz)
+      if (!cell) continue
+      for (let i = 0; i < cell.length; i++) if (hits(cell[i], x, z, need)) return true
+    }
   }
   return false
 }
@@ -722,10 +762,10 @@ function placeGroveOasis(rand, kinds, taken, groves) {
     const x = palm.x + Math.cos(ang) * dist
     const z = palm.z + Math.sin(ang) * dist
     if (!clearOfPalms(x, z, grove, 0.22)) return null
-    if (!oasisFits(x, z, grove)) return null
-    if (!grassGround(x, z)) return null
     if (overlaps(x, z, Math.max(0.55, radius * 0.45), blocked)) return null
     if (clump.some((p) => Math.hypot(p.x - x, p.z - z) < 0.95)) return null
+    if (!oasisFits(x, z, grove)) return null
+    if (!grassGround(x, z)) return null
     return { x, z, scale, kind, r: radius }
   }
   for (const grove of groves) {
@@ -760,7 +800,7 @@ function placeRoadPlants(rand, kinds, taken) {
     const scale = PLANTS.scale[0] + rand() * (PLANTS.scale[1] - PLANTS.scale[0])
     const radius = grownRadius(kind, scale, PLANT_TILT, PLANT_STRETCH)
     const { x, z } = at(radius)
-    if (!plantFits(x, z, radius) || overlaps(x, z, radius, blocked) || overlaps(x, z, radius, extra)) return null
+    if (overlaps(x, z, radius, blocked) || overlaps(x, z, radius, extra) || !plantFits(x, z, radius)) return null
     if (!kind.name.startsWith('Dry_') && !grassGround(x, z)) return null
     return { x, z, scale, kind, r: radius }
   }
@@ -988,11 +1028,11 @@ function placeForest(rand, kinds, taken) {
         z = at.z
       }
       const radius = grownRadius(kind, scale, PLANT_TILT, PLANT_STRETCH)
+      if (overlaps(x, z, Math.max(1.15, radius * 0.65), blocked)) continue
+      if (clump.some((p) => Math.hypot(p.x - x, p.z - z) < 1.55)) continue
       if (soilGreen(x, z) < FOREST_FLOOR) continue
       if (!forestFits(x, z, radius, bridge)) continue
       if (!kind.name.startsWith('Dry_') && !grassGround(x, z)) continue
-      if (overlaps(x, z, Math.max(1.15, radius * 0.65), blocked)) continue
-      if (clump.some((p) => Math.hypot(p.x - x, p.z - z) < 1.55)) continue
       clump.push({ x, z, scale, kind, r: radius, depth: depthT })
     }
     if (clump.length < (rich ? 12 : 9)) continue
@@ -1038,7 +1078,7 @@ function placeTankuRocks(rand, kinds, taken, nearCrowd) {
     const lateral = ROCKLET_BAND[0] + radius + 1.2 + rand() ** outward * 20
     const x = p.x + p.fz * lateral * side
     const z = p.z - p.fx * lateral * side
-    if (!tankuRockFits(x, z, radius, nearCrowd) || overlaps(x, z, radius, blocked)) return false
+    if (overlaps(x, z, radius, blocked) || !tankuRockFits(x, z, radius, nearCrowd)) return false
     const ground = Math.min(terrainHeight(x, z), ...footprint(x, z, radius * 0.7).map((q) => terrainHeight(q.x, q.z)))
     placed.push({
       x, z, scale, kind, r: radius,
