@@ -89,6 +89,7 @@ function setPaused(next, hudFree = false) {
 }
 
 let toggleWireframe = null
+let toggleInspector = null
 
 window.addEventListener('keydown', (event) => {
   keys.add(event.code)
@@ -120,6 +121,11 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'F4') {
     event.preventDefault()
     if (!event.repeat) toggleWireframe?.()
+    return
+  }
+  if (event.code === 'F5') {
+    event.preventDefault()
+    if (!event.repeat) toggleInspector?.()
     return
   }
   if (event.code === 'Escape' && !event.repeat) {
@@ -381,6 +387,36 @@ async function main() {
   document.body.prepend(renderer.domElement)
   await renderer.init()
   const backend = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2'
+
+  // F5, dev only: the three.js Inspector (live fps, CPU and GPU time per pass, draw calls,
+  // memory, frame timeline). Loaded on first use. Hidden, it is detached from the renderer
+  // and GPU timestamps are off, so it costs nothing while you are not looking at it.
+  if (import.meta.env.DEV) {
+    const idle = renderer.inspector
+    let inspector = null
+    let loading = false
+    toggleInspector = async () => {
+      // The first load can take a few seconds; extra presses meanwhile would toggle it straight back off.
+      if (loading) return
+      if (!inspector) {
+        loading = true
+        try {
+          const { Inspector } = await import('three/addons/inspector/Inspector.js')
+          inspector = new Inspector()
+        } finally {
+          loading = false
+        }
+      }
+      if (renderer.inspector !== inspector) {
+        renderer.inspector = inspector
+        inspector.setVisible(true)
+      } else {
+        inspector.setVisible(false)
+        renderer.inspector = idle
+        renderer.backend.trackTimestamp = false
+      }
+    }
+  }
 
   const scene = new THREE.Scene()
   scene.fog = new THREE.Fog(0xd5c2a4, 90, 240)
