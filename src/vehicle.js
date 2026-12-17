@@ -159,8 +159,12 @@ export function stepNitro(tank, want, dt) {
 const GROUP_WORLD = 0x1
 const GROUP_HULL = 0x2
 const GROUP_SHELL = 0x4
+// Thin roadside props (fences): the hull bumps them, the wheel rays pass
+// through, so a truck can't end up perched on a rail.
+const GROUP_PROP = 0x8
 export const WORLD_GROUPS = (GROUP_WORLD << 16) | 0xffff
-const HULL_GROUPS = (GROUP_HULL << 16) | GROUP_WORLD
+export const PROP_GROUPS = (GROUP_PROP << 16) | 0xffff
+const HULL_GROUPS = (GROUP_HULL << 16) | GROUP_WORLD | GROUP_PROP
 const SHELL_GROUPS = (GROUP_SHELL << 16) | GROUP_SHELL
 const RAY_GROUPS = (GROUP_WORLD << 16) | GROUP_WORLD
 

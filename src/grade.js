@@ -63,26 +63,25 @@ export function createLook(renderer, scene, camera, settings) {
 
   const pipeline = new RenderPipeline(renderer)
   pipeline.outputColorTransform = false
-  // Nitro blur and aberration are only in the chain while they do something. Each copies the
-  // frame to a texture and runs another full-screen pass, and at zero strength they still ran
-  // every frame. Each combination is built once and kept, so nitro switching the blur on and
-  // off does not rebuild shaders mid-race.
-  const want = { toneMapping: null, blur: false, aberration: false }
+  // Aberration is only in the chain while it does something: it copies the frame to a texture and
+  // runs another full-screen pass, and at zero strength it still ran every frame. The nitro blur
+  // stays in permanently: swapping it out when nitro ended shifted the frame darker.
+  const want = { toneMapping: null, aberration: false }
   const variants = new Map()
   let current = null
 
-  function chain({ toneMapping: name, blur, aberration }) {
+  function chain({ toneMapping: name, aberration }) {
     const mapped = renderOutput(vec4(graded, lit.a), TONE_MAPPINGS[name] ?? ACESFilmicToneMapping, SRGBColorSpace)
     const edge = smoothstep(u.vignetteInner, u.vignetteOuter, uv().sub(0.5).length())
     let out = vec4(mapped.rgb.mul(float(1).sub(edge.mul(u.vignette))), mapped.a)
     // Radial screen-space streaks from center — fake velocity, no MRT needed.
-    if (blur) out = motionBlur(convertToTexture(out), uv().sub(0.5).mul(u.nitro.mul(0.08)), int(10))
+    out = motionBlur(convertToTexture(out), uv().sub(0.5).mul(u.nitro.mul(0.08)), int(10))
     if (aberration) out = chromaticAberration(out, u.aberration, vec2(0.5, 0.5), u.aberrationScale)
     return out
   }
 
   function select() {
-    const key = `${want.toneMapping}|${want.blur}|${want.aberration}`
+    const key = `${want.toneMapping}|${want.aberration}`
     if (key === current) return
     current = key
     if (!variants.has(key)) variants.set(key, chain(want))
@@ -117,11 +116,6 @@ export function createLook(renderer, scene, camera, settings) {
     apply,
     setNitro(amount) {
       u.nitro.value = amount
-      // Called every frame: only touch the pipeline when the blur actually turns on or off.
-      const blur = amount > 0.001
-      if (blur === want.blur) return
-      want.blur = blur
-      select()
     },
     // Dev profiling only.
     pipeline,

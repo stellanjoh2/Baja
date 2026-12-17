@@ -13,14 +13,19 @@ const SPACING = 1.92
 const LATERAL = TRACK_HALF + 0.38
 
 // Outside of the bends that stay under ~25 m radius. The east S gets a run on
-// each apex; the two corners that feed the north bowl get one each. Straights,
-// the bridge, the jump and the spectator hairpin stay clear.
+// each apex; the chicane's two hairpins and its exit get one each, as does the
+// tight corner past the jump. Straights, the bridge, the jump and the spectator
+// hairpin stay clear.
 const RUNS = [
   { s0: 194, s1: 208, side: 1 },
   { s0: 236, s1: 247, side: -1 },
   { s0: 258, s1: 270, side: 1 },
-  { s0: 324, s1: 340, side: 1 },
-  { s0: 527, s1: 542, side: 1 },
+  // Center chicane: outside of the bottom hairpin, of the big hairpin's apex
+  // (its outer bank falls away down the mesa edge), and of the exit right-hander.
+  { s0: 302, s1: 334, side: 1 },
+  { s0: 448, s1: 486, side: -1 },
+  { s0: 606, s1: 632, side: 1 },
+  { s0: 780.6, s1: 795.6, side: 1 },
 ]
 
 function poseAt(s, side) {

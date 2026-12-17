@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, clamp, distance, float, floor, mix, mod, select, texture, uv, vec3 } from 'three/tsl'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { CENTERLINE, terrainHeight } from './track.js'
+import { pointAtT, terrainHeight } from './track.js'
 
 const MODEL_URL = '/models/hot_air_balloon_low_poly.glb'
 // Real sport balloons stand ~25–30 m crown to basket floor (envelope ~17 m wide).
@@ -41,7 +41,8 @@ const SPOTS = [
   { at: 0.91, side: -105, alt: 3, radius: 55, speed: 0.014, phase: 0.6 },
   // Wide opening shot. Orbits stay small so both remain in that frame.
   { at: 0.212, side: 104, alt: -2, radius: 12, speed: 0.009, phase: 1.4 },
-  { at: 0.358, side: 47, alt: -2, radius: 12, speed: -0.008, phase: 4.2 },
+  // Its lap point is inside the center chicane now, so it keeps its old anchor.
+  { x: 160.9, z: 109.4, alt: -2, radius: 12, speed: -0.008, phase: 4.2 },
 ]
 
 // Checker on the envelope, two flat hues per balloon. Basket and ropes stay as authored.
@@ -110,11 +111,14 @@ export async function createBalloons(scene) {
   scene.add(mesh)
 
   const list = SPOTS.map((spot) => {
-    const p = CENTERLINE[Math.floor(spot.at * CENTERLINE.length) % CENTERLINE.length]
-    const rx = Math.cos(p.yaw)
-    const rz = -Math.sin(p.yaw)
-    const ax = p.x + rx * spot.side
-    const az = p.z + rz * spot.side
+    let ax = spot.x
+    let az = spot.z
+    if (ax == null) {
+      // By t, not by centerline index: the chicane adds points mid-lap.
+      const p = pointAtT(spot.at)
+      ax = p.x + Math.cos(p.yaw) * spot.side
+      az = p.z - Math.sin(p.yaw) * spot.side
+    }
     return { ...spot, ax, az, ay: terrainHeight(ax, az) + (BASE_ALT + spot.alt) * ALT_SCALE - ALT_DROP }
   })
 

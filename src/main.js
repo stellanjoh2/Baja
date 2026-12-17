@@ -6,13 +6,15 @@ import { createSunLensFlare } from './lensFlare.js'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { addStartBarriers } from './barriers.js'
 import { addRoadBarriers } from './roadBarriers.js'
+import { addFences } from './fences.js'
 import { addCones } from './cones.js'
 import { createBalloons } from './balloons.js'
 import { createCrowd } from './crowd.js'
 import { createFlag } from './flag.js'
 import { createFoodTruck } from './foodTruck.js'
+import { createBillboards } from './billboards.js'
 import { createParkedCars } from './parkedCars.js'
-import { createFlora, setFoliageHue, setPalmBrightness } from './flora.js'
+import { advanceWind, createFlora, setFoliageHue, setPalmBrightness, setWind } from './flora.js'
 import { createLook } from './grade.js'
 import { createLighthouse } from './lighthouse.js'
 import { createBeach } from './beach.js'
@@ -54,7 +56,35 @@ let replayCamT = 0
 const REPLAY_HOLD = 5
 // Spectator angle ends this long after the truck passes, instead of sitting in the dust.
 const REPLAY_AFTER_PASS = 2
-const REPLAY_CAMS = ['game', 'heli', 'drone', 'crowd', 'fps']
+// The crowd angle (REPLAY_CAMS 'crowd') sat too close to the road; it is left out of the cut.
+const REPLAY_CAMS = ['game', 'heli', 'drone', 'fps']
+const REPLAY_LABELS = { game: 'game cam', heli: 'helicopter', drone: 'drone', crowd: 'crowd', fps: 'fps' }
+// Heli shot opens wide, then the operator pushes in on the truck like a news chopper.
+// FOV in degrees; the push starts and ends at these seconds into the shot.
+const HELI_FOV_WIDE = 44
+const HELI_FOV_TIGHT = 18.8
+const HELI_ZOOM_START = 0.8
+const HELI_ZOOM_END = 1.05
+// FPS head bob: how hard a change in truck velocity (m/s) kicks the head spring, and road rumble in meters.
+const FPS_BOB_KICK = 0.33
+const FPS_RUMBLE = 0.009
+// Auto-race fps cut: the driver's eyes follow the truck ahead. The target is the next rival up
+// the road by race progress (at most FPS_TRACK_RANGE track meters on), so it stays the same truck
+// through a hairpin instead of dropping out of a fixed cone. One closer than FPS_TRACK_MIN in a
+// straight line is passed over (it sits at your shoulder). The head follows it up to FPS_TRACK_CONE
+// radians off the nose, fully up to FPS_TRACK_FULL. Each cut starts looking ahead and eases on;
+// the further the target swings off the nose, the faster the head chases it.
+const FPS_TRACK_MIN = 8
+const FPS_TRACK_RANGE = 80
+const FPS_TRACK_CONE = 1.25
+const FPS_TRACK_FULL = 0.95
+const FPS_TRACK_RATE = 2.5
+const FPS_TRACK_AIM = 7
+// The head itself: yaw/pitch in the truck's frame on a spring, with a top turn rate,
+// so a big look takes about half a second and eases in and out instead of snapping.
+const FPS_HEAD_OMEGA = 5.5
+const FPS_HEAD_ZETA = 1
+const FPS_HEAD_MAX_RATE = 2.6
 // C while driving. The first two are the chase rig; the last two replace it.
 const PLAY_CAMS = ['high', 'close', 'fps', 'top']
 let playCam = 0
@@ -72,6 +102,13 @@ const CRASH_MIN_SPEED = 8
 const CRASH_LENGTH = 3.4
 const CRASH_SCALE = 0.2
 const CRASH_INTO = 0.1
+// Real seconds the lens takes to travel out from the current camera to the crash shot,
+// and back again before the shot ends. Ends sit exactly on the live camera, so no cut.
+const CRASH_TRAVEL_IN = 0.64
+const CRASH_TRAVEL_OUT = 0.88
+// Where the crash shot swings to: this far off the truck's nose (radians), and how fast it gets there.
+const CRASH_FRONT_ANGLE = 0.7
+const CRASH_SWING_RATE = 1.1
 let paused = false
 let tunerToggledAt = -Infinity
 let unlockPausedAt = -Infinity
@@ -522,6 +559,7 @@ async function main() {
     if (truckModel) setTruckBrightness(truckModel, s.carBrightness)
     setPalmBrightness(s.palmBrightness)
     setFoliageHue(s.foliageHue)
+    setWind(s.wind)
     renderer.toneMappingExposure = s.exposure
     sun.color.set(s.sunColor)
     sun.intensity = s.sunIntensity
@@ -577,6 +615,7 @@ async function main() {
   addVillas(world, scene, RAPIER)
   const startBarriers = addStartBarriers(world, scene, RAPIER)
   addRoadBarriers(world, scene, RAPIER)
+  addFences(world, scene, RAPIER)
   const cones = addCones(world, scene, RAPIER)
   const crowd = await createCrowd(scene)
   createFlora(scene, crowd.spots)
@@ -597,6 +636,7 @@ async function main() {
   const jetskis = await createJetskis(scene)
   const flag = await createFlag(scene, world, RAPIER)
   await createFoodTruck(scene, world, RAPIER)
+  await createBillboards(scene, world, RAPIER)
   await createParkedCars(scene, world, RAPIER)
   const armAudio = () => {
     juice.resume()
@@ -1104,7 +1144,7 @@ async function main() {
     hits: [],
     focus: { n: 0, x: 0, y: 0, z: 0, r: 0 },
     px: 0, py: 0, pz: 0,
-    angle: 0, spin: 0, radius: 0, rise: 0,
+    angle: 0, goal: 0, spin: 0, radius: 0, rise: 0,
     lx: 0, ly: 0, lz: 0,
     fov: 40,
   }
@@ -1139,7 +1179,6 @@ async function main() {
     crash.on = false
     crash.rest = CRASH_REST
     crash.hits.length = 0
-    cameraSnap = true
     setSlowmo(0)
     document.body.classList.remove('crash-cam')
   }
@@ -1152,79 +1191,111 @@ async function main() {
     return 1 - (1 - CRASH_SCALE) * Math.min(into, out)
   }
 
-  // Low and to the road side of the bodies, a little ahead of the truck so they fly at the lens.
-  // The shot orbits the impact in the direction the truck was travelling.
-  function placeCrashCam() {
-    const f = crowd.thrownFocus(crash.focus)
+  // The shot sits on the same side of the bodies as the live camera, so the travel out is short
+  // and the angle reads like the one you were just driving with, only closer and lifted.
+  const crashBasePos = new THREE.Vector3()
+  const crashBaseQuat = new THREE.Quaternion()
+  const crashBaseLook = new THREE.Vector3()
+  const crashPos = new THREE.Vector3()
+  const crashLook = new THREE.Vector3()
+  const crashQuat = new THREE.Quaternion()
+  function placeCrashCam(f) {
     const cx = f.n ? f.x : model.position.x
     const cz = f.n ? f.z : model.position.z
-    let hx = velocity.x
-    let hz = velocity.z
-    let len = Math.hypot(hx, hz)
+    let ox = crashBasePos.x - cx
+    let oz = crashBasePos.z - cz
+    let len = Math.hypot(ox, oz)
     if (len < 1) {
-      hx = forward.x
-      hz = forward.z
-      len = Math.hypot(hx, hz) || 1
+      ox = -velocity.x
+      oz = -velocity.z
+      len = Math.hypot(ox, oz)
+      if (len < 1) {
+        ox = -forward.x
+        oz = -forward.z
+        len = Math.hypot(ox, oz) || 1
+      }
     }
-    hx /= len
-    hz /= len
-    const road = nearestOnTrack(cx, cz)
-    let sx
-    let sz
-    if (road.dist > 2.5) {
-      const away = Math.sign(road.lateral) || 1
-      sx = -road.fz * away
-      sz = road.fx * away
-    } else {
-      const flip = Math.random() < 0.5 ? 1 : -1
-      sx = hz * flip
-      sz = -hx * flip
-    }
-    crash.radius = clamp(7.5 + f.r * 0.9, 7.5, 15)
-    const ox = sx * crash.radius + hx * 4
-    const oz = sz * crash.radius + hz * 4
     crash.px = cx
     crash.py = f.n ? f.y : model.position.y + 0.9
     crash.pz = cz
-    crash.angle = Math.atan2(ox, oz)
-    crash.radius = Math.hypot(ox, oz)
-    crash.rise = 1.4 + Math.random() * 0.8
-    const tangent = Math.cos(crash.angle) * hx - Math.sin(crash.angle) * hz
-    crash.spin = (Math.sign(tangent) || 1) * 0.22
-    crash.lx = (cx + model.position.x) / 2
-    crash.ly = (crash.py + model.position.y + 0.9) / 2
-    crash.lz = (cz + model.position.z) / 2
-    crash.fov = 48
+    crash.angle = Math.atan2(ox / len, oz / len)
+    crash.radius = clamp(7 + f.r * 0.8, 7, 12)
+    crash.rise = 1.6 + Math.random() * 0.6
+    // Gimbal around to the front: aim for a spot CRASH_FRONT_ANGLE off the truck's nose,
+    // on the side the camera started on, so it swings past the flank instead of through the truck.
+    let hx = velocity.x
+    let hz = velocity.z
+    let hl = Math.hypot(hx, hz)
+    if (hl < 1) {
+      hx = forward.x
+      hz = forward.z
+      hl = Math.hypot(hx, hz) || 1
+    }
+    hx /= hl
+    hz /= hl
+    const side = Math.sign(ox * hz - oz * hx) || 1
+    const sx = hz * side
+    const sz = -hx * side
+    const ca = Math.cos(CRASH_FRONT_ANGLE)
+    const sa = Math.sin(CRASH_FRONT_ANGLE)
+    crash.goal = Math.atan2(hx * ca + sx * sa, hz * ca + sz * sa)
+    const swing = Math.atan2(Math.sin(crash.goal - crash.angle), Math.cos(crash.goal - crash.angle))
+    crash.spin = Math.sign(swing) || 1
+    crash.lx = crashBaseLook.x
+    crash.ly = crashBaseLook.y
+    crash.lz = crashBaseLook.z
+    crash.fov = camera.fov
     crash.placed = true
   }
 
   function crashCam(dt) {
-    if (!crash.placed) placeCrashCam()
+    // Whatever camera ran this frame (chase, heli, fps…) is where the move starts and ends.
+    crashBasePos.copy(camera.position)
+    crashBaseQuat.copy(camera.quaternion)
+    const baseFov = camera.fov
+    const reach = Math.max(4, crashBasePos.distanceTo(model.position))
+    crashBaseLook.set(0, 0, -1).applyQuaternion(crashBaseQuat).multiplyScalar(reach).add(crashBasePos)
+
     const f = crowd.thrownFocus(crash.focus)
-    const tx = f.n ? f.x * 0.65 + model.position.x * 0.35 : model.position.x
-    const ty = f.n ? f.y * 0.65 + (model.position.y + 0.9) * 0.35 : model.position.y + 0.9
-    const tz = f.n ? f.z * 0.65 + model.position.z * 0.35 : model.position.z
-    const follow = 1 - Math.exp(-0.8 * dt)
+    if (!crash.placed) placeCrashCam(f)
+    const tx = f.n ? f.x * 0.7 + model.position.x * 0.3 : model.position.x
+    const ty = f.n ? f.y * 0.7 + (model.position.y + 0.9) * 0.3 : model.position.y + 0.9
+    const tz = f.n ? f.z * 0.7 + model.position.z * 0.3 : model.position.z
+    const follow = 1 - Math.exp(-1.2 * dt)
     crash.px += (tx - crash.px) * follow
     crash.py += (ty - crash.py) * follow
     crash.pz += (tz - crash.pz) * follow
-    crash.angle += crash.spin * dt
-    crash.radius = Math.max(5.5, crash.radius - 0.5 * dt)
+    const swing = Math.atan2(Math.sin(crash.goal - crash.angle), Math.cos(crash.goal - crash.angle))
+    crash.angle += swing * (1 - Math.exp(-CRASH_SWING_RATE * dt))
+    crash.radius = Math.max(6, crash.radius - 0.4 * dt)
     const x = crash.px + Math.sin(crash.angle) * crash.radius
     const z = crash.pz + Math.cos(crash.angle) * crash.radius
-    const y = Math.max(crash.py - 0.6 + crash.rise, terrainHeight(x, z) + 0.9)
-    const aim = 1 - Math.exp(-5 * dt)
+    crashPos.set(x, Math.max(crash.py - 0.4 + crash.rise, terrainHeight(x, z) + 1.2), z)
+    const aim = 1 - Math.exp(-4 * dt)
     crash.lx += (tx - crash.lx) * aim
     crash.ly += (ty - crash.ly) * aim
     crash.lz += (tz - crash.lz) * aim
-    crash.fov += (36 - crash.fov) * (1 - Math.exp(-0.9 * dt))
-    camera.position.set(x, y, z)
-    look.set(crash.lx, crash.ly, crash.lz)
+    crashLook.set(crash.lx, crash.ly, crash.lz)
+    crash.fov += (40 - crash.fov) * (1 - Math.exp(-1.5 * dt))
+
+    // Travel weight: 0 on the live camera, 1 on the crash shot.
+    // Ease in-out (cubic) on both legs: slow off the live camera, fast through the middle, soft landing.
+    const easeInOut = (u) => {
+      const c = clamp(u, 0, 1)
+      return c < 0.5 ? 4 * c * c * c : 1 - (-2 * c + 2) ** 3 / 2
+    }
+    const w = easeInOut((crash.t - CRASH_INTO) / CRASH_TRAVEL_IN) * easeInOut((CRASH_LENGTH - crash.t) / CRASH_TRAVEL_OUT)
+    camera.position.lerpVectors(crashBasePos, crashPos, w)
+    camera.position.y = Math.max(camera.position.y, terrainHeight(camera.position.x, camera.position.z) + 0.8)
+    look.lerpVectors(crashBaseLook, crashLook, w)
     camera.up.set(0, 1, 0)
     camera.lookAt(look)
-    camera.rotateZ(0.06 * crash.spin / 0.22)
-    camera.fov = crash.fov
+    camera.rotateZ(0.04 * Math.sign(crash.spin) * w)
+    crashQuat.copy(camera.quaternion)
+    camera.quaternion.copy(crashBaseQuat).slerp(crashQuat, w)
+    camera.fov = baseFov + (crash.fov - baseFov) * w
     camera.updateProjectionMatrix()
+    return w
   }
 
   // Physics runs at a fixed 60 Hz but the display may not, so visuals blend the
@@ -1266,7 +1337,86 @@ async function main() {
   // Planted in the crowd, ahead of the truck, for one drive-by. Position stays put.
   const spec = { on: false, x: 0, y: 2, z: 0, lx: 0, ly: 1, lz: 0, fov: 42, s: 0, passed: 0 }
   const topCam = { ready: false, yaw: 0, x: 0, y: 0, z: 0 }
+  // FPS head: springs in the truck's frame (m along up / right / forward) kicked by the
+  // truck's velocity changes, so the driver's head lags bumps, landings, braking and turns.
+  const fpsHead = {
+    ready: false, t: 0, vx: 0, vy: 0, vz: 0,
+    y: 0, yV: 0, x: 0, xV: 0, z: 0, zV: 0, rumble: 0, rumbleX: 0,
+  }
+  const fpsRight = new THREE.Vector3()
+  const fpsUp = new THREE.Vector3()
+  // Smoothed point the auto-race fps gaze tracks, and how much of the gaze it has (0..1).
+  const fpsTrack = {
+    ready: false, w: 0, target: null, at: new THREE.Vector3(), dir: new THREE.Vector3(),
+    head: false, yaw: 0, yawV: 0, pitch: 0, pitchV: 0,
+  }
   let craftCamT = 0
+  // Auto-race fps: turn `look` (the plain forward gaze from the camera) toward the nearest
+  // rival ahead, weighted by how far off the nose it is, so the cut follows the battle.
+  function trackTruckAhead(dt) {
+    let best = null
+    let bestGap = Infinity
+    let bestOff = 0
+    let bestWeight = 0
+    const mine = playerProgress.value || 0
+    for (const r of rivals.list) {
+      const gap = r.racer.progress.value - mine
+      if (gap <= 0 || gap > FPS_TRACK_RANGE || gap >= bestGap) continue
+      tmpA.copy(r.model.position).sub(camera.position)
+      const dist = tmpA.length()
+      const along = tmpA.dot(forward)
+      if (dist < FPS_TRACK_MIN || along <= 0) continue
+      const off = Math.acos(clamp(along / dist, -1, 1))
+      if (off > FPS_TRACK_CONE) continue
+      const cone = 1 - clamp((off - FPS_TRACK_FULL) / (FPS_TRACK_CONE - FPS_TRACK_FULL), 0, 1)
+      const near = 1 - clamp((gap - FPS_TRACK_RANGE * 0.7) / (FPS_TRACK_RANGE * 0.3), 0, 1)
+      best = r
+      bestGap = gap
+      bestOff = off
+      bestWeight = cone * near
+    }
+    const h = Math.min(dt, 0.1)
+    if (best) {
+      // Aim a little above the hull, at the cab. The aim point keeps up with the truck in a turn;
+      // only a change of target slides across.
+      tmpB.copy(best.model.position).addScaledVector(up, 1.1)
+      const switched = fpsTrack.target !== best
+      fpsTrack.target = best
+      if (!fpsTrack.ready || fpsTrack.w < 0.02) fpsTrack.at.copy(tmpB)
+      else fpsTrack.at.lerp(tmpB, 1 - Math.exp(-(switched ? FPS_TRACK_RATE : FPS_TRACK_AIM) * h))
+      fpsTrack.ready = true
+    }
+    const plain = tmpA.copy(look).sub(camera.position).normalize()
+    if (fpsTrack.ready) {
+      const rate = FPS_TRACK_RATE * (1 + bestOff * 2.5)
+      fpsTrack.w += ((best ? bestWeight : 0) - fpsTrack.w) * (1 - Math.exp(-rate * h))
+      if (fpsTrack.w >= 0.001) {
+        const at = fpsTrack.dir.copy(fpsTrack.at).sub(camera.position).normalize()
+        plain.lerp(at, fpsTrack.w * fpsTrack.w * (3 - 2 * fpsTrack.w)).normalize()
+      }
+    }
+    // `plain` is now where the eyes want to be. The head gets there on a spring, in the
+    // truck's frame, so the turn has weight and a top speed.
+    const wantYaw = Math.atan2(plain.dot(fpsRight), plain.dot(forward))
+    const wantPitch = Math.asin(clamp(plain.dot(up), -1, 1))
+    if (!fpsTrack.head) {
+      fpsTrack.head = true
+      fpsTrack.yaw = wantYaw
+      fpsTrack.pitch = wantPitch
+      fpsTrack.yawV = fpsTrack.pitchV = 0
+    } else if (h > 0) {
+      ;[fpsTrack.yaw, fpsTrack.yawV] = damp(fpsTrack.yaw, fpsTrack.yawV, wantYaw, FPS_HEAD_OMEGA, FPS_HEAD_ZETA, h)
+      ;[fpsTrack.pitch, fpsTrack.pitchV] = damp(fpsTrack.pitch, fpsTrack.pitchV, wantPitch, FPS_HEAD_OMEGA, FPS_HEAD_ZETA, h)
+      fpsTrack.yawV = clamp(fpsTrack.yawV, -FPS_HEAD_MAX_RATE, FPS_HEAD_MAX_RATE)
+      fpsTrack.pitchV = clamp(fpsTrack.pitchV, -FPS_HEAD_MAX_RATE * 0.6, FPS_HEAD_MAX_RATE * 0.6)
+    }
+    const cp = Math.cos(fpsTrack.pitch)
+    plain
+      .copy(forward).multiplyScalar(Math.cos(fpsTrack.yaw) * cp)
+      .addScaledVector(fpsRight, Math.sin(fpsTrack.yaw) * cp)
+      .addScaledVector(up, Math.sin(fpsTrack.pitch))
+    look.copy(camera.position).addScaledVector(plain, 20)
+  }
   function plantSpectator() {
     const s = playerView.s || 0
     const speed = Math.max(8, Math.hypot(velocity.x, velocity.z))
@@ -1471,6 +1621,7 @@ async function main() {
         silent: hud.isMuted(),
       })
       flag.update(simDt)
+      advanceWind(simDt)
       heli.update(paused ? dt : simDt, {
         paused,
         silent: hud.isMuted(),
@@ -1570,8 +1721,12 @@ async function main() {
       const yawIn = paused ? 0 : clamp(-turnRate / 1.2, -1, 1)
       const steerFeel = clamp(steerIn * 0.78 + yawIn * 0.22, -1, 1)
       const drive = moving * (0.45 + 0.55 * speed01)
-      const swayT = steerFeel * (high ? 3.025 : 1.8755) * drive
       const tiltT = -steerFeel * (high ? 0.12705 : 0.1694) * drive
+      // Sway hangs off the bank, like a weight on the end of a boom: the tilt leads,
+      // and the camera's mass swings out after it on its own softer spring (below),
+      // so the shift trails the roll by a beat and settles with a slight overshoot.
+      const swayPerTilt = high ? -3.025 / 0.12705 : -1.8755 / 0.1694
+      const swayT = tiltT * swayPerTilt
       const anchorGap = Math.hypot(rig.ax - model.position.x, rig.az - model.position.z)
 
       if (cameraSnap || anchorGap > 8) {
@@ -1617,8 +1772,9 @@ async function main() {
         ;[rig.yaw, rig.yawV] = damp(rig.yaw, rig.yawV, rig.yaw + yawErr, high ? 3.4 : 4.05, 0.78, dt)
         rig.yaw = Math.atan2(Math.sin(rig.yaw), Math.cos(rig.yaw))
         ;[rig.roll, rig.rollV] = damp(rig.roll, rig.rollV, rollT, 6.2, 0.52, dt)
-        ;[rig.sway, rig.swayV] = damp(rig.sway, rig.swayV, swayT, 3.8, 0.86, dt)
         ;[rig.tilt, rig.tiltV] = damp(rig.tilt, rig.tiltV, tiltT, 4.4, 0.84, dt)
+        // Chases the tilt as it is right now, not its target, so it always follows the roll.
+        ;[rig.sway, rig.swayV] = damp(rig.sway, rig.swayV, rig.tilt * swayPerTilt, high ? 2.5 : 2.8, 0.7, dt)
         ;[rig.ahead, rig.aheadV] = damp(rig.ahead, rig.aheadV, aheadT, 2.7, 0.76, dt)
         ;[rig.fov, rig.fovV] = damp(rig.fov, rig.fovV, fovT, 3.2, 0.8, dt)
         ;[rig.surge, rig.surgeV] = damp(rig.surge, rig.surgeV, surgeT, 4.0, 0.78, dt)
@@ -1798,7 +1954,51 @@ async function main() {
     const playMode = PLAY_CAMS[playCam]
     const cineCam = !!(introBlend || (counting && cineShot >= 2))
     const playView = !replayLive && !placeMode && !hudFree && !cineCam ? playMode : null
+    // Head shake runs every frame off the truck's motion. The fps cam rides it in full;
+    // the heli and drone replay cams borrow its angles, scaled down.
+    fpsUp.set(0, 1, 0).applyQuaternion(model.quaternion)
+    fpsRight.crossVectors(forward, fpsUp).normalize()
+    if (!fpsHead.ready) {
+      fpsHead.vx = velocity.x
+      fpsHead.vy = velocity.y
+      fpsHead.vz = velocity.z
+      fpsHead.y = fpsHead.yV = fpsHead.x = fpsHead.xV = fpsHead.z = fpsHead.zV = 0
+      fpsHead.ready = true
+    }
+    if (!paused && dt > 0) {
+      // This frame's change in truck velocity, in the truck's frame. The head is
+      // pushed the other way (down on a landing, forward under braking, outward in a turn).
+      tmpA.set(velocity.x - fpsHead.vx, velocity.y - fpsHead.vy, velocity.z - fpsHead.vz)
+      fpsHead.vx = velocity.x
+      fpsHead.vy = velocity.y
+      fpsHead.vz = velocity.z
+      fpsHead.yV -= clamp(tmpA.dot(fpsUp), -8, 8) * FPS_BOB_KICK
+      fpsHead.xV -= clamp(tmpA.dot(fpsRight), -8, 8) * FPS_BOB_KICK * 0.6
+      fpsHead.zV -= clamp(tmpA.dot(forward), -8, 8) * FPS_BOB_KICK * 0.5
+      const h = Math.min(dt, 1 / 30)
+      ;[fpsHead.y, fpsHead.yV] = damp(fpsHead.y, fpsHead.yV, 0, 6.75, 0.45, h)
+      ;[fpsHead.x, fpsHead.xV] = damp(fpsHead.x, fpsHead.xV, 0, 5.25, 0.6, h)
+      ;[fpsHead.z, fpsHead.zV] = damp(fpsHead.z, fpsHead.zV, 0, 5.25, 0.6, h)
+      fpsHead.y = clamp(fpsHead.y, -0.21, 0.15)
+      fpsHead.x = clamp(fpsHead.x, -0.12, 0.12)
+      fpsHead.z = clamp(fpsHead.z, -0.12, 0.12)
+      fpsHead.t += dt
+    }
+    {
+      // Road rumble: small, faster with speed, gone in the air.
+      const pace = grounded > 0 ? clamp(kmh / 110, 0, 1) : 0
+      const ft = fpsHead.t
+      fpsHead.rumble = (Math.sin(ft * (10.5 + pace * 12)) * 0.6 + Math.sin(ft * 23.8 + 1.3) * 0.4) * FPS_RUMBLE * pace
+      fpsHead.rumbleX = Math.sin(ft * 7 + 0.7) * FPS_RUMBLE * 0.5 * pace
+    }
     heli.root.visible = replayMode !== 'heli'
+    // Every fps cut starts from a plain forward gaze and eases onto the truck ahead.
+    if (replayMode !== 'fps') {
+      fpsTrack.ready = false
+      fpsTrack.w = 0
+      fpsTrack.target = null
+      fpsTrack.head = false
+    }
     if (replayMode === 'drone') drone.root.visible = false
     if (driverActor) driverActor.visible = replayMode !== 'fps' && playView !== 'fps'
     if (replayMode === 'heli' || replayMode === 'drone') {
@@ -1816,23 +2016,28 @@ async function main() {
       if (!paused) craftCamT += dt
       const t = craftCamT
       const buzz = replayMode === 'drone'
+      // Only a slow operator drift. The fast jitter and the borrowed driver head shake are gone:
+      // these are steady aerial shots, and the shake stays in the fps cam.
       const amp = 1.2
       const sway = (buzz ? 0.11 : 0.32) * amp
-      const micro = (buzz ? 0.035 : 0.045) * amp
       const wave = (f, phase) => Math.sin(t * f + phase)
-      const j = wave(buzz ? 9.5 : 11, 0) * 0.65 + wave(buzz ? 13 : 15.4, 1.2) * 0.35
-      camera.translateX((wave(1.3, 0.4) * 0.7 + wave(2.4, 1.7) * 0.3) * sway + j * micro)
-      camera.translateY((wave(1.7, 1.1) * 0.65 + wave(3.1, 0.2) * 0.35) * sway * 0.65 + j * micro * 0.6)
+      camera.translateX((wave(1.3, 0.4) * 0.7 + wave(2.4, 1.7) * 0.3) * sway)
+      camera.translateY((wave(1.7, 1.1) * 0.65 + wave(3.1, 0.2) * 0.35) * sway * 0.65)
       camera.translateZ((wave(0.9, 2) * 0.6 + wave(2.2, 0.8) * 0.4) * sway * 0.45)
-      camera.rotateZ((wave(0.8, 0.5) * 0.6 + wave(1.9, 1.4) * 0.4) * (buzz ? 0.02 : 0.016) * amp + j * (buzz ? 0.007 : 0.004) * amp)
+      camera.rotateZ((wave(0.8, 0.5) * 0.6 + wave(1.9, 1.4) * 0.4) * (buzz ? 0.02 : 0.016) * amp)
       // Pitch around the lens's horizontal axis, above the 20% lift.
       const tilt = amp * 1.55
       camera.rotateX(
         (wave(1.4, 0.9) * 0.7 + wave(2.7, 0.3) * 0.3) * (buzz ? 0.01 : 0.007) * tilt
-        + j * 0.003 * tilt
         + wave(buzz ? 0.62 : 0.4, 2.2) * (buzz ? 0.01 : 0.016),
       )
-      camera.fov = buzz ? 52 : 42
+      if (buzz) camera.fov = 52
+      else {
+        // One smooth push in, then hold.
+        const z = clamp((replayCamT - HELI_ZOOM_START) / (HELI_ZOOM_END - HELI_ZOOM_START), 0, 1)
+        const zoom = z * z * (3 - 2 * z)
+        camera.fov = HELI_FOV_WIDE + (HELI_FOV_TIGHT - HELI_FOV_WIDE) * zoom
+      }
       camera.updateProjectionMatrix()
     } else if (replayMode === 'crowd') {
       if (!spec.on) plantSpectator()
@@ -1869,8 +2074,17 @@ async function main() {
         driverActor.parent.getWorldPosition(tmpB)
         camera.position.addScaledVector(up, tmpA.copy(camera.position).sub(tmpB).dot(up) * 0.05)
       }
+      const { rumble, rumbleX } = fpsHead
+      camera.position
+        .addScaledVector(up, fpsHead.y + rumble)
+        .addScaledVector(fpsRight, fpsHead.x + rumbleX)
+        .addScaledVector(forward, fpsHead.z)
       look.copy(camera.position).addScaledVector(forward, 12).addScaledVector(up, -1.4)
+      if (replayMode === 'fps') trackTruckAhead(dt)
       camera.lookAt(look)
+      // The head nods with the fore-aft lag and tilts into the sideways one.
+      camera.rotateX(fpsHead.y * 0.5 - fpsHead.z * 0.9 + rumble * 1.5)
+      camera.rotateZ(-fpsHead.x * 1.6 + rumbleX * 1.2)
       camera.fov = 60
       camera.updateProjectionMatrix()
     } else if (playView === 'top') {
@@ -1916,10 +2130,13 @@ async function main() {
     const crashView = crash.on && !placeMode && !hudFree
     document.body.classList.toggle('crash-cam', crashView && !paused)
     if (crashView) {
-      if (driverActor) driverActor.visible = true
-      heli.root.visible = true
       try {
-        crashCam(dt)
+        // Keep the craft/driver hidden while the lens is still near the camera that hid them.
+        const w = crashCam(dt)
+        if (w > 0.35) {
+          if (driverActor) driverActor.visible = true
+          heli.root.visible = true
+        }
       } catch (error) {
         hud.setStatus(error.message || String(error))
       }
@@ -1936,7 +2153,7 @@ async function main() {
 
     const pad = latestInput.padName ? `Controller: ${latestInput.padName}` : 'No controller — click the page, then press a button'
     const air = grounded === 0 ? 'In the air' : `${grounded}/4 wheels down`
-    const replayLabel = ['game cam', 'helicopter', 'drone', 'crowd', 'fps'][replayCam]
+    const replayLabel = REPLAY_LABELS[REPLAY_CAMS[replayCam]]
     const view = hudFree
       ? 'freecam (WASD QE, shift fast)'
       : autoRace && replayLive

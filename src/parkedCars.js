@@ -19,9 +19,9 @@ const SPOTS = [
   { kind: 0, pit: true, fwd: 13.8, lat: -29 },
   { kind: 1, s: 104, side: 1, lateral: 10.2 },
   { kind: 2, s: 111.1, side: 1, lateral: 10.2 },
-  { kind: 1, s: 776, side: 1, lateral: 9.8 },
-  { kind: 0, s: 783.2, side: 1, lateral: 9.8 },
-  { kind: 3, s: 791.5, side: 1, lateral: 9.8 },
+  { kind: 1, s: 1029.65, side: 1, lateral: 9.8 },
+  { kind: 0, s: 1036.85, side: 1, lateral: 9.8 },
+  { kind: 3, s: 1045.15, side: 1, lateral: 9.8 },
 ]
 const CLEAR = 5.3
 const SINK = 0.04

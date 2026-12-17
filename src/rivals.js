@@ -138,7 +138,8 @@ export function createRivals(world, scene, template) {
           heading: r.heading,
           impact: r.impact,
           position: r.model.position,
-          rate: 0.45,
+          // Rival clouds fill the screen when you sit in their wake, so they emit at a quarter.
+          rate: 0.25,
         }, r.emit)
         r.impact = 0
       }

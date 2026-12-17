@@ -4,7 +4,7 @@ import { GATES, groundColorAt, onPavement, terrainHeight, WATER_LEVEL } from './
 import { outputFor } from './slowmoAudio.js'
 
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
-const POOL = 4500
+const POOL = 3000
 const WIND = { x: 0.7, z: 0.35 }
 const WIND_URL = '/sounds/desert-wind.opus'
 const NITRO_URL = '/sounds/nitro.opus'
@@ -349,10 +349,11 @@ export function createJuice(scene) {
       const slip = Math.min(w.slip, 20)
       // Squared so a crawl leaves a wisp and only real speed raises a cloud.
       const pace = clamp((ground - 1.5) / 25, 0, 1)
-      let rate = pace * pace * 214 + slip * 5.6 * pace
+      // Trimmed ~35% from 214 / 5.6 / 236: stacked clouds behind rivals cost too much fill rate.
+      let rate = pace * pace * 140 + slip * 3.6 * pace
       if (!w.front) rate *= 1.35
       rate *= sample.rate ?? 1
-      emit[i] += Math.min(rate, 236) * step
+      emit[i] += Math.min(rate, 154) * step
       // Rear tires spinning faster than the ground throw a rooster tail backwards.
       const throwBack = w.front ? 0.4 : 1 + slip * 0.35
       while (emit[i] >= 1) {
@@ -379,7 +380,7 @@ export function createJuice(scene) {
 
   function landingBurst(sample) {
     if (sample.wheels.every((w) => w.paved)) return
-    const n = Math.min(146, 28 + sample.impact * 7.9) | 0
+    const n = Math.min(96, 18 + sample.impact * 5.2) | 0
     for (let k = 0; k < n; k++) {
       const a = Math.random() * Math.PI * 2
       const spread = rand(0.4, 2)

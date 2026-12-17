@@ -67,8 +67,9 @@ function buildPlan() {
     tx[i] = p.fx
     tz[i] = p.fz
     let room = TRACK_HALF - 1.5
-    // The bridge parapets are only 5.9 m off center, and a crooked takeoff on the jump lands crooked.
-    if (Math.abs(gapS(BRIDGE_S, i * STEP)) < BRIDGE_END + 10) room = 3.4
+    // The bridge parapets are only 5.9 m off center, with hull bumpers 0.53 m inside them
+    // (track.js addBridgeCollider), and a crooked takeoff on the jump lands crooked.
+    if (Math.abs(gapS(BRIDGE_S, i * STEP)) < BRIDGE_END + 10) room = 2.6
     if (Math.abs(gapS(JUMP_S, i * STEP)) < 22) room = 2.2
     limit[i] = room
   }

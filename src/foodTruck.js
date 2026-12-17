@@ -13,7 +13,7 @@ const SCALE = 1.25 * 1.15
 // The finish crowd fills 23 m either side of the line.
 const PARKS = [
   { along: -30, side: 1 },
-  { s: 516, side: -1 },
+  { s: 769.65, side: -1 },
   { s: 236, side: -1, lateral: 14 },
 ]
 const LATERAL = 8.7

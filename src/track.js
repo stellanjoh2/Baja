@@ -4,8 +4,11 @@ import {
   abs,
   attribute,
   clamp as clampNode,
+  dFdx,
+  dFdy,
   dot,
   float,
+  fract,
   max,
   min,
   mix,
@@ -24,7 +27,7 @@ import {
   vec2,
   vec3,
 } from 'three/tsl'
-import { WORLD_GROUPS } from './vehicle.js'
+import { PROP_GROUPS, WORLD_GROUPS } from './vehicle.js'
 import { LOTS, PAD_BLEND, PATH_W, WALL_T, pathLinkZ } from './neighbourhood.js'
 import { dressSail } from './flagWind.js'
 
@@ -116,6 +119,98 @@ function sOffset(u) {
   const v = u / 0.86
   const bump = (x) => Math.sin(Math.PI * x) ** 2
   return (v < 0.5 ? bump(v * 2) : -bump((v - 0.5) * 2)) * 12
+}
+
+// Center chicane on the desert mesa. The old south-east corner (t CHICANE.from to
+// CHICANE.to) is replaced by a detour through the middle of the loop: a tight
+// right hairpin, a long climb north, a wide left hairpin over the top, a run
+// south, then an S that sweeps back onto the south straight before the jump.
+// Points keep monotonic t, spread by arc length, so everything placed by t
+// elsewhere on the lap stays where it was.
+export const CHICANE = { from: 0.355, to: 0.437 }
+const CHICANE_STEP = 3.5
+
+export function inChicane(t) {
+  return t > CHICANE.from - 0.003 && t < CHICANE.to + 0.003
+}
+
+function arcPoints(cx, cz, r, a0, a1, count) {
+  const out = []
+  for (let i = 0; i <= count; i++) {
+    const a = ((a0 + ((a1 - a0) * i) / count) * Math.PI) / 180
+    out.push({ x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r })
+  }
+  return out
+}
+
+// Centerline samples of the chicane, for the contested-ground check in heightFrom.
+let chicaneSamples = null
+
+function chicaneContest(x, z, dist) {
+  if (dist < 8 || x < -40 || x > 180 || z < -100 || z > 150) return 1
+  if (!chicaneSamples) {
+    chicaneSamples = line.filter((p) => inChicane(p.t)).filter((_, i) => i % 2 === 0)
+  }
+  let best = Infinity
+  for (const p of chicaneSamples) {
+    const d = (p.x - x) ** 2 + (p.z - z) ** 2
+    if (d < best) best = d
+  }
+  return smoothstep((Math.sqrt(best) - dist) / 18)
+}
+
+function spliceChicane(pts) {
+  const c0 = pts.findIndex((p) => p.t >= CHICANE.from)
+  const c1 = pts.findIndex((p) => p.t > CHICANE.to) - 1
+  const a = pts[c0 - 1]
+  const b = pts[c1 + 1]
+  const guides = [
+    pts[c0 - 2],
+    a,
+    // Bottom hairpin, right-hander from south-west to north, 17 m radius.
+    // The center sits so the approach from the east road meets the arc on its tangent.
+    ...arcPoints(112, 68, 17, 50, 180, 8),
+    // The climb north onto the mesa.
+    { x: 95, z: 48 },
+    { x: 95.5, z: 25 },
+    { x: 95, z: -2 },
+    // Top hairpin, left-hander from north to south, 31.5 m radius.
+    ...arcPoints(63.5, -8, 31.5, 0, -180, 10),
+    // The run south down the middle.
+    { x: 32, z: 10 },
+    { x: 33, z: 30 },
+    { x: 36.5, z: 46 },
+    { x: 40.5, z: 58 },
+    { x: 46, z: 66.5 },
+    // Right-hander back onto the south straight, 16 m radius.
+    ...arcPoints(44.5, 87, 16, -40, 80, 6),
+    b,
+    pts[c1 + 2],
+  ]
+  const fine = []
+  for (let i = 1; i < guides.length - 2; i++) {
+    fine.push(...centripetal(guides[i - 1], guides[i], guides[i + 1], guides[i + 2], 16))
+  }
+  fine.push({ x: b.x, z: b.z })
+  const along = [0]
+  for (let i = 1; i < fine.length; i++) {
+    along.push(along[i - 1] + Math.hypot(fine[i].x - fine[i - 1].x, fine[i].z - fine[i - 1].z))
+  }
+  const total = along[along.length - 1]
+  const count = Math.max(2, Math.round(total / CHICANE_STEP))
+  const out = []
+  let j = 0
+  for (let k = 1; k < count; k++) {
+    const target = (k / count) * total
+    while (j < along.length - 2 && along[j + 1] < target) j++
+    const w = clamp((target - along[j]) / (along[j + 1] - along[j] || 1), 0, 1)
+    out.push({
+      x: lerp(fine[j].x, fine[j + 1].x, w),
+      z: lerp(fine[j].z, fine[j + 1].z, w),
+      t: a.t + (b.t - a.t) * (k / count),
+    })
+  }
+  pts.splice(c0, c1 - c0 + 1, ...out)
 }
 
 function buildLine() {
@@ -217,6 +312,8 @@ function buildLine() {
   for (let k = 0; k < east.length; k++) {
     pts[east[k]].x += sOffset(k / (east.length - 1))
   }
+
+  spliceChicane(pts)
 
   let smooth = chaikinClosed(chaikinClosed(pts))
   while (smooth[smooth.length - 1].t >= 1) {
@@ -420,8 +517,18 @@ function hump(t, center, width) {
   return 1 - smoothstep(d / width)
 }
 
-// Leave the bend before takeoff so the landing is on the straight.
-const jumpPeak = pointAtT(0.445)
+// The west rollers are phased from their own start, so lap length changes
+// upstream (the chicane) do not slide the bumps along the road.
+const ROLLER_S = pointAtT(0.615).s
+const ROLLER_PHASE = 0.8 + 554.425 * 0.25
+
+// The jump sits on the downhill straight that runs into the bridge approach
+// asphalt, ~75 m past the slow chicane exit so trucks arrive with speed. The
+// ramp starts after the bend at s ~690, and the short landing comes down on
+// dirt a couple of meters before the asphalt starts. The old spot just after
+// the chicane is left as the plain crest of the hill.
+const JUMP_LAND = 10
+const jumpPeak = pointAtT(0.5128)
 
 export const CENTERLINE = line.map((p) => ({ x: p.x, z: p.z, yaw: p.yaw }))
 
@@ -431,6 +538,73 @@ const ROAD_CORE = 3.8
 const SHOULDER = 11.5
 // Worn into a shallow trough: the middle sits RUT_DEPTH below the edges,
 // which roll up into a low lip of loose dirt just past the road.
+// Driven-in line on the inside of turns (Ground089 in the shader). Signed curvature,
+// positive toward +lateral, Gaussian-smoothed along s so the stripe eases in well before
+// each turn and out after it. A chicane's opposite bends partly cancel, as the line does.
+const WEAR_SIGMA = 14
+const WEAR_CURVE = [0.006, 0.032]
+const lineCurve = (() => {
+  const n = line.length
+  const raw = new Float32Array(n)
+  const len = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    const a = line[(i - 1 + n) % n]
+    const b = line[(i + 1) % n]
+    let turn = b.yaw - a.yaw
+    turn -= Math.round(turn / (2 * Math.PI)) * 2 * Math.PI
+    len[i] = Math.hypot(b.x - a.x, b.z - a.z) / 2
+    raw[i] = turn / (2 * len[i] || 1)
+  }
+  const out = new Float32Array(n)
+  const reach = WEAR_SIGMA * 3
+  for (let i = 0; i < n; i++) {
+    let sum = 0
+    let wsum = 0
+    for (let j = 0; j < n; j++) {
+      let d = Math.abs(line[j].s - line[i].s)
+      d = Math.min(d, LENGTH - d)
+      if (d > reach) continue
+      const w = Math.exp(-0.5 * (d / WEAR_SIGMA) ** 2) * len[j]
+      sum += raw[j] * w
+      wsum += w
+    }
+    out[i] = sum / wsum
+  }
+  return out
+})()
+
+function curveAtS(s) {
+  let lo = 0
+  let hi = line.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (line[mid].s <= s) lo = mid
+    else hi = mid - 1
+  }
+  const a = line[lo]
+  const next = (lo + 1) % line.length
+  const s1 = next === 0 ? LENGTH : line[next].s
+  const w = clamp((s - a.s) / (s1 - a.s || 1), 0, 1)
+  return lerp(lineCurve[lo], lineCurve[next], w)
+}
+
+// 0..1 weight of the worn stripe. Its inner rim stays inside the road and it never
+// spans more than half of the 11.5 m strip; tighter turns get the wider, darker line.
+// The ramp is soft because the 2 m grid stair-steps a narrow band; the shader cuts the
+// visible edge at about half weight, frayed by noise.
+function turnWear(x, z, q, h) {
+  const k = curveAtS(q.s)
+  const strength = smoothstep((Math.abs(k) - WEAR_CURVE[0]) / (WEAR_CURVE[1] - WEAR_CURVE[0]))
+  if (strength <= 0) return 0
+  const inside = q.lateral * Math.sign(k)
+  const wobble = Math.sin(q.s * 0.07 + 1.1) * 0.35 + Math.sin(x * 0.19 - z * 0.23) * 0.2
+  const center = lerp(1.4, 2.5, strength) + wobble
+  const half = lerp(0.6, 1.5, strength)
+  const band = 1 - smoothstep((Math.abs(inside - center) - half) / 1.5)
+  const sunk = smoothstep((BRIDGE_H - 1 - h) / 2) * (1 - smoothstep((bridgeAlong(q) - BRIDGE_END) / 6))
+  return band * strength * (1 - sunk)
+}
+
 const RUT_DEPTH = 0.32
 const LIP_HEIGHT = 0.14
 const LIP_WIDTH = 2.6
@@ -448,7 +622,7 @@ const SCRUB_HEIGHT = 0.28
 const SECTIONS = [
   { from: 0.045, to: 0.135, wall: 5.4, floor: 9 },
   { from: 0.17, to: 0.245, wall: 4.8, floor: 0 },
-  { from: 0.3, to: 0.395, drop: 4.2 },
+  { from: 0.3, to: 0.352, drop: 4.2 },
   { from: 0.45, to: 0.505, wall: 5.1, floor: 5 },
   { from: 0.515, to: 0.555, drop: 3.6 },
   { from: 0.665, to: 0.72, wall: 4.2, floor: 0 },
@@ -498,11 +672,14 @@ function gateAt(name, t) {
   }
 }
 
+// CP2 sits at the top of the chicane's big hairpin, so cutting across the
+// mesa between its legs costs the lap.
 export const GATES = [
   gateAt('Start', 0),
   gateAt('CP1', 0.22),
-  gateAt('CP2', 0.5),
-  gateAt('CP3', 0.74),
+  gateAt('CP2', 0.3965),
+  gateAt('CP3', 0.5),
+  gateAt('CP4', 0.74),
 ]
 
 function hill(x, z, cx, cz, amp, rx, rz) {
@@ -527,7 +704,24 @@ function landform(x, z) {
   y += hill(x, z, 20, -185, 8, 70, 55)
   const od = Math.hypot(x, z)
   if (od < 58) y += smoothstep(1 - od / 58) * 8
-  return y
+  return y + mesa(x, z)
+}
+
+// The desert in the middle of the loop stands a few meters proud of its
+// surroundings, so the chicane climbs onto it from the east side and drops
+// off it onto the south straight. Flat-topped (a superellipse) with a soft
+// shoulder that is gone before the east road and the lake bank.
+const MESA = { x: 64, z: 8, rx: 52, rz: 62, top: 0.7, edge: 0.6, rise: 4.5, north: -60, east: 116 }
+
+function mesa(x, z) {
+  const dx = (x - MESA.x) / MESA.rx
+  const dz = (z - MESA.z) / MESA.rz
+  const r = (dx ** 4 + dz ** 4) ** 0.25
+  // The north shoulder stops short of the paddock and the start straight.
+  const north = smoothstep((z - MESA.north) / 16)
+  // ...and the east one stops short of the inside of the east road.
+  const east = smoothstep((MESA.east - x) / 14)
+  return MESA.rise * (1 - smoothstep((r - MESA.top) / MESA.edge)) * north * east
 }
 
 // Extra ridges and bowls that only fade in away from the racing line, so the
@@ -802,12 +996,12 @@ function heightFrom(x, z, q) {
   let jump = 0
   const ds = q.s - jumpPeak.s
   if (ds >= -16 && ds <= 0) jump = smoothstep((ds + 16) / 16)
-  else if (ds > 0 && ds <= 14) jump = 1 - smoothstep(ds / 14)
+  else if (ds > 0 && ds <= JUMP_LAND) jump = 1 - smoothstep(ds / JUMP_LAND)
   jump *= jumpWindow * 2.25
 
   const rollers =
     Math.sin(q.s * 0.29) * 0.9 * band(q.t, 0.118, 0.158, 0.01) +
-    Math.sin(q.s * 0.25 + 0.8) * 0.85 * band(q.t, 0.615, 0.665, 0.012)
+    Math.sin((q.s - ROLLER_S) * 0.25 + ROLLER_PHASE) * 0.85 * band(q.t, 0.615, 0.665, 0.012)
   const camber = q.lateral * 0.12 * band(q.t, 0.56, 0.72, 0.02)
   h += (rollers + jump + camber) * mask
 
@@ -817,7 +1011,10 @@ function heightFrom(x, z, q) {
   const paved = smoothstep(paveInside(q)[0] / 14)
   h += (trough * (1 - paved) + lip) * deckFade
 
-  const { w: steep, sec } = sectionAt(q.t)
+  const { w: sectionW, sec } = sectionAt(q.t)
+  // Walls and ridges ease back to the plain berm where a chicane leg is about as
+  // close as this road, so the ground meets the chicane's plain bank without a step.
+  const steep = sectionW * (sectionW > 0 && !inChicane(q.t) ? chicaneContest(x, z, q.dist) : 1)
   let drop = DESERT_DROP
   let bank = BANK_WIDTH
   let wall = 0
@@ -904,7 +1101,8 @@ function lakeBankGap(dx, dz) {
       const s = Math.sin(ang)
       for (let r = 2; r <= 150; r += 2) {
         const q = closest(LAKE_AT.x + c * (shore + r), LAKE_AT.z + s * (shore + r))
-        if (q.dist <= 24) return r
+        // The chicane runs well up the bank on the mesa; the shore keeps the beach it had.
+        if (q.dist <= 24 && !inChicane(q.t)) return r
       }
       return 150
     })
@@ -957,7 +1155,8 @@ function lakeBowl(x, z, h, q) {
   }
   const lowered = Math.min(h, target)
   // Full depth once the point is clear of the shoulder. The asphalt stays up.
-  const roadKeep = smoothstep((q.dist - 13) / 10)
+  // The chicane's run south sits high on the mesa, so its bank to the lake eases over a longer run.
+  const roadKeep = smoothstep((q.dist - 13) / (inChicane(q.t) ? 18 : 10))
   if (roadKeep <= 0) return h
   return lerp(h, lowered, roadKeep)
 }
@@ -1503,6 +1702,7 @@ export function groundGrid() {
   const layers = new Float32Array(count * 4)
   const uvs = new Float32Array(count * 2)
   const road = new Float32Array(count * 4)
+  const wear = new Float32Array(count)
   const paint = (dst, x, z) => {
     const q = closest(x, z)
     const y = heightFrom(x, z, q)
@@ -1514,6 +1714,7 @@ export function groundGrid() {
     colors[dst * 3 + 1] = col[1]
     colors[dst * 3 + 2] = col[2]
     layers.set(groundLayers(x, z, q, y), dst * 4)
+    wear[dst] = turnWear(x, z, q, y)
     uvs[dst * 2] = x
     uvs[dst * 2 + 1] = z
     const [end, edge] = paveInside(q)
@@ -1563,7 +1764,7 @@ export function groundGrid() {
   }
   const index = indices.slice(0, t)
   indexGroundFaces(positions, index, { x0, z0, spacing, cols, rows })
-  return { positions, colors, layers, uvs, road, indices: index }
+  return { positions, colors, layers, uvs, road, wear, indices: index }
 }
 
 // Which ground triangle covers (x, z). Built with the mesh, so a palm can sit on
@@ -1689,6 +1890,7 @@ const GRAVEL = {
   // Color only. The packed normal would push the ground shader over WebGPU's
   // 16 sampled textures, and the pebble color is what breaks up the soil.
   packed: false,
+  atlas: 0,
   roughBias: 0.9,
 }
 const ROAD_GRAVEL = {
@@ -1702,6 +1904,22 @@ const ROAD_GRAVEL = {
   packed: false,
   roughBias: 0.76,
 }
+// Ground089, packed hard-pan sand: the line cars wear into the inside of turns (turnWear).
+// Tinted about 30% darker than the sand down the middle, so the line reads at speed.
+const WEAR = {
+  name: 'wear',
+  tile: 3.6,
+  tint: [0.44, 0.46, 0.66],
+  mean: 0.3549,
+  std: 0.0337,
+  avg: [0.5343, 0.325, 0.1225],
+  packed: false,
+  // Shares patch_atlas_color.jpg with the gravel (scripts/pack_patch_atlas.py): a 17th
+  // texture would break the ground shader, and smaller maps would not free a slot.
+  atlas: 1,
+  roughBias: 0.86,
+}
+const WEAR_WEIGHT = 0.95
 const WORLD_GRAVEL_EDGE = [0.35, 0.75]
 const ROAD_GRAVEL_EDGE = [0.88, 0.97]
 const WORLD_GRAVEL_WEIGHT = 0.62
@@ -1833,13 +2051,36 @@ export function groundColorAt(x, z, out = [0, 0, 0]) {
   const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
   const gravelAmt = worldGravelMask(x, z) * (w[0] + w[1]) * (1 - paved) * 0.28
   const grassAmt = forestGrassMask(x, z, w[0] + w[1]) * (1 - paved) * 0.34
+  const wearAmt = smoothstep((turnWear(x, z, q, h) - 0.3) / 0.4) * (1 - paved) * WEAR_WEIGHT
   for (let c = 0; c < 3; c++) {
+    out[c] = lerp(out[c], WEAR.avg[c] * WEAR.tint[c] * tint[c] * variation, wearAmt)
     out[c] = lerp(out[c], GRAVEL.avg[c] * GRAVEL.tint[c] * tint[c] * variation, gravelAmt)
     out[c] = lerp(out[c], GRASS.avg[c] * GRASS.tint[c] * tint[c] * variation, grassAmt)
     out[c] = lerp(out[c], ASPHALT_AVG[c] * ASPHALT_GAIN * tint[c] * variation, paved)
     out[c] = lerp(out[c], ROAD_GRAVEL.avg[c] * ROAD_GRAVEL.tint[c] * tint[c] * variation, roadGravelMask(x, z) * paved * 0.32)
   }
   return out
+}
+
+// How much of the grass layer the ground shader paints at a point, 0–1, from the patches last passed
+// to setForestPatches. Same terms as forestCover: the patch falloff, desert and dirt only outside
+// yards, and nothing on the paved road. 1 is solid lawn.
+export function grassCoverAt(x, z) {
+  const q = closest(x, z)
+  const w = groundLayers(x, z, q, heightFrom(x, z, q))
+  const [end, edge] = paveInside(q)
+  const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
+  return forestGrassMask(x, z, w[0] + w[1]) * (1 - paved)
+}
+
+// Whether a roadside grass patch could paint here at all, 0–1: desert and dirt weight, off the
+// pavement. Sand stays bare outside yards. For placing plants before the patches exist.
+export function grassGroundAt(x, z) {
+  const q = closest(x, z)
+  const w = groundLayers(x, z, q, heightFrom(x, z, q))
+  const [end, edge] = paveInside(q)
+  const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
+  return (w[0] + w[1]) * (1 - paved)
 }
 
 const groundTexCache = new Map()
@@ -1863,9 +2104,20 @@ function decodePackedNormal(nr) {
   return vec3(nxy, nz).mul(0.5).add(0.5)
 }
 
+// Half `slot` of the two-tile patch atlas. Repeat is done by hand, so the mip level
+// comes from the unwrapped coordinate; a half-texel inset keeps bilinear off the seam.
+function sampleAtlas(at, slot) {
+  const inset = 0.5 / 2048
+  const u = fract(at.x).mul(0.5 - 2 * inset).add(slot * 0.5 + inset)
+  const scaled = at.mul(vec2(0.5, 1))
+  return texture(loadGroundTexture('patch_atlas_color', true), vec2(u, fract(at.y))).grad(dFdx(scaled), dFdy(scaled))
+}
+
 function samplePacked(world, spec, luma) {
   const at = world.div(spec.tile)
-  const color = texture(loadGroundTexture(`${spec.name}_color`, true), at).rgb
+  const color = (
+    spec.atlas === undefined ? texture(loadGroundTexture(`${spec.name}_color`, true), at) : sampleAtlas(at, spec.atlas)
+  ).rgb
   const sample = {
     color: color.mul(vec3(...spec.tint)),
     height: dot(color, luma).sub(spec.mean).div(spec.std).mul(0.02),
@@ -1979,9 +2231,21 @@ function groundMaterial() {
   const paved = float(1).sub(cover).mul(smoothstepNode(0, 1.4, road.w)).mul(smoothstepNode(0, 1.4, road.z))
 
   const gravel = samplePacked(world, GRAVEL, luma)
+  const worn = samplePacked(world, WEAR, luma)
   const grass = samplePacked(world, GRASS, luma)
   const roadRocks = samplePacked(world, ROAD_GRAVEL, luma)
   const soil = w[0].add(w[1])
+  // Re-sharpen the soft vertex ramp around half weight; broad lobes and the stripe's own
+  // grain push the rim in and out so it does not trace the ground grid.
+  const wearRamp = attribute('wear', 'float')
+  const wearEdge = smoothstepNode(0.3, 0.7, wearRamp.add(lobes.mul(0.3)).add(worn.height.mul(6)))
+    .mul(smoothstepNode(0, 0.2, wearRamp))
+  const wearAmt = fray(
+    wearEdge.mul(float(1).sub(paved)).mul(WEAR_WEIGHT),
+    worn.height,
+    blend('height'),
+    0.45,
+  )
   const gravelAmt = fray(
     worldGravelPatch(world, lobes).mul(soil).mul(float(1).sub(paved)).mul(WORLD_GRAVEL_WEIGHT),
     gravel.height,
@@ -1998,9 +2262,10 @@ function groundMaterial() {
     roadRocks.height,
     asphalt.height,
   )
-  const soilColor = mix(mix(blend('color'), gravel.color, gravelAmt), grass.color, grassAmt)
+  const soilColor = mix(mix(mix(blend('color'), worn.color, wearAmt), gravel.color, gravelAmt), grass.color, grassAmt)
   const soilNormal = blend('normal')
-  const soilRough = mix(mix(blend('rough').mul(0.15).add(0.83), gravel.rough, gravelAmt), grass.rough, grassAmt)
+  const baseRough = mix(blend('rough').mul(0.15).add(0.83), worn.rough, wearAmt)
+  const soilRough = mix(mix(baseRough, gravel.rough, gravelAmt), grass.rough, grassAmt)
 
   const material = new THREE.MeshPhysicalNodeMaterial({ metalness: 0 })
   material.colorNode = mix(mix(soilColor, asphalt.color, paved), roadRocks.color, roadAmt)
@@ -2107,13 +2372,16 @@ export function nearStartArch(x, z, pad = 0) {
   return fwd > -9.5 - pad && fwd < 6 + pad && Math.abs(lateral) < 16.5 + pad
 }
 
-function fixedBox(world, RAPIER, obj, half) {
+function fixedBox(world, RAPIER, obj, half, groups = WORLD_GROUPS, slick = false) {
   obj.updateMatrixWorld()
   const q = obj.quaternion
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
+  const desc = RAPIER.ColliderDesc.cuboid(...half)
+  // A slick wall has no grip: a truck that rubs it slides along instead of being spun out.
+  if (slick) desc.setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0)
   world.createCollider(
-    RAPIER.ColliderDesc.cuboid(...half)
-      .setCollisionGroups(WORLD_GROUPS)
+    desc
+      .setCollisionGroups(groups)
       .setTranslation(obj.position.x, obj.position.y, obj.position.z)
       .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }),
     body,
@@ -2181,7 +2449,8 @@ export function firstTurnRockSpots() {
   // The first two (t 0.06, 0.072) stood inside the t 0.06 spectator cluster: hidden by
   // the people and solid, they stopped the truck dead. The row starts past the crowd.
   // 7 and 8 (t 0.144, 0.156) sat inside the two cars parked at s 104 and 111 (parkedCars.js).
-  for (let i = 2; i < 10; i++) {
+  // 2–4 (t 0.084–0.108, left of the road up the first hill) were removed on request.
+  for (let i = 5; i < 10; i++) {
     if (i === 7 || i === 8) continue
     const specT = 0.06 + i * 0.012
     const lateral = ROAD_HALF + 3 + (i % 5) * 0.45
@@ -2205,12 +2474,21 @@ export function firstTurnRockSpots() {
   return spots
 }
 
+// The truck's hull (vehicle.js) is 0.72 m half-wide but the visible wheels and flares reach 1.25 m,
+// so against the stone face alone the truck sank half a meter into the wall. Bumpers stand
+// BUMPER_INSET in front of every wall face, tall enough that a tilted hull can't ride over. They
+// are in the prop group: the hull hits them, the wheel rays don't, so no wheel perches on them.
+const BUMPER_INSET = 0.53
+const BUMPER_HALF_T = 0.4
+const BUMPER_HALF_H = 1.3
+
 // Deck and parapets as boxes laid along the centerline, so the curved bridge holds cars
 // without waiting on the model (the headless AI test never loads it).
 export function addBridgeCollider(world, RAPIER) {
   const probe = new THREE.Object3D()
   const step = 2.5
   const deckTop = BRIDGE_H + DECK_LIFT
+  const bumperAt = BRIDGE_INNER - BUMPER_INSET + BUMPER_HALF_T
   for (let along = -BRIDGE_END + step / 2; along < BRIDGE_END; along += step) {
     const p = pointAtS(bridgePt.s + along)
     placeYaw(probe, p.x, p.z, p.yaw, deckTop - 0.4, 0)
@@ -2218,6 +2496,8 @@ export function addBridgeCollider(world, RAPIER) {
     for (const side of [-1, 1]) {
       placeYaw(probe, p.x, p.z, p.yaw, deckTop + 0.5, side * (BRIDGE_INNER + 0.25))
       fixedBox(world, RAPIER, probe, [0.25, 0.55, step / 2 + 0.1])
+      placeYaw(probe, p.x, p.z, p.yaw, deckTop + BUMPER_HALF_H - 0.2, side * bumperAt)
+      fixedBox(world, RAPIER, probe, [BUMPER_HALF_T, BUMPER_HALF_H, step / 2 + 0.15], PROP_GROUPS, true)
     }
   }
   const at = (along, lateral) => {
@@ -2230,20 +2510,33 @@ export function addBridgeCollider(world, RAPIER) {
       const b = at(end * WING_END, side * WING_X)
       const dx = b.x - a.x
       const dz = b.z - a.z
+      const len = Math.hypot(dx, dz)
       probe.position.set((a.x + b.x) / 2, deckTop, (a.z + b.z) / 2)
       probe.rotation.set(0, Math.atan2(dx, dz), 0)
-      fixedBox(world, RAPIER, probe, [0.25, 1.1, Math.hypot(dx, dz) / 2])
+      fixedBox(world, RAPIER, probe, [0.25, 1.1, len / 2])
+      // Bumper on the road side of the wing, turned the same way.
+      const mid = at(end * (BRIDGE_END + WING_END) / 2, 0)
+      let nx = dz / len
+      let nz = -dx / len
+      if (nx * (mid.x - probe.position.x) + nz * (mid.z - probe.position.z) < 0) {
+        nx = -nx
+        nz = -nz
+      }
+      const off = 0.25 + BUMPER_INSET - BUMPER_HALF_T
+      probe.position.set(probe.position.x + nx * off, deckTop + BUMPER_HALF_H - 0.2, probe.position.z + nz * off)
+      fixedBox(world, RAPIER, probe, [BUMPER_HALF_T, BUMPER_HALF_H, len / 2 + 0.3], PROP_GROUPS, true)
     }
   }
 }
 
 export function buildWorld(world, scene, RAPIER) {
-  const { positions, colors, layers, uvs, road, indices } = groundGrid()
+  const { positions, colors, layers, uvs, road, wear, indices } = groundGrid()
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   geometry.setAttribute('layers', new THREE.BufferAttribute(layers, 4))
   geometry.setAttribute('road', new THREE.BufferAttribute(road, 4))
+  geometry.setAttribute('wear', new THREE.BufferAttribute(wear, 1))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geometry.setIndex(new THREE.BufferAttribute(indices, 1))
   geometry.computeVertexNormals()
@@ -2253,18 +2546,7 @@ export function buildWorld(world, scene, RAPIER) {
   scene.add(ground)
   addGroundCollider(world, RAPIER, positions, indices)
 
-  const sandstone = new THREE.MeshStandardMaterial({ color: 0x7a5a46, roughness: 0.96, metalness: 0 })
   buildStartArch(world, scene, RAPIER)
-
-  let towerY = terrainHeight(0, 0)
-  for (const [wide, tall] of [[2.2, 5.5], [1.5, 4.2], [0.9, 3.4], [0.45, 2.4]]) {
-    const block = new THREE.Mesh(new THREE.BoxGeometry(wide, tall, wide), sandstone)
-    block.position.set(0, towerY + tall / 2, 0)
-    block.castShadow = true
-    block.receiveShadow = true
-    scene.add(block)
-    towerY += tall
-  }
 
   addBridgeCollider(world, RAPIER)
   new GLTFLoader().loadAsync(BRIDGE_URL).then((gltf) => {
@@ -2298,4 +2580,4 @@ export function buildWorld(world, scene, RAPIER) {
 
 }
 
-// Centerline length ≈ 851 m
+// Centerline length ≈ 1104 m

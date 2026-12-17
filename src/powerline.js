@@ -26,10 +26,28 @@ const TO = 96
 const STEP = 24
 const SINK = 0.08
 const CLEAR = 6.5
-// The neighbourhood tap leaves the feeder here and returns here. Both sit on
-// the open shoulder, clear of the arch and the pits.
+// The neighbourhood tap leaves the feeder here, on the open shoulder clear of
+// the arch and the pits.
 const TAP_WEST = -72
-const TAP_EAST = 72
+
+// The trunk carries on from the last villa pole: east of the houses, over the
+// start straight, onto the strip between the straight and the chicane's hairpin,
+// over the hairpin onto the farm mesa, out between the chicane's two bottom
+// loops and down to the bay dock. Hand-placed: every spot stands at least 4 m
+// past the reach and clear of the fences, the billboard and the paddock, and
+// the road crossings keep the low wire 5.5 m over the road.
+// feed: a transformer pole, one for the farm and one at the dock.
+const TRUNK = [
+  { x: 102, z: -120 },
+  { x: 106, z: -96 },
+  { x: 81, z: -58 },
+  { x: 64, z: -12 },
+  { x: 65, z: 20, feed: true },
+  { x: 70, z: 55 },
+  { x: 84, z: 100 },
+  { x: 86, z: 121 },
+  { x: 84, z: 142, feed: true },
+]
 
 // Street wall of each villa. face/roof/tap are lot-local: where the drop meets
 // the street wall, just under the eave. drive is the gate the pole must miss.
@@ -176,24 +194,42 @@ function between(a, b) {
   return { x: mid.x, z: mid.z, y: sunk(mid.x, mid.z), yaw: a.yaw, fwd: 0, lateral: 0 }
 }
 
+function heading(a, b) {
+  return Math.atan2(b.x - a.x, b.z - a.z)
+}
+
+// Crossarm square to the bisector of the two spans it carries, so a corner
+// pole splits the turn instead of facing one span.
+function bisect(a, b) {
+  return Math.atan2(Math.sin(a) + Math.sin(b), Math.cos(a) + Math.cos(b))
+}
+
+function trunkPoles(from) {
+  const spots = TRUNK.map((p) => ({ x: p.x, z: p.z, y: sunk(p.x, p.z), yaw: 0, fwd: 0, lateral: 0, feed: !!p.feed }))
+  const line = [from, ...spots]
+  for (let i = 1; i < line.length; i++) {
+    const back = heading(line[i - 1], line[i])
+    line[i].yaw = i < line.length - 1 ? bisect(back, heading(line[i], line[i + 1])) : back
+  }
+  return spots
+}
+
 function layout() {
   const runs = feederPoles()
   const feeder = runs.flat()
   const west = closest(feeder, TAP_WEST)
-  const east = closest(feeder, TAP_EAST)
   const crossings = []
   const chain = []
   const drops = []
-  if (west && east) {
+  if (west) {
     const shoreW = shoulder(west.fwd, 1)
-    const shoreE = shoulder(east.fwd, 1)
     const houses = SERVICES.map(housePole)
     const mid = between(shoreW, houses[0])
     chain.push(shoreW)
     if (mid) chain.push(mid)
     chain.push(...houses)
-    chain.push(shoreE)
-    crossings.push([west, shoreW], [east, shoreE])
+    chain.push(...trunkPoles(houses[houses.length - 1]))
+    crossings.push([west, shoreW])
     west.feed = true
     for (let i = 0; i < houses.length; i++) {
       const spot = houses[i]

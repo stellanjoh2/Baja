@@ -1,8 +1,8 @@
 import * as THREE from 'three/webgpu'
 import { WATER_LEVEL, beachWeight, groundTint, terrainMaterial } from './track.js'
 
-// Arid ranges on the seaward side of the bay, behind the yacht (northeast).
-// The south and west horizons stay empty so that side of the island reads as open water.
+// Arid ranges on the seaward side of the bay, behind the yacht (northeast), and a copy of the
+// long range across the south strait. The west horizon stays open water.
 // Visual only: the ground grid stops at the beach, and these meshes never reach it.
 
 function smoothstep(t) {
@@ -202,6 +202,8 @@ function buildIsland(name, height, cx, cz, yaw, step, reach) {
   geometry.setAttribute('layers', new THREE.BufferAttribute(layers, 4))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geometry.setAttribute('road', new THREE.BufferAttribute(road, 4))
+  // No driven line off the track.
+  geometry.setAttribute('wear', new THREE.BufferAttribute(new Float32Array(count), 1))
   geometry.computeTangents()
 
   const mesh = new THREE.Mesh(geometry, terrainMaterial())
@@ -219,6 +221,9 @@ export function createVistas(scene) {
   // Pivot is the map center (ground runs -260..260 by -200..200). Yaw walks the ranges around the island.
   // Long sierra across the north of the bay, behind the yacht.
   root.add(buildIsland('VistaRange', rangeHeight, 160, 530, 0.1, 32, 580))
+  // The same sierra turned half around across the south strait, so that horizon has land too.
+  // The half turn also mirrors it east-west, so the summits don't line up with the north copy.
+  root.add(buildIsland('VistaRangeSouth', rangeHeight, -120, -540, Math.PI - 0.18, 32, 580))
   // Two-lobed headland just behind the yacht, with a channel before the range.
   root.add(buildIsland('VistaBay', bayHeight, 168, 286, 0.4, 16, 120))
   // Low islet east of the yacht, still on the land side of the bay.

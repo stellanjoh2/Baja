@@ -20,6 +20,8 @@ const SEAT_SCALE = 0.78
 
 // Palette row 1, columns 12–15. Same gradient the crowd uses for skin.
 const SKIN_SLOTS = [29, 28, 30, 31]
+// Same as PALETTE_BRIGHTNESS in crowd.js.
+const SKIN_BRIGHTNESS = 0.75
 
 // Local degrees off the bind pose. Bone +Y runs to the child; +X pitches, +Z swings the arms forward.
 // [bone, pitch, swing]
@@ -88,9 +90,13 @@ let skin = null
 function sharedMaterials(sourceSkin) {
   boots ??= new THREE.MeshStandardNodeMaterial({ color: 0x1a1c1f, roughness: 0.7, metalness: 0.04 })
   stripe ??= new THREE.MeshStandardNodeMaterial({ color: 0xf3f1ea, roughness: 0.7, metalness: 0 })
+  // The GLB material glows: emissive 0.9 with the palette as its emissive map. The crowd
+  // (crowd.js crowdMaterial) rebuilds it as a plain lit palette with a faint emissive, so do the same.
   if (!skin) {
-    skin = sourceSkin.clone()
-    if (skin.map) skin.colorNode = texture(skin.map).rgb
+    skin = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0, side: THREE.DoubleSide })
+    const color = texture(sourceSkin.map).rgb.mul(SKIN_BRIGHTNESS)
+    skin.colorNode = color
+    skin.emissiveNode = color.mul(0.05)
   }
   return { boots, stripe, skin }
 }

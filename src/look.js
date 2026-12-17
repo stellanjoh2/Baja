@@ -40,6 +40,7 @@ export const LOOK = {
   carBrightness: 0.73,
   palmBrightness: 0.38,
   foliageHue: 0,
+  wind: 1,
   flareElevation: 0.18,
   flareAzimuth: 54,
   flareColor: '#ffc966',

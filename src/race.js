@@ -1,4 +1,7 @@
-const BEST_KEY = 'madcup-best-lap'
+import { GATES } from './track.js'
+
+// Bumped with the center chicane: lap times from the shorter lap no longer compare.
+const BEST_KEY = 'madcup-best-lap-chicane'
 const EPS = 1e-8
 
 // Wide look at the map before the start lights.
@@ -159,6 +162,6 @@ export function onGate(state, gateIndex) {
     state.nextGate = 1
     return { advanced: true, finished: false, lapDone: true }
   }
-  state.nextGate = gateIndex === 3 ? 0 : gateIndex + 1
+  state.nextGate = gateIndex === GATES.length - 1 ? 0 : gateIndex + 1
   return { advanced: true, finished: false, lapDone: false }
 }

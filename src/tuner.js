@@ -69,6 +69,7 @@ const SECTIONS = [
   ['Foliage', [
     ['palmBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
     ['foliageHue', 'Hue', -180, 180, 1],
+    ['wind', 'Wind sway', 0, 3, 0.05],
   ]],
 ]
 

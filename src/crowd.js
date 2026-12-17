@@ -3,9 +3,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { attribute, clamp, cos, float, floor, fract, instancedDynamicBufferAttribute, int, ivec2, mix, mod, select, sin, smoothstep, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
 import { CROWD_BEHIND } from './barriers.js'
 import { foodTruckGuests, nearFoodTruck } from './foodTruck.js'
+import { nearBillboard } from './billboards.js'
 import { nearParkedCar } from './parkedCars.js'
 import { LOTS } from './neighbourhood.js'
-import { BRIDGE_S, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL, WING_END } from './track.js'
+import { BRIDGE_S, JUMP_S, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL, WING_END } from './track.js'
 import { paddockCrew } from './paddock.js'
 import { nearPowerLine } from './powerline.js'
 import { outputFor } from './slowmoAudio.js'
@@ -76,6 +77,10 @@ const KEEP = -1
 const CAP_CHANCE = 0.7
 const PALETTE_BRIGHTNESS = 0.75
 
+const HAIRPIN_LIP = 7.2
+// Nobody stands on the dirt fringe beside the jump ramp or its landing.
+const JUMP_CLEAR = [-22, 26]
+
 // Spectator spots: t along the lap, side (+1 right of travel), people, meters along the road, rows deep.
 const SPOTS = [
   { t: 0.0, side: -1, count: 110, spread: 46, depth: 9, lip: CROWD_BEHIND },
@@ -94,6 +99,12 @@ const SPOTS = [
   { t: 0.755, side: -1, count: 60, spread: 26, depth: 8 },
   { t: 0.86, side: 1, count: 50, spread: 26, depth: 7 },
   { t: 0.94, side: -1, count: 55, spread: 28, depth: 7 },
+  // Center chicane, appended so the spots above keep their draws. The outside of
+  // the big hairpin over the mesa (CP2) and the outside of the bottom hairpin,
+  // behind the water barriers (outer face 6.43 m), like the start. The lake side
+  // of the run south is left to the farm fence.
+  { t: 0.3968, side: -1, count: 85, spread: 44, depth: 9, lip: HAIRPIN_LIP },
+  { t: 0.3628, side: 1, count: 45, spread: 24, depth: 7, lip: HAIRPIN_LIP },
 ]
 // Closest safe stand is on the berm lip; rows fan out onto walls and ridges.
 const MIN_ROW = 8.5
@@ -361,6 +372,14 @@ function shyStep(x, y, z, seat, rand, edge, danger) {
   return null
 }
 
+// Signed meters from a to b along the lap, the short way round.
+function gapAlong(a, b) {
+  let d = (b - a) % TRACK_LENGTH
+  if (d > TRACK_LENGTH / 2) d -= TRACK_LENGTH
+  if (d < -TRACK_LENGTH / 2) d += TRACK_LENGTH
+  return d
+}
+
 function angDelta(from, to) {
   return Math.atan2(Math.sin(to - from), Math.cos(to - from))
 }
@@ -418,9 +437,11 @@ function placeSpot(spot, rand, taken) {
   // The first stretch only accepts the lip fringe; after that the berm fills as before.
   const fringeTries = spot.count * 8
   for (let tries = 0; tries < spot.count * 40 && people.length < spot.count; tries++) {
-    const bold = close < closeGoal && tries < fringeTries
     const along = (rand() - 0.5) * spot.spread
     const p = pointAtS(center.s + along)
+    const fromJump = gapAlong(JUMP_S, p.s)
+    const onRamp = fromJump > JUMP_CLEAR[0] && fromJump < JUMP_CLEAR[1]
+    const bold = close < closeGoal && tries < fringeTries && !onRamp
     if (onBridge(p.s)) continue
     const roadY = terrainHeight(p.x, p.z)
     // Denser near the road, but the front is a band with a sideways wobble, not a ruled line.
@@ -453,7 +474,7 @@ function placeSpot(spot, rand, taken) {
         latAbs += 2
         continue
       }
-      if (nearFoodTruck(x, z) || nearParkedCar(x, z)) {
+      if (nearFoodTruck(x, z) || nearParkedCar(x, z) || nearBillboard(x, z)) {
         latAbs += 2.4
         continue
       }
