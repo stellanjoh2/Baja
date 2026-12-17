@@ -2180,7 +2180,9 @@ export function firstTurnRockSpots() {
   const spots = []
   // The first two (t 0.06, 0.072) stood inside the t 0.06 spectator cluster: hidden by
   // the people and solid, they stopped the truck dead. The row starts past the crowd.
+  // 7 and 8 (t 0.144, 0.156) sat inside the two cars parked at s 104 and 111 (parkedCars.js).
   for (let i = 2; i < 10; i++) {
+    if (i === 7 || i === 8) continue
     const specT = 0.06 + i * 0.012
     const lateral = ROAD_HALF + 3 + (i % 5) * 0.45
     const scale = 1.05 + (i % 4) * 0.22
