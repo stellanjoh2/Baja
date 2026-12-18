@@ -12,6 +12,7 @@ const CORNERS = [
 await RAPIER.init()
 
 const failures = []
+let lastRotation = []
 
 await scenario('settles', () => 0, (t) => input(), (s) => {
   expect(s.end.up > 0.98, `up ${s.end.up}`)
@@ -100,12 +101,14 @@ await scenario('launch squat and brake dive', () => 0, (t) => input({
   expect(planted, 'a wheel left the ground on launch')
   const wheel = Math.max(
     ...s.samples.filter((sample) => sample.t > 0.35).flatMap((sample) => [
-      sample.frontComp, sample.rearComp, -sample.frontComp, -sample.rearComp,
+      sample.frontComp, sample.rearComp,
     ]),
   )
+  const droop = Math.max(...s.samples.filter((sample) => sample.t > 0.35).flatMap((sample) => [-sample.frontComp, -sample.rearComp]))
+  expect(droop < SUSPENSION.maxDroop + 0.005, `wheel hung too far ${droop.toFixed(3)}`)
   expect(squat > 0.1, `launch squat ${squat.toFixed(3)}`)
   expect(dive > 0.08, `brake dive ${dive.toFixed(3)}`)
-  expect(wheel < SUSPENSION.maxTravel + 0.005, `wheel left the arch ${wheel.toFixed(3)}`)
+  expect(wheel < SUSPENSION.maxSqueeze + 0.005, `wheel left the arch ${wheel.toFixed(3)}`)
   expect(s.minGrounded >= 4, `grounded ${s.minGrounded}`)
 }, 4)
 
@@ -143,6 +146,18 @@ await scenario('airborne wheels ignore pitch', () => 0, (t, body) => {
   expect(droop < 0.08, `hung ${droop.toFixed(3)}`)
 }, 1.4)
 
+await scenario('hard stop locks all four and dips the nose', () => 0, (t) => input({
+  throttle: t < 3 ? 1 : 0,
+  brake: t >= 3 ? 1 : 0,
+}), (s) => {
+  const stopping = s.samples.filter((sample) => sample.t > 3.2 && sample.speed > 2 && !sample.reversing)
+  expect(stopping.length > 30, 'stop was too short to judge')
+  expect(stopping.every((sample) => sample.spin.every((omega) => omega === 0)), 'a wheel kept turning')
+  const settled = stopping.filter((sample) => sample.t > 3.4)
+  const dip = settled.reduce((sum, sample) => sum - sample.nose, 0) / settled.length
+  expect(dip > 0.135 && dip < 0.18, `nose dip ${dip.toFixed(3)}`)
+}, 4.6)
+
 await scenario('brakes straight', () => 0, (t) => input({
   throttle: t < 3 ? 1 : 0,
   brake: t >= 3 ? 1 : 0,
@@ -164,6 +179,32 @@ await scenario('reverse climbs a grade', (_x, z) => -z * Math.tan((18 * Math.PI)
   expect(climbed > 1.5, `climbed ${climbed.toFixed(2)}`)
   expect(s.minUp > 0.85, `up ${s.minUp}`)
 }, 2.6)
+
+await scenario('half pedal backs up a hill from a stop', (_x, z) => -z * Math.tan((15 * Math.PI) / 180), (t, body) => {
+  if (t < 1) body.setLinvel({ x: 0, y: body.linvel().y * 0.5, z: 0 }, true)
+  return input({ brake: t < 1 ? 0 : 0.5, handbrake: t < 1 })
+}, (s) => {
+  const backed = s.at(1).z - s.end.z
+  const rolled = Math.max(...s.samples.filter((sample) => sample.t > 1).map((sample) => sample.z)) - s.at(1).z
+  expect(rolled < 0.06, `rolled back ${rolled.toFixed(2)}`)
+  expect(backed > 2.6, `backed up ${backed.toFixed(2)}`)
+}, 3)
+
+// Wheelbase is 3 m. Full lock at walking pace has to follow the front wheels, not push wide.
+await scenario('tight turn at a crawl', () => 0, (t, body) => {
+  const v = body.linvel()
+  return input({
+    throttle: Math.min(1, Math.max(0, (3 - Math.hypot(v.x, v.z)) * 0.6 + 0.1)),
+    steer: t > 2 ? 1 : 0,
+  })
+}, (s) => {
+  const early = Math.abs(s.at(2.5).yaw - s.at(2).yaw)
+  const rows = s.samples.filter((sample) => sample.t > 4)
+  const mean = (key) => rows.reduce((sum, sample) => sum + Math.abs(sample[key]), 0) / rows.length
+  const radius = mean('speed') / mean('yawRate')
+  expect(early > 0.12, `turned only ${early.toFixed(3)} in half a second`)
+  expect(radius < 4.5, `radius ${radius.toFixed(2)}`)
+}, 5)
 
 await scenario('nitro walks the nose up', () => 0, (t) => input({
   throttle: t > 0.35 && t < 3.6 ? 1 : 0,
@@ -255,6 +296,7 @@ async function scenario(name, heightAt, script, check, seconds) {
   world.propagateModifiedBodyPositionsToColliders()
 
   const samples = []
+  lastRotation = []
   let minUp = 1
   let minGrounded = 4
   const frames = Math.round(seconds / DT)
@@ -332,6 +374,11 @@ function measure(body, vehicle, t) {
     rearComp: compression(vehicle, 2, 3),
     braking: vehicle.braking,
     reversing: vehicle.reversing,
+    spin: [0, 1, 2, 3].map((i) => {
+      const turned = vehicle.wheelRotation(i) - (lastRotation[i] ?? 0)
+      lastRotation[i] = vehicle.wheelRotation(i)
+      return turned
+    }),
     nose: forwardY(q),
     frontDown: (vehicle.wheelIsInContact(0) ? 1 : 0) + (vehicle.wheelIsInContact(1) ? 1 : 0),
     rearDown: (vehicle.wheelIsInContact(2) ? 1 : 0) + (vehicle.wheelIsInContact(3) ? 1 : 0),

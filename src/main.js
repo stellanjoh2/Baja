@@ -14,10 +14,12 @@ import { createFlag } from './flag.js'
 import { createFoodTruck } from './foodTruck.js'
 import { createBillboards } from './billboards.js'
 import { createParkedCars } from './parkedCars.js'
+import { createTvVan } from './tvVan.js'
 import { advanceWind, createFlora, setFoliageHue, setPalmBrightness, setWind } from './flora.js'
 import { createLook } from './grade.js'
 import { createLighthouse } from './lighthouse.js'
 import { createBeach } from './beach.js'
+import { createBeachfront } from './beachfront.js'
 import { createRings } from './rings.js'
 import { createPowerLine } from './powerline.js'
 import { createSeagulls } from './seagulls.js'
@@ -31,16 +33,18 @@ import { addVillas } from './villas.js'
 import { createDrone } from './drone.js'
 import { createHelicopter } from './helicopter.js'
 import { createTuner } from './tuner.js'
+import { createPhotoMode } from './photoMode.js'
 import { createPlacer } from './placer.js'
 import { createHud } from './hud.js'
 import { createJuice } from './juice.js'
 import { advanceProgress, createProgress, createRacer, driveRacer, observe, resetProgress, startRacer } from './ai.js'
-import { MAP_INTRO, begin, countdownLabel, createRace, crossedGate, formatTime, onGate, startLights, tick } from './race.js'
+import { MAP_INTRO, begin, countdownLabel, createRace, crossedGate, formatTime, onGate, skipIntro, startLights, tick } from './race.js'
 import { PLAYER_SLOT, createRivals } from './rivals.js'
 import { addPaddock } from './paddock.js'
 import { buildWorld, CENTERLINE, GATES, gridPose, groundColorAt, isOffLimits, nearestOnTrack, onPavement, pointAtS, respawnPose, roadPose, setAsphaltSun, terrainHeight, TRACK_HALF, TRACK_LENGTH } from './track.js'
 import { seatDrivers } from './driver.js'
-import { CORNERS, poseWheels, rigTruck, setTruckBrightness } from './truck.js'
+import { CORNERS, paintTruck, poseWheels, rigTruck, setTruckBrightness } from './truck.js'
+import { YELLOW } from './palette.js'
 import { createWater } from './water.js'
 import { AIR, airControl, applyDrag, createNitro, createTruckBody, createVehicle, forEachShellContact, placeBody, stepNitro, SUSPENSION } from './vehicle.js'
 import { LOOK } from './look.js'
@@ -68,7 +72,11 @@ const HELI_ZOOM_START = 0.8
 const HELI_ZOOM_END = 1.05
 // FPS head bob: how hard a change in truck velocity (m/s) kicks the head spring, and road rumble in meters.
 const FPS_BOB_KICK = 0.33
-const FPS_RUMBLE = 0.009
+const FPS_RUMBLE = 0.016875
+// Rumble speed: 1 is the original rate; lower is a slower, softer shake at the same size.
+const FPS_RUMBLE_RATE = 0.5625
+// Aerial replay cams (heli, drone) hold a slight Dutch angle, in degrees. The drone leans the other way.
+const AERIAL_DUTCH = 3
 // Auto-race fps cut: the driver's eyes follow the truck ahead. The target is the next rival up
 // the road by race progress (at most FPS_TRACK_RANGE track meters on), so it stays the same truck
 // through a hairpin instead of dropping out of a fixed cone. One closer than FPS_TRACK_MIN in a
@@ -114,6 +122,9 @@ let paused = false
 let tunerToggledAt = -Infinity
 let unlockPausedAt = -Infinity
 let placeMode = false
+let photo = null
+let closePanel = null
+let stowPanel = null
 
 const suspension = [0, 0, 0, 0]
 let hud = null
@@ -134,6 +145,16 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault()
   if (placeMode && (event.code === 'F3' || event.code === 'F4' || event.code === 'Escape')) {
     event.preventDefault()
+    return
+  }
+  // Photo mode has its own keys. P and H hide its panel, Esc leaves, and the placer must not open on top.
+  if (photo?.on) {
+    if (['F3', 'F5', 'Tab'].includes(event.code)) event.preventDefault()
+    if (event.code === 'KeyM') event.stopImmediatePropagation()
+    if (event.repeat) return
+    if (event.code === 'KeyH') stowPanel()
+    // The first Esc gives back the mouse or leaves fullscreen. Only the next one leaves photo mode.
+    if (event.code === 'Escape' && !photo.escTaken()) closePanel()
     return
   }
   if (event.code === 'KeyH' && !event.repeat) hud?.toggle()
@@ -173,6 +194,8 @@ window.addEventListener('keydown', (event) => {
     setPaused(!paused)
   }
   if (paused) return
+  // Before the menu check below, so the press that starts a race doesn't also skip its intro.
+  if (event.code === 'KeyW' && !event.repeat && !placeMode) skipRaceIntro?.()
   if (hud && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(event.code)) {
     hud.setMenuVisible(false)
     startFromMenu?.()
@@ -180,6 +203,7 @@ window.addEventListener('keydown', (event) => {
 })
 // Set once the race exists: driving off the menu starts a race, so the rivals have one to run.
 let startFromMenu = null
+let skipRaceIntro = null
 // While the mouse is captured the browser keeps Esc for itself and only reports the
 // unlock. The tuner (P) also releases the mouse, and that must not pause.
 document.addEventListener('pointerlockchange', () => {
@@ -259,28 +283,57 @@ function smooth01(t) {
   return u * u * (3 - 2 * u)
 }
 
-// High and wide, south of the grid, drifting in across the whole intro.
-// Horizon stays high; the straight leads past pole. u is 0..1.
+// The opening flight. In low off the sea with the beachfront ahead, west along the
+// boardwalk, then a long left turn over the end villas that opens onto the grid.
+// Position and aim share one parameter, so each aim point belongs to the position beside it.
+// The last point hangs off the pole truck, high enough to see the grid over the bank and cacti.
+const INTRO_PATH = [
+  [32, 11, -229],
+  [6, 13, -224],
+  [-24, 17, -217],
+  [-62, 22, -202],
+  [-84, 26, -176],
+  [-80, 27, -144],
+]
+const INTRO_AIM = [
+  [-16, 6, -176],
+  [-18, 6, -172],
+  [-22, 7, -160],
+  [-24, 8, -148],
+  [-18, 8, -132],
+  [-8, 10, -108],
+]
+let introFlight = null
+
 function mapIntroShot(u, truck) {
-  const t = smooth01(u)
-  const fx = Math.sin(truck.yaw)
-  const fz = Math.cos(truck.yaw)
-  const rx = fz
-  const rz = -fx
-  const back = 64 - t * 16
-  const rise = 19 - t * 6.5
-  const side = 52 - t * 20
-  const lead = 20 - t * 9
+  if (!introFlight) {
+    const fx = Math.sin(truck.yaw)
+    const fz = Math.cos(truck.yaw)
+    const end = new THREE.Vector3(truck.x - fx * 48 + fz * 32, truck.y + 20, truck.z - fz * 48 - fx * 32)
+    const aim = new THREE.Vector3(truck.x - fx * 2, truck.y + 1.5, truck.z - fz * 2)
+    const curve = (points, last) => new THREE.CatmullRomCurve3([...points.map((p) => new THREE.Vector3(...p)), last], false, 'centripetal')
+    introFlight = { path: curve(INTRO_PATH, end), aim: curve(INTRO_AIM, aim), p: new THREE.Vector3(), l: new THREE.Vector3() }
+  }
+  const { path, aim, p, l } = introFlight
+  // Already moving on the first frame, and easing down to a drift by the last.
+  const s = u * (1.3 - 0.3 * u * u)
+  const t = path.getUtoTmapping(clamp(s, 0, 1))
+  path.getPoint(t, p)
+  aim.getPoint(t, l)
+  // Leans out on the approach, banks into the turn, then levels. The sway on top keeps it
+  // alive like a hand-flown craft, and dies away so the cut to the grid lands level.
+  const bank = Math.sin(Math.PI * smooth01((u - 0.12) / 0.8))
+  const loose = 1 - smooth01((u - 0.7) / 0.3)
   return {
-    x: truck.x - fx * back + rx * side,
-    y: truck.y + rise,
-    z: truck.z - fz * back + rz * side,
-    lx: truck.x + fx * lead,
-    ly: truck.y + 3.4,
-    lz: truck.z + fz * lead,
-    fov: 45 - t * 7,
-    roll: 0.022 - t * 0.012,
-    tilt: 0.04 - t * 0.07,
+    x: p.x,
+    y: p.y + Math.sin(u * 9) * 0.5 * loose,
+    z: p.z,
+    lx: l.x,
+    ly: l.y,
+    lz: l.z,
+    fov: 50 - smooth01((u - 0.45) / 0.55) * 12,
+    roll: bank * 0.17 - 0.07 * (1 - smooth01(u / 0.35)) + Math.sin(u * 13) * 0.018 * loose + 0.01 * (1 - loose),
+    tilt: 0.05 * (1 - smooth01(u / 0.3)) - 0.03 * smooth01((u - 0.6) / 0.4) + Math.sin(u * 10 + 1) * 0.016 * loose,
   }
 }
 
@@ -302,8 +355,9 @@ function poleSubject(list) {
   return { x: p.x, y: p.y, z: p.z, yaw: gridPose(0).yaw }
 }
 
+// Helicopter clock. Zero is five seconds before the countdown, where his pass was timed from.
 function cineClock(race) {
-  return race.intro > 0 ? MAP_INTRO - race.intro : MAP_INTRO + (5 - race.countdown)
+  return race.intro > 0 ? 5 - race.intro : 5 + (5 - race.countdown)
 }
 
 // 4 = overview of the grid and the start, 3 = high push-in, 2 = rake into the player.
@@ -429,8 +483,11 @@ async function main() {
   const MAX_RENDER_WIDTH = 1920
   const MAX_RENDER_HEIGHT = 1080
   const fitRenderer = () => {
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2, MAX_RENDER_WIDTH / innerWidth, MAX_RENDER_HEIGHT / innerHeight))
-    renderer.setSize(innerWidth, innerHeight)
+    // Photo mode can crop the view to a picture format, and renders larger for the frame it saves.
+    const { w, h } = photo?.frame() ?? { w: innerWidth, h: innerHeight }
+    renderer.setPixelRatio(photo?.pixelRatio(w, h) ?? Math.min(devicePixelRatio, 2, MAX_RENDER_WIDTH / w, MAX_RENDER_HEIGHT / h))
+    renderer.setSize(w, h)
+    renderer.domElement.style.margin = `${(innerHeight - h) / 2}px 0 0 ${(innerWidth - w) / 2}px`
   }
   fitRenderer()
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -534,6 +591,12 @@ async function main() {
   const skyClear = smoothstep(float(-0.02), float(0.42), positionWorldDirection.y)
   const wireMix = uniform(0)
   const wireBg = uniform(new THREE.Color(0x2a2a2a))
+  // The sky as the background draws it, looked up along any direction (the water's mirror).
+  const skyAt = (dir) => {
+    const uv = equirectUV(dir)
+    const sky = texture(hdri, vec2(uv.x.sub(hdriTurn).fract(), uv.y)).rgb.mul(skyIntensity)
+    return mix(fogSky, sky, mix(float(1), smoothstep(float(-0.02), float(0.42), dir.y), fogOpacity))
+  }
   scene.backgroundNode = mix(mix(fogSky, skySample, mix(float(1), skyClear, fogOpacity)), wireBg, wireMix)
   scene.backgroundIntensity = 1
   scene.environment = hdri
@@ -558,7 +621,7 @@ async function main() {
   sun.shadow.camera.bottom = -65
   sun.shadow.bias = -0.0004
   scene.add(sun, sun.target)
-  const water = createWater(scene, sun)
+  const water = createWater(scene, sun, skyAt)
   const SUN_DISTANCE = 65
   const SUN_OFFSET = new THREE.Vector3()
   const sunDir = new THREE.Vector3()
@@ -620,11 +683,15 @@ async function main() {
     juice.setLight(['r', 'g', 'b'].map((c, i) => sunC[c] * sunK + skyC[c] * hemiK + skyDiffuse[i] * scene.environmentIntensity))
   }
   const juice = createJuice(scene)
-  const tuner = createTuner(applyLook)
+  const tuner = createTuner(applyLook, {
+    onClose: () => photo?.exit(),
+    keepOpen: () => photo?.on,
+    onStow: (stowed) => photo?.setStowed(stowed),
+  })
   applyLook(tuner.settings)
   grade = createLook(renderer, scene, camera, tuner.settings)
   // Dev only: lets profiling tools read renderer.info and walk the scene. Stripped from builds.
-  if (import.meta.env.DEV) globalThis.__baja = { renderer, scene, camera, world, grade }
+  if (import.meta.env.DEV) globalThis.__baja = { renderer, scene, camera, world, grade, skyAt, race: () => race }
   showLoading('Building track')
   buildWorld(world, scene, RAPIER)
   addPaddock(world, scene, RAPIER)
@@ -643,20 +710,22 @@ async function main() {
   const balloons = await createBalloons(scene)
   const seagulls = await createSeagulls(scene)
   createLighthouse(scene)
-  const beach = await createBeach(scene)
+  await createBeach(scene)
   const rings = await createRings(scene)
   await createPowerLine(scene)
   lensFlare = await createSunLensFlare({ camera, RAPIER, world, sunDir })
-  vistas = createVistas(scene)
+  vistas = createVistas(scene, skyAt)
   applyLook(tuner.settings)
   createYacht(scene)
-  const piers = await createDocks(scene)
-  await createFishingBoats(scene, piers)
+  await createDocks(scene)
+  const beachfront = await createBeachfront(scene)
+  await createFishingBoats(scene)
   const jetskis = await createJetskis(scene)
   const flag = await createFlag(scene, world, RAPIER)
   await createFoodTruck(scene, world, RAPIER)
   await createBillboards(scene, world, RAPIER)
   await createParkedCars(scene, world, RAPIER)
+  await createTvVan(scene, world, RAPIER)
   const armAudio = () => {
     juice.resume()
     crowd.resume()
@@ -671,6 +740,8 @@ async function main() {
   const model = gltf.scene
   // Clone before the player's rig starts moving hubs and arms; rivals read rest poses from the clone.
   const rivals = createRivals(world, scene, model)
+  // After the rivals: their clones are repainted from the original paint material.
+  paintTruck(model, YELLOW)
   scene.add(model)
   const truck = rigTruck(model)
   const wheels = truck.wheels
@@ -694,7 +765,7 @@ async function main() {
   const nitro = createNitro(1)
   const playerRacer = createRacer(world, body, vehicle, {
     name: 'Auto',
-    color: 0xe23d8c,
+    color: YELLOW,
     pace: 1.2,
     nitroChance: 0.9,
     bias: 0,
@@ -728,6 +799,7 @@ async function main() {
     fov: 42,
     roll: 0,
     tilt: 0,
+    introT: 0,
     vx: 0, vy: 0, vz: 0,
     lvx: 0, lvy: 0, lvz: 0,
     fovV: 0,
@@ -756,6 +828,7 @@ async function main() {
     }
     cine.armed = true
     cine.shot = 0
+    cine.introT = 0
     cine.vx = cine.vy = cine.vz = 0
     cine.lvx = cine.lvy = cine.lvz = 0
     cine.fovV = 0
@@ -808,6 +881,7 @@ async function main() {
   startFromMenu = () => {
     if (race.phase === 'menu') startRace(false)
   }
+  skipRaceIntro = () => skipIntro(race)
   hud.setMenuVisible(true)
 
   function respawn(reason, pose = respawnPose(race.lastGate)) {
@@ -908,10 +982,42 @@ async function main() {
       }
     })
     : null
+  const fitView = () => {
+    const { w, h } = photo?.frame() ?? { w: innerWidth, h: innerHeight }
+    camera.aspect = w / h
+    camera.updateProjectionMatrix()
+    fitRenderer()
+  }
+  // What the game was doing when photo mode froze it.
+  let beforePhoto = null
+  photo = createPhotoMode({
+    camera,
+    canvas: renderer.domElement,
+    trucks: [{ name: 'You', model }, ...rivals.list.map((r) => ({ name: r.spec.name, model: r.model }))],
+    fit: fitView,
+    showPanel: () => tuner.toggleStowed(),
+    onActive(on) {
+      keys.clear()
+      tuner.setHint(on ? 'P to hide' : 'P to close')
+      if (on) {
+        placer?.close()
+        beforePhoto = { paused, hudFree: document.body.classList.contains('hud-free') }
+        setPaused(true, true)
+      } else {
+        setPaused(beforePhoto.paused, beforePhoto.hudFree)
+        model.visible = true
+        for (const r of rivals.list) r.model.visible = true
+        cameraSnap = true
+      }
+    },
+  })
+  tuner.addTab('PHOTO', photo.page, photo.enter)
+  closePanel = tuner.close
+  stowPanel = tuner.toggleStowed
   let lookIdle = 1
   let draggingLook = false
   renderer.domElement.addEventListener('pointerdown', (event) => {
-    if (placeMode) return
+    if (placeMode || photo.on) return
     if (event.button !== 0) return
     draggingLook = true
     renderer.domElement.setPointerCapture(event.pointerId)
@@ -919,7 +1025,7 @@ async function main() {
   })
   window.addEventListener('pointerup', () => { draggingLook = false })
   window.addEventListener('pointermove', (event) => {
-    if (placeMode) return
+    if (placeMode || photo.on) return
     const locked = document.pointerLockElement === renderer.domElement
     if (!locked && !draggingLook) return
     if (freeCam.on) {
@@ -933,7 +1039,8 @@ async function main() {
   })
 
   function simulate(dt) {
-    let input = readInput()
+    // Photo mode borrows the driving keys, so time rolled on there keeps the pedals it was frozen with.
+    let input = photo.on ? { ...latestInput, reset: false } : readInput()
     const risingReset = input.reset && !resetHeld
     resetHeld = input.reset
     if (risingReset) respawn('Reset')
@@ -1360,7 +1467,7 @@ async function main() {
   // truck's velocity changes, so the driver's head lags bumps, landings, braking and turns.
   const fpsHead = {
     ready: false, t: 0, vx: 0, vy: 0, vz: 0,
-    y: 0, yV: 0, x: 0, xV: 0, z: 0, zV: 0, rumble: 0, rumbleX: 0,
+    y: 0, yV: 0, x: 0, xV: 0, z: 0, zV: 0, rumble: 0, rumbleX: 0, lastT: 0, ph1: 0, ph2: 0, ph3: 0, phX: 0, phX2: 0,
   }
   const fpsRight = new THREE.Vector3()
   const fpsUp = new THREE.Vector3()
@@ -1512,9 +1619,12 @@ async function main() {
   function frame(now) {
     const dt = Math.min((now - last) / 1000, 0.05)
     last = now
+    // Photo mode can let the frozen world run for a frame: exactly one physics step.
+    const photoStep = photo.takeStep(keys)
+    if (photoStep) paused = false
     const timeScale = paused ? 0 : crashScale()
     // World time. Cameras and the HUD stay on the real clock.
-    const simDt = dt * timeScale
+    const simDt = photoStep ? 1 / 60 + 1e-6 : dt * timeScale
     if (!paused) {
       if (crash.on) {
         crash.t += dt
@@ -1551,7 +1661,7 @@ async function main() {
     syncVisuals(appliedSteer, alpha)
     rivals.sync(alpha, simDt, juice)
     crowd.update(simDt, model.position.x, model.position.z, paused || hud.isMuted())
-    beach.update(simDt)
+    beachfront.update(simDt)
     rings.update(simDt)
     forward.set(0, 0, 1).applyQuaternion(model.quaternion)
     nitroVisual = truck.flame.update(!paused && nitro.active, paused ? dt : simDt, paused ? null : {
@@ -1603,9 +1713,16 @@ async function main() {
     hud.setSpeed(kmh)
     hud.setBars(suspension)
 
-    // Wide map shot, then one grid overview, then countdown shots on 3/2. The last second eases into the chase cam.
+    // Villa flight, then one grid overview, then countdown shots on 3/2. The last second eases into the chase cam.
     const counting = race.phase === 'countdown' && cine.armed
-    const introBlend = counting && race.intro > 0 ? mapIntroBlend(race.intro) : null
+    let introBlend = null
+    if (counting && race.intro > 0) {
+      // The race clock moves in physics steps. Run the flight on frame time and lean it
+      // toward that clock, so it stays smooth and still ends on the cut.
+      cine.introT += simDt
+      cine.introT += (MAP_INTRO - race.intro - cine.introT) * Math.min(1, simDt * 3)
+      introBlend = mapIntroBlend(MAP_INTRO - cine.introT)
+    }
     const cineShot = counting && !introBlend ? Math.max(1, Math.ceil(race.countdown)) : 0
     if (counting && cineShot === 1 && cine.shot !== 1) {
       cine.shot = 1
@@ -1641,6 +1758,7 @@ async function main() {
       })
       flag.update(simDt)
       advanceWind(simDt)
+      water.advance(simDt)
       heli.update(paused ? dt : simDt, {
         paused,
         silent: hud.isMuted(),
@@ -1663,6 +1781,8 @@ async function main() {
     const targetYaw = Math.atan2(forward.x, forward.z)
     if (placeMode) {
       placer.update(dt, keys)
+    } else if (photo.on) {
+      photo.update(dt, keys)
     } else if (hudFree) {
       if (!freeCam.on) armFreeCam()
       freeEuler.set(freeCam.pitch, freeCam.yaw, 0)
@@ -1888,7 +2008,8 @@ async function main() {
         const clearance = target.clearance ?? 3.2
         const floorY = terrainHeight(target.x, target.z) + clearance
         target.y = Math.max(target.y, floorY)
-        if (cine.shot !== shotId) {
+        // The flight is already a smooth curve. Springs would only trail behind it.
+        if (introBlend || cine.shot !== shotId) {
           cine.x = target.x
           cine.y = target.y
           cine.z = target.z
@@ -1905,17 +2026,17 @@ async function main() {
           cine.tiltV = 0
           cine.shot = shotId
         } else {
-          const glide = introBlend ? 4.2 : 5.2
-          const lookGlide = introBlend ? 4.4 : 5.8
+          const glide = 5.2
+          const lookGlide = 5.8
           ;[cine.x, cine.vx] = damp(cine.x, cine.vx, target.x, glide, 0.92, dt)
           ;[cine.y, cine.vy] = damp(cine.y, cine.vy, target.y, glide, 0.92, dt)
           ;[cine.z, cine.vz] = damp(cine.z, cine.vz, target.z, glide, 0.92, dt)
           ;[cine.lx, cine.lvx] = damp(cine.lx, cine.lvx, target.lx, lookGlide, 0.9, dt)
           ;[cine.ly, cine.lvy] = damp(cine.ly, cine.lvy, target.ly, lookGlide, 0.9, dt)
           ;[cine.lz, cine.lvz] = damp(cine.lz, cine.lvz, target.lz, lookGlide, 0.9, dt)
-          ;[cine.fov, cine.fovV] = damp(cine.fov, cine.fovV, target.fov, introBlend ? 3.2 : 4.4, 0.9, dt)
-          ;[cine.roll, cine.rollV] = damp(cine.roll, cine.rollV, target.roll, introBlend ? 2.8 : 3.6, 0.95, dt)
-          ;[cine.tilt, cine.tiltV] = damp(cine.tilt, cine.tiltV, target.tilt, introBlend ? 2.6 : 4.6, 0.95, dt)
+          ;[cine.fov, cine.fovV] = damp(cine.fov, cine.fovV, target.fov, 4.4, 0.9, dt)
+          ;[cine.roll, cine.rollV] = damp(cine.roll, cine.rollV, target.roll, 3.6, 0.95, dt)
+          ;[cine.tilt, cine.tiltV] = damp(cine.tilt, cine.tiltV, target.tilt, 4.6, 0.95, dt)
         }
         cine.y = Math.max(cine.y, terrainHeight(cine.x, cine.z) + clearance)
         camera.position.set(cine.x, cine.y, cine.z)
@@ -2006,9 +2127,17 @@ async function main() {
     {
       // Road rumble: small, faster with speed, gone in the air.
       const pace = grounded > 0 ? clamp(kmh / 110, 0, 1) : 0
-      const ft = fpsHead.t
-      fpsHead.rumble = (Math.sin(ft * (10.5 + pace * 12)) * 0.6 + Math.sin(ft * 23.8 + 1.3) * 0.4) * FPS_RUMBLE * pace
-      fpsHead.rumbleX = Math.sin(ft * 7 + 0.7) * FPS_RUMBLE * 0.5 * pace
+      // Phases advance by frequency × time step, so a change of speed bends the wave instead of
+      // jumping it. Uneven frequencies keep it from repeating; the fast one is only a trace.
+      const step = Math.max(0, fpsHead.t - fpsHead.lastT) * FPS_RUMBLE_RATE
+      fpsHead.lastT = fpsHead.t
+      fpsHead.ph1 += step * (10.5 + pace * 12)
+      fpsHead.ph2 += step * 6.3
+      fpsHead.ph3 += step * 23.8
+      fpsHead.phX += step * 7
+      fpsHead.phX2 += step * 4.1
+      fpsHead.rumble = (Math.sin(fpsHead.ph1) * 0.5 + Math.sin(fpsHead.ph2 + 1.9) * 0.35 + Math.sin(fpsHead.ph3 + 1.3) * 0.15) * FPS_RUMBLE * pace
+      fpsHead.rumbleX = (Math.sin(fpsHead.phX + 0.7) * 0.65 + Math.sin(fpsHead.phX2 + 2.4) * 0.35) * FPS_RUMBLE * 0.5 * pace
     }
     heli.root.visible = replayMode !== 'heli'
     // Every fps cut starts from a plain forward gaze and eases onto the truck ahead.
@@ -2044,6 +2173,7 @@ async function main() {
       camera.translateY((wave(1.7, 1.1) * 0.65 + wave(3.1, 0.2) * 0.35) * sway * 0.65)
       camera.translateZ((wave(0.9, 2) * 0.6 + wave(2.2, 0.8) * 0.4) * sway * 0.45)
       camera.rotateZ((wave(0.8, 0.5) * 0.6 + wave(1.9, 1.4) * 0.4) * (buzz ? 0.02 : 0.016) * amp)
+      camera.rotateZ(THREE.MathUtils.degToRad(AERIAL_DUTCH) * (buzz ? -1 : 1))
       // Pitch around the lens's horizontal axis, above the 20% lift.
       const tilt = amp * 1.55
       camera.rotateX(
@@ -2161,9 +2291,24 @@ async function main() {
       }
     }
     if (playView !== 'top') topCam.ready = false
+    if (photo.on) {
+      model.visible = photo.show.player
+      for (const r of rivals.list) r.model.visible = photo.show.rivals
+      heli.root.visible = photo.show.aircraft
+      if (!photo.show.aircraft) drone.root.visible = false
+    }
 
     // Moving the shadow camera by less than a texel makes every shadow edge crawl.
-    tmpA.copy(model.position).applyMatrix4(sunView)
+    // On the opening flight the shadows follow what the camera looks at, not the parked truck.
+    if (introBlend) tmpA.set(cine.lx, model.position.y, cine.lz)
+    else tmpA.copy(model.position)
+    // The shadow map covers about 65 m around its center. Photos taken away from the truck bring it along.
+    if (photo.on && Math.hypot(camera.position.x - tmpA.x, camera.position.z - tmpA.z) > 45) {
+      camera.getWorldDirection(tmpB).setY(0).normalize()
+      tmpA.copy(camera.position).addScaledVector(tmpB, 35)
+      tmpA.y = terrainHeight(tmpA.x, tmpA.z)
+    }
+    tmpA.applyMatrix4(sunView)
     tmpA.x = Math.round(tmpA.x / SHADOW_TEXEL) * SHADOW_TEXEL
     tmpA.y = Math.round(tmpA.y / SHADOW_TEXEL) * SHADOW_TEXEL
     tmpA.applyMatrix4(sunViewInverse)
@@ -2219,18 +2364,19 @@ async function main() {
     try {
       grade.setSun(sunDir)
       grade.render()
+      photo.afterRender()
     } catch (error) {
       hud.setStatus(error.message || String(error))
       return
     }
+    if (photoStep) paused = true
     refreshWireHud()
     requestAnimationFrame(frame)
   }
 
   window.addEventListener('resize', () => {
-    camera.aspect = innerWidth / innerHeight
-    camera.updateProjectionMatrix()
-    fitRenderer()
+    if (photo.on) photo.refit()
+    else fitView()
   })
 
   respawn(null, gridPose(PLAYER_SLOT))

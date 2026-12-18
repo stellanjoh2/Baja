@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { LOTS, PATH_W, WALL_T, pathLinkZ } from './neighbourhood.js'
-import { nearVillaLane, pastReach, pointAtS, terrainHeight, TRACK_LENGTH } from './track.js'
+import { LOTS, PATH_W, STREET } from './neighbourhood.js'
+import { pastReach, pointAtS, terrainHeight, TRACK_LENGTH } from './track.js'
 
 // scripts/power_line_blender.py. Pole base at the origin, crossarm on local X,
 // one conductor mesh running local +Z with the sag in -Y.
@@ -38,6 +38,7 @@ const TAP_WEST = -72
 // the road crossings keep the low wire 5.5 m over the road.
 // feed: a transformer pole, one for the farm and one at the dock.
 const TRUNK = [
+  { x: 72, z: -120 },
   { x: 102, z: -120 },
   { x: 106, z: -96 },
   { x: 81, z: -58 },
@@ -47,16 +48,6 @@ const TRUNK = [
   { x: 84, z: 100 },
   { x: 86, z: 121 },
   { x: 84, z: 142, feed: true },
-]
-
-// Street wall of each villa. face/roof/tap are lot-local: where the drop meets
-// the street wall, just under the eave. drive is the gate the pole must miss.
-const SERVICES = [
-  { x: -42, z: -144, y: 8, hz: 9, face: 4.2, roof: 7.0, tap: 2.0, drive: 5.2 },
-  { x: -15, z: -140, y: 8.3, hz: 10, face: 5.7, roof: 7.2, tap: -5.4, drive: 0 },
-  { x: 16, z: -146, y: 9.5, hz: 10, face: 5.5, roof: 7.5, tap: 3.0, drive: 6.4 },
-  { x: 46, z: -134, y: 11.1, hz: 10, face: 5.0, roof: 7.0, tap: 2.0, drive: 0 },
-  { x: 74, z: -148, y: 12.9, hz: 10, face: 7.6, roof: 6.8, tap: -4.0, drive: 0 },
 ]
 
 function roadPoint(fwd) {
@@ -120,78 +111,15 @@ function closest(list, fwd) {
   return best
 }
 
-function offLane(x, z, yaw) {
-  if (!nearVillaLane(x, z, 1.5)) return { x, z }
-  const fx = Math.sin(yaw)
-  const fz = Math.cos(yaw)
-  for (const step of [5, -5, 8, -8]) {
-    const nx = x + fx * step
-    const nz = z + fz * step
-    if (!nearVillaLane(nx, nz, 1.5)) return { x: nx, z: nz }
-  }
-  return { x, z }
-}
-
-// Footpath slabs between the gates. Same rectangles gatePaths paves.
-function walkSlabs() {
-  const ordered = [...LOTS].sort((a, b) => a.x - b.x)
-  const half = PATH_W / 2
-  const slabs = []
-  for (let i = 0; i < ordered.length - 1; i++) {
-    const a = ordered[i]
-    const b = ordered[i + 1]
-    const xa = a.x + a.drive.x
-    const xb = b.x + b.drive.x
-    const linkZ = pathLinkZ(a, b)
-    slabs.push({
-      x0: Math.min(xa, xb) - half,
-      x1: Math.max(xa, xb) + half,
-      z0: linkZ - half,
-      z1: linkZ + half,
-    })
-    for (const [x, lot] of [[xa, a], [xb, b]]) {
-      const wall = lot.z + lot.hz - WALL_T
-      const south = wall < linkZ ? wall - 0.35 : wall + 0.35
-      const north = wall < linkZ ? linkZ - half : linkZ + half
-      slabs.push({ x0: x - half, x1: x + half, z0: Math.min(south, north), z1: Math.max(south, north) })
-    }
-  }
-  return slabs
-}
-
-// Pole base stays in the dirt on the road side of the path, clear of the slab edge.
-const WALK_PAD = 1.8
-
-function offWalk(x, z) {
-  const slabs = walkSlabs()
-  for (let n = 0; n < 4; n++) {
-    let hit = false
-    for (const s of slabs) {
-      if (x <= s.x0 - WALK_PAD || x >= s.x1 + WALK_PAD) continue
-      if (z <= s.z0 - WALK_PAD || z >= s.z1 + WALK_PAD) continue
-      z = s.z1 + WALK_PAD
-      hit = true
-    }
-    if (!hit) break
-  }
-  return { x, z }
-}
+// One pole per villa in a straight line along the far kerb of the street, each the
+// same step west of its plot's centre and so clear of every gate.
+const HOUSE_POLE = { west: 4, kerb: 1.4 }
 
 function housePole(lot) {
+  const x = lot.x - HOUSE_POLE.west
+  const z = STREET.z + PATH_W / 2 + HOUSE_POLE.kerb
   // The row faces the finish straight, so one yaw keeps every arm pointed at the houses.
-  const p = roadPoint(0)
-  const shift = Math.abs(lot.drive) < 2 ? 5 : 0
-  let guess = offLane(lot.x + shift, lot.z + lot.hz + 3.6, p.yaw)
-  guess = offWalk(guess.x, guess.z)
-  guess = offLane(guess.x, guess.z, p.yaw)
-  return { x: guess.x, z: guess.z, y: sunk(guess.x, guess.z), yaw: p.yaw, fwd: 0, lateral: 0 }
-}
-
-function between(a, b) {
-  const d = Math.hypot(b.x - a.x, b.z - a.z)
-  if (d < 36) return null
-  const mid = offWalk((a.x + b.x) / 2, (a.z + b.z) / 2)
-  return { x: mid.x, z: mid.z, y: sunk(mid.x, mid.z), yaw: a.yaw, fwd: 0, lateral: 0 }
+  return { x, z, y: sunk(x, z), yaw: roadPoint(0).yaw, fwd: 0, lateral: 0 }
 }
 
 function heading(a, b) {
@@ -223,20 +151,18 @@ function layout() {
   const drops = []
   if (west) {
     const shoreW = shoulder(west.fwd, 1)
-    const houses = SERVICES.map(housePole)
-    const mid = between(shoreW, houses[0])
+    const houses = LOTS.map(housePole)
     chain.push(shoreW)
-    if (mid) chain.push(mid)
     chain.push(...houses)
     chain.push(...trunkPoles(houses[houses.length - 1]))
     crossings.push([west, shoreW])
     west.feed = true
     for (let i = 0; i < houses.length; i++) {
       const spot = houses[i]
-      const lot = SERVICES[i]
+      const { x, y, z, service } = LOTS[i]
       drops.push({
         from: spot,
-        to: { x: lot.x + lot.tap, y: lot.y + lot.roof - 0.35, z: lot.z + lot.face },
+        to: { x: x + service.x, y: y + service.y, z: z + service.z },
       })
     }
   }

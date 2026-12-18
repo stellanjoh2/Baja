@@ -1,157 +1,253 @@
-// The seaside lots by the finish. 04 and 05 sit west of 01, toward the arch.
-// This file is the plan; villas.js only builds it.
-// Add a lot by adding a record. Pads, gardens, drives, walls, and the paths
-// between gates all come from these records.
+import { BLUE_DEEP, ORANGE_FADED, STUCCO, TEAL, TEAL_FADED, YELLOW_FADED } from './palette.js'
+
+// The seaside row by the finish. This file is the plan; villas.js only builds it,
+// and track.js levels the ground under it.
+//
+// One flat terrace, one straight street, five plots of the same depth. Casa azul
+// (01) stands in the middle. A beach path runs down each side of it, and a pair of
+// plots closes each end, so the row mirrors about azul:
+//
+//   road
+//   ======================= street ========================
+//   | 04 | 05 |  path  |   01   |  path  | 02 | 03 |
+//   ====================== sea road =======================
+//   sea
 //
 // Each lot is a group named Lot_NN. Its origin is on the pad, in metres.
 // +X is east, +Z faces the road. A later model replaces one child and keeps
 // that origin:
 //   PlaceholderVilla_NN   the house (lot.villa picks the builder)
-//   Garden_NN             soil for the beds listed below. Shrubs are instanced in flora.js
-//   Pavement_NN           the drive, from drive.toZ out to the street gate
+//   Garden_NN             soil for the beds. Shrubs are instanced in flora.js
+//   Pavement_NN           the drive, from drive.toZ out through the gate to the street
 //   Wall_NN_front         street wall, open at the drive
-//   Wall_NN_sea           low wall on the water side; it reaches down the shore
-//   Wall_NN_west / _east  side walls
-// Where two lots face each other within 3 m, those side walls stop and the
-// neighbourhood owns the join:
-//   Wall_NN_MM            the higher lot's wall, plus the step up from the lower pad
-//   Pavement_NN_MM        footpath out of one gate, along the street, into the next
+//   Wall_NN_sea           low wall on the water side
+//   Wall_NN_west / _east  side walls. Neighbours in a pair stand back to back
+// The shared road belongs to the neighbourhood: Pavement_Ring around the row and
+// Pavement_Beach_N across it.
 //
-// Beds, palms, and the drive are in lot-local metres. w runs along X, d along Z.
-// Palms and shrubs stand in the gardens; flora.js instances them. The drive's toZ is
-// the house face it stops at. y is the pad height.
-// paint is the stucco, on the house and its walls. frame is the window surround.
-
-export const PAD_BLEND = 14
+// House, beds, palms and drive are in lot-local metres. w runs along X, d along Z.
+// house.z slides the building so every front stands on the same line, FACE_Z.
+// drive.toZ is where the drive stops. paint is the stucco, on the house and its
+// walls. frame is the window surround. service is where the power drop lands on the
+// house: x, the eave height, and the z of that wall.
 
 export const WALL_H = 1.9
 export const SEA_WALL_H = 1.05
 export const WALL_T = 0.4
-export const PATH_W = 2.2
+// One width for the ring road and every drive off it. The walks to the beach are narrower.
+export const PATH_W = 3.6
+const WALK_W = 2.2
 
-// The ground mesh is a 2 m grid. The street path sits on the next line north
-// of the walls, so its slabs ride the graded shelf rather than the pad edge.
-export function pathLinkZ(a, b) {
-  const front = Math.max(a.z + a.hz, b.z + b.hz)
-  const grid = Math.floor(front / 2) * 2 + 2
-  return grid + PATH_W / 2 + 0.08
+// Street-facing front of every house, lot-local.
+export const FACE_Z = 6.4
+
+const CENTER_X = -14
+const ROW_Z = -140
+const HALF_DEPTH = 10
+const PAD_Y = 8.2
+// Open ground either side of azul for the beach paths.
+const ALLEY = 4
+// Back-to-back walls keep a hair between them so their copings never share a face.
+const JOIN = 0.08
+
+// Beds follow one pattern: a strip behind the street wall on each side of the gate,
+// a strip along the sea wall, and side beds where the house leaves room (sides).
+function beds(hx, drive, sides) {
+  const inner = hx - WALL_T - 0.4
+  const gate0 = drive.x - drive.w / 2 - 0.6
+  const gate1 = drive.x + drive.w / 2 + 0.6
+  const strip = (x0, x1, z, d) => ({ x: (x0 + x1) / 2, z, w: x1 - x0, d })
+  return [
+    strip(-inner, gate0, 8.55, 1.8),
+    strip(gate1, inner, 8.55, 1.8),
+    strip(-inner, inner, -8.65, 1.7),
+    ...sides,
+  ]
 }
 
-export const LOTS = [
+// Street palms stand at the same inset on every plot, so they read as one avenue.
+function palms(hx, extra = []) {
+  return [
+    { x: -(hx - 2.6), z: 8.5 },
+    { x: hx - 2.6, z: 8.5 },
+    { x: -hx * 0.55, z: -8.6 },
+    { x: hx * 0.55, z: -8.6 },
+    ...extra,
+  ]
+}
+
+const PLOTS = [
   {
     id: '04',
-    x: -42,
-    z: -144,
-    y: 8,
-    hx: 12,
-    hz: 9,
+    hx: 13,
     villa: 'brisa',
-    paint: 0xe39470,
-    frame: 0x2c241c,
-    drive: { x: 5.2, w: 3.6, toZ: 4.3 },
-    beds: [
-      { x: 9.8, z: 0, w: 2.2, d: 6 },
-      { x: 0.4, z: -7.7, w: 10, d: 1.4 },
-      { x: -2.2, z: 6.6, w: 5, d: 2.8 },
-    ],
-    palms: [
-      { x: 10.05, z: -2.2 },
-      { x: 9.7, z: 2.45 },
-      { x: -4.15, z: 7.2 },
-    ],
+    paint: STUCCO,
+    frame: BLUE_DEEP,
+    house: { z: 2.2 },
+    drive: { x: 5.2, w: PATH_W, toZ: FACE_Z },
+    sides: [{ x: 10.2, z: 0, w: 2.6, d: 8 }],
+    service: { x: 2, y: 6.65, z: FACE_Z },
   },
   {
     id: '05',
-    x: -15,
-    z: -140,
-    y: 8.3,
     hx: 13,
-    hz: 10,
     villa: 'nube',
-    paint: 0x73c4bc,
+    paint: TEAL_FADED,
     frame: 0x2c241c,
-    drive: { x: 0, w: 3.6, toZ: 7.1 },
-    beds: [
-      { x: -10.6, z: 0, w: 3.2, d: 8 },
-      { x: 10.6, z: 0, w: 3.2, d: 8 },
-      { x: 0, z: -7.8, w: 12, d: 2.4 },
-    ],
-    palms: [
-      { x: -10.4, z: -3.3 },
-      { x: -10.8, z: 2.8 },
-      { x: 10.8, z: -2.8 },
-      { x: 10.5, z: 3.3 },
-      { x: -1.5, z: -7.45 },
-    ],
+    house: { z: -0.6 },
+    drive: { x: 0, w: PATH_W, toZ: -2 },
+    sides: [{ x: -10.6, z: 0, w: 3, d: 8 }, { x: 10.6, z: 0, w: 3, d: 8 }],
+    service: { x: -5.4, y: 6.85, z: 5.1 },
   },
   {
     id: '01',
-    x: 16,
-    z: -146,
-    y: 9.5,
     hx: 16,
-    hz: 10,
     villa: 'azul',
-    paint: 0xe6ddd0,
-    frame: 0x2aa3b0,
-    drive: { x: 6.4, w: 3.6, toZ: 5.6 },
-    beds: [
-      { x: -14.3, z: -1, w: 2.2, d: 7 },
-      { x: -1, z: -7.7, w: 16, d: 2.8 },
-      { x: 12.6, z: 7.4, w: 5, d: 3.4 },
-    ],
-    palms: [
-      { x: -14.35, z: 1.8 },
-      { x: -14.3, z: -3.8 },
-      { x: -7.4, z: -7.2 },
-      { x: 0.2, z: -8.5 },
-      { x: 4.8, z: -7.7 },
-    ],
+    paint: STUCCO,
+    frame: TEAL,
+    house: { z: 0.9 },
+    drive: { x: 6.4, w: PATH_W, toZ: FACE_Z },
+    sides: [{ x: -14.1, z: 0, w: 2.2, d: 8 }, { x: 14.1, z: 0, w: 2.2, d: 8 }],
+    extraPalms: [{ x: 0, z: -8.6 }],
+    service: { x: 3, y: 7.15, z: FACE_Z },
   },
   {
     id: '02',
-    x: 46,
-    z: -134,
-    y: 11.1,
     hx: 13,
-    hz: 10,
     villa: 'palma',
-    paint: 0xe6ae2e,
+    paint: YELLOW_FADED,
     frame: 0x2c241c,
-    drive: { x: 0, w: 3.6, toZ: 5.1 },
-    beds: [
-      { x: -11.7, z: 0, w: 1.4, d: 6.5 },
-      { x: 11.7, z: 0, w: 1.4, d: 6.5 },
-      { x: 0, z: -7.8, w: 14, d: 2.6 },
-    ],
-    palms: [
-      { x: -8.4, z: 7.15 },
-      { x: 8.2, z: 6.9 },
-      { x: -5.5, z: -7.6 },
-      { x: 5.6, z: -7.85 },
-    ],
+    house: { z: 1.4 },
+    drive: { x: 0, w: PATH_W, toZ: FACE_Z },
+    sides: [{ x: -11.75, z: 0, w: 1.4, d: 8 }, { x: 11.75, z: 0, w: 1.4, d: 8 }],
+    service: { x: 2, y: 6.65, z: FACE_Z },
   },
   {
     id: '03',
-    x: 74,
-    z: -148,
-    y: 12.9,
     hx: 13,
-    hz: 10,
     villa: 'sol',
-    paint: 0xc46b48,
+    paint: ORANGE_FADED,
     frame: 0x2c241c,
-    drive: { x: 0, w: 3.6, toZ: 7.7 },
-    beds: [
-      { x: -10.6, z: 0, w: 3.2, d: 8 },
-      { x: 10.6, z: 0, w: 3.2, d: 8 },
-      { x: 0, z: -8.1, w: 10, d: 2 },
-    ],
-    palms: [
-      { x: -10.3, z: -3.2 },
-      { x: 10.4, z: 3.2 },
-      { x: -4.0, z: -8.0 },
-      { x: 4.1, z: -8.15 },
-    ],
+    house: { z: -1.2 },
+    drive: { x: 0, w: PATH_W, toZ: -2 },
+    sides: [{ x: -10.6, z: 0, w: 3, d: 8 }, { x: 10.6, z: 0, w: 3, d: 8 }],
+    service: { x: -5.4, y: 6.45, z: 4.8 },
   },
 ]
+
+// West to east. Plots either side of azul leave the alley; the others join.
+const AZUL = PLOTS.findIndex((plot) => plot.id === '01')
+
+export const LOTS = (() => {
+  const spans = PLOTS.slice(1).map((plot, i) => {
+    const gap = i === AZUL || i + 1 === AZUL ? ALLEY : JOIN
+    return PLOTS[i].hx + gap + plot.hx
+  })
+  const west = CENTER_X - spans.slice(0, AZUL).reduce((sum, d) => sum + d, 0)
+  let x = west
+  return PLOTS.map((plot, i) => {
+    if (i) x += spans[i - 1]
+    return {
+      ...plot,
+      x,
+      z: ROW_Z,
+      y: PAD_Y,
+      hz: HALF_DEPTH,
+      beds: beds(plot.hx, plot.drive, plot.sides),
+      palms: palms(plot.hx, plot.extraPalms),
+    }
+  })
+})()
+
+const ROW = {
+  x0: LOTS[0].x - LOTS[0].hx,
+  x1: LOTS[LOTS.length - 1].x + LOTS[LOTS.length - 1].hx,
+  z0: ROW_Z - HALF_DEPTH,
+  z1: ROW_Z + HALF_DEPTH,
+}
+
+// A car road circles the row at one distance from the outer walls: the street in front,
+// the sea road behind, and a bend at each corner.
+const VERGE = 1.5
+const LOOP = {
+  x0: ROW.x0 - VERGE - PATH_W,
+  x1: ROW.x1 + VERGE + PATH_W,
+  z0: ROW.z0 - VERGE - PATH_W,
+  z1: ROW.z1 + VERGE + PATH_W,
+}
+
+// Centre line of the street.
+export const STREET = { z: LOOP.z1 - PATH_W / 2 }
+
+// Level ground: the plots, the loop, and a margin past it.
+const MARGIN = 2.2
+export const TERRACE = {
+  x0: LOOP.x0 - MARGIN,
+  x1: LOOP.x1 + MARGIN,
+  z0: LOOP.z0 - MARGIN,
+  z1: LOOP.z1 + MARGIN,
+  y: PAD_Y,
+}
+
+// Down the middle of each alley, from the sea road (z0) to the street (z1).
+export const BEACH_PATHS = [-1, 1].map((side) => {
+  const azul = LOTS[AZUL]
+  return { x: azul.x + side * (azul.hx + ALLEY / 2), z0: LOOP.z0 + PATH_W, z1: LOOP.z1 - PATH_W }
+})
+
+// The ring road is one band, PATH_W wide, between two rounded rectangles that share
+// their corner centres, so it keeps its width through the bends. The inner radius still
+// clears the wall corners by most of a metre.
+const BEND = 3
+export const RING = {
+  outer: { ...LOOP, r: BEND + PATH_W },
+  inner: { x0: LOOP.x0 + PATH_W, x1: LOOP.x1 - PATH_W, z0: LOOP.z0 + PATH_W, z1: LOOP.z1 - PATH_W, r: BEND },
+}
+
+// The straight slabs across the ring, as rectangles on the ground.
+export const PAVING = BEACH_PATHS.flatMap((p, i) => [
+  { name: `Pavement_Beach_${i + 1}`, x0: p.x - WALK_W / 2, x1: p.x + WALK_W / 2, z0: p.z0, z1: p.z1 },
+  // Landing from the sea road to the top of the beach steps.
+  { name: `Pavement_Landing_${i + 1}`, x0: p.x - 2.24, x1: p.x + 2.24, z0: TERRACE.z0 + 0.4, z1: LOOP.z0 },
+])
+
+// The beach below the sea road. beachfront.js builds on it; track.js shapes the sand.
+// The boardwalk runs along walkZ, parallel to the villas and centred on azul. spurZ is
+// where the walk down from each beach path meets the deck, flush with the sand.
+export const BEACHFRONT = {
+  midX: CENTER_X,
+  x0: CENTER_X - 52,
+  x1: CENTER_X + 66,
+  walkZ: -184,
+  spurZ: -173.56,
+  bankFootZ: -166,
+  z0: -212,
+}
+
+// Height of the sand from the terrace edge out to the water, as [z, y].
+export const BEACH_PROFILE = [
+  [TERRACE.z0, PAD_Y],
+  [TERRACE.z0 - 0.7, PAD_Y],
+  [BEACHFRONT.bankFootZ, 3.05],
+  [BEACHFRONT.spurZ, 2.3],
+  [BEACHFRONT.walkZ, 1.0],
+  [BEACHFRONT.walkZ - 8, -0.8],
+]
+
+// Shade on the sand, clear of the steps, the fire and the net. World metres.
+export const BEACH_PALMS = [
+  { x: CENTER_X - 46, z: -169.5 },
+  { x: CENTER_X - 27, z: -168.5 },
+  { x: CENTER_X - 11, z: -168.6 },
+  { x: CENTER_X + 11.5, z: -168.8 },
+  { x: CENTER_X + 24, z: -169 },
+  { x: CENTER_X + 42, z: -169.5 },
+]
+
+export function onBeachfront(x, z, pad = 0) {
+  return x > BEACHFRONT.x0 - pad && x < BEACHFRONT.x1 + pad && z > BEACHFRONT.z0 - pad && z < TERRACE.z0 + pad
+}
+
+export function onTerrace(x, z, pad = 0) {
+  return x > TERRACE.x0 - pad && x < TERRACE.x1 + pad && z > TERRACE.z0 - pad && z < TERRACE.z1 + pad
+}

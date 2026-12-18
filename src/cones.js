@@ -34,18 +34,21 @@ const RUNS = [
   { s0: 174, s1: 188, side: 1 },
   // Inside of the east S. Water barriers already hold the outside.
   { s0: 256, s1: 276, side: -1 },
-  // Center chicane (s 287 to 638). Inside of the bottom hairpin; barriers hold the outside.
+  // Center chicane (s 287 to 598). Inside of the bottom hairpin; barriers hold the outside.
   { s0: 300, s1: 338, side: -1 },
   // Inside of the left kink that swings the run south toward the exit.
   { s0: 574, s1: 594, side: 1 },
-  // Inside of the right-hander that drops back onto the south straight.
-  { s0: 604, s1: 634, side: -1 },
+  // Ocean drive (s 598 to 885): inside of the plunge off the hill, of the right-hander
+  // up the bluff, and of the hairpin at the top.
+  { s0: 598, s1: 628, side: -1 },
+  { s0: 770, s1: 806, side: -1 },
+  { s0: 856, s1: 882, side: 1 },
   // Inside of the next tight corner. Barriers line the outside.
-  { s0: 783.6, s1: 797.6, side: -1 },
+  { s0: 978.06, s1: 992.06, side: -1 },
   // Inside of the sweeper toward the bridge. Spectators take the other side.
-  { s0: 843.6, s1: 879.6, side: -1 },
+  { s0: 1038.06, s1: 1074.06, side: -1 },
   // Inside of the west bend, clear of the bridge parapets and the south crowd.
-  { s0: 975.6, s1: 1035.6, side: -1 },
+  { s0: 1170.06, s1: 1229.96, side: -1 },
 ]
 
 function poseAt(s, side) {

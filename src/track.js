@@ -28,7 +28,7 @@ import {
   vec3,
 } from 'three/tsl'
 import { PROP_GROUPS, WORLD_GROUPS } from './vehicle.js'
-import { LOTS, PAD_BLEND, PATH_W, WALL_T, pathLinkZ } from './neighbourhood.js'
+import { BEACHFRONT, BEACH_PROFILE, LOTS, STREET, TERRACE, onBeachfront, onTerrace } from './neighbourhood.js'
 import { dressSail } from './flagWind.js'
 
 const SAMPLES = 240
@@ -143,13 +143,13 @@ function arcPoints(cx, cz, r, a0, a1, count) {
   return out
 }
 
-// Centerline samples of the chicane, for the contested-ground check in heightFrom.
+// Centerline samples of the chicane and the ocean drive, for the contested-ground check in heightFrom.
 let chicaneSamples = null
 
 function chicaneContest(x, z, dist) {
-  if (dist < 8 || x < -40 || x > 180 || z < -100 || z > 150) return 1
+  if (dist < 8 || x < -85 || x > 180 || z < -100 || z > 195) return 1
   if (!chicaneSamples) {
-    chicaneSamples = line.filter((p) => inChicane(p.t)).filter((_, i) => i % 2 === 0)
+    chicaneSamples = line.filter((p) => inChicane(p.t) || inCoast(p.t)).filter((_, i) => i % 2 === 0)
   }
   let best = Infinity
   for (const p of chicaneSamples) {
@@ -187,6 +187,11 @@ function spliceChicane(pts) {
     b,
     pts[c1 + 2],
   ]
+  respline(pts, guides, a, b, c0, c1)
+}
+
+// Replaces pts[c0..c1] with the curve through the guides, every CHICANE_STEP meters.
+function respline(pts, guides, a, b, c0, c1) {
   const fine = []
   for (let i = 1; i < guides.length - 2; i++) {
     fine.push(...centripetal(guides[i - 1], guides[i], guides[i + 1], guides[i + 2], 16))
@@ -211,6 +216,46 @@ function spliceChicane(pts) {
     })
   }
   pts.splice(c0, c1 - c0 + 1, ...out)
+}
+
+// Ocean drive. Past the second billboard (t COAST.from) the road no longer swings onto
+// the south straight: it drops off the hill to the sea, follows the waterline west, turns
+// up the bluff and comes back through a left hairpin onto the straight before the jump.
+// Same deal as the chicane: t stays monotonic and spread by arc length.
+export const COAST = { from: 0.4275, to: 0.4965 }
+
+export function inCoast(t) {
+  return t > COAST.from && t < COAST.to
+}
+
+function spliceCoast(pts) {
+  const c0 = pts.findIndex((p) => p.t >= COAST.from)
+  const c1 = pts.findIndex((p) => p.t > COAST.to) - 1
+  const a = pts[c0 - 1]
+  const b = pts[c1 + 1]
+  const guides = [
+    pts[c0 - 2],
+    a,
+    // Down the hill, bending right toward the water.
+    { x: 53.5, z: 78 },
+    { x: 58, z: 96 },
+    { x: 57.5, z: 116 },
+    { x: 52, z: 136 },
+    { x: 41, z: 152.5 },
+    // Along the sea, easing into the line of the turn at the far end.
+    { x: 25, z: 163 },
+    { x: 6, z: 167.5 },
+    { x: -14, z: 169.3 },
+    // Right-hander off the beach and up the bluff, 19 m radius. It starts on its westward
+    // tangent, so the waterfront runs straight into it.
+    ...arcPoints(-33, 150.5, 19, 90, 270, 8),
+    { x: -18, z: 131 },
+    // Left hairpin at the top, 12 m radius.
+    ...arcPoints(-5, 119, 12, 85, -85, 8),
+    b,
+    pts[c1 + 2],
+  ]
+  respline(pts, guides, a, b, c0, c1)
 }
 
 function buildLine() {
@@ -314,6 +359,7 @@ function buildLine() {
   }
 
   spliceChicane(pts)
+  spliceCoast(pts)
 
   let smooth = chaikinClosed(chaikinClosed(pts))
   while (smooth[smooth.length - 1].t >= 1) {
@@ -564,12 +610,12 @@ const ROLLER_S = pointAtT(0.615).s
 const ROLLER_PHASE = 0.8 + 554.425 * 0.25
 
 // The jump sits on the downhill straight that runs into the bridge approach
-// asphalt, ~75 m past the slow chicane exit so trucks arrive with speed. The
-// ramp starts after the bend at s ~690, and the short landing comes down on
-// dirt a couple of meters before the asphalt starts. The old spot just after
-// the chicane is left as the plain crest of the hill.
+// asphalt. The ocean drive's hairpin spits trucks out slowly, so the ramp sits
+// JUMP_RUN m further down the straight than it used to, and the asphalt starts that
+// much later: the short landing still comes down on dirt just before it.
+const JUMP_RUN = 20
 const JUMP_LAND = 10
-const jumpPeak = pointAtT(0.5128)
+const jumpPeak = pointAtS(pointAtT(0.5128).s + JUMP_RUN)
 
 export const CENTERLINE = line.map((p) => ({ x: p.x, z: p.z, yaw: p.yaw }))
 
@@ -664,7 +710,6 @@ const SECTIONS = [
   { from: 0.045, to: 0.135, wall: 5.4, floor: 9 },
   { from: 0.17, to: 0.245, wall: 4.8, floor: 0 },
   { from: 0.3, to: 0.352, drop: 4.2 },
-  { from: 0.45, to: 0.505, wall: 5.1, floor: 5 },
   { from: 0.515, to: 0.555, drop: 3.6 },
   { from: 0.665, to: 0.72, wall: 4.2, floor: 0 },
   { from: 0.835, to: 0.915, drop: 4.8 },
@@ -714,13 +759,14 @@ function gateAt(name, t) {
 }
 
 // CP2 sits at the top of the chicane's big hairpin, so cutting across the
-// mesa between its legs costs the lap.
+// mesa between its legs costs the lap. CP3 is down on the ocean drive for the same reason.
 export const GATES = [
   gateAt('Start', 0),
   gateAt('CP1', 0.22),
   gateAt('CP2', 0.3965),
-  gateAt('CP3', 0.5),
-  gateAt('CP4', 0.74),
+  gateAt('CP3', 0.463),
+  gateAt('CP4', 0.5),
+  gateAt('CP5', 0.74),
 ]
 
 function hill(x, z, cx, cz, amp, rx, rz) {
@@ -804,6 +850,76 @@ function islandMask(x, z) {
   return smoothstep((coast + 12 - r) / 52)
 }
 
+// The ocean drive carries its own grade, because the land under it runs from a 20 m hill
+// to open water. Ground height is the road's height near the road and eases into the land
+// around it: a bluff on the inland side, a short drop to the sea on the other.
+const COAST_ROAD = 3.1
+// Meters from the centerline where the ground leaves the road's height, and how far it takes to
+// reach natural ground: the bluff on land, the drop where that ground is sea. The water
+// meets the bank under 3 m past the edge of the road.
+const COAST_SHOULDER = { land: 7.4, sea: 6.5 }
+const COAST_BANK = { land: 13, sea: 5 }
+// Share of the stretch spent going down and climbing back up.
+const COAST_DOWN = 0.36
+const COAST_UP = 0.56
+const COAST_BOX = { x0: -80, x1: 88, z0: 52, z1: 200 }
+const coastStart = pointAtT(COAST.from)
+const coastEnd = pointAtT(COAST.to)
+
+// 0 to 1 at a steady grade, rounded over the first and last fifth.
+function steadyRamp(t) {
+  const e = 0.2
+  const k = 1 / (1 - e)
+  if (t <= 0) return 0
+  if (t >= 1) return 1
+  if (t < e) return (k * t * t) / (2 * e)
+  if (t > 1 - e) return 1 - (k * (1 - t) * (1 - t)) / (2 * e)
+  return k * (t - e / 2)
+}
+
+const coastRoad = line
+  .filter(
+    (p, i) =>
+      i % 2 === 0 &&
+      p.x > COAST_BOX.x0 - 30 && p.x < COAST_BOX.x1 + 30 && p.z > COAST_BOX.z0 - 30 && p.z < COAST_BOX.z1,
+  )
+  .map((p) => {
+    const u = (p.s - coastStart.s) / (coastEnd.s - coastStart.s)
+    const natural = landform(p.x, p.z)
+    if (u <= 0 || u >= 1) return { x: p.x, z: p.z, y: natural, on: 0 }
+    const y =
+      u < COAST_UP
+        ? lerp(landform(coastStart.x, coastStart.z), COAST_ROAD, steadyRamp(u / COAST_DOWN))
+        : lerp(COAST_ROAD, landform(coastEnd.x, coastEnd.z), steadyRamp((u - COAST_UP) / (1 - COAST_UP)))
+    return { x: p.x, z: p.z, y, on: smoothstep(u / 0.06) * smoothstep((1 - u) / 0.04) }
+  })
+
+// Road height around a point, averaged over every leg nearby so the ground between two legs
+// has no step, and how strongly the ground follows it (0 to 1). Null away from the stretch.
+function coastGrade(x, z, q) {
+  if (x < COAST_BOX.x0 || x > COAST_BOX.x1 || z < COAST_BOX.z0 || z > COAST_BOX.z1) return null
+  const natural = smoothstep((islandMask(x, z) - 0.25) / 0.5)
+  const bank = lerp(COAST_BANK.sea, COAST_BANK.land, natural)
+  const shoulder = lerp(COAST_SHOULDER.sea, COAST_SHOULDER.land, natural)
+  const near = 1 - softBank((q.dist - shoulder) / bank)
+  if (near <= 0) return null
+  let sum = 0
+  let y = 0
+  let on = 0
+  for (const p of coastRoad) {
+    const w = 1 / ((p.x - x) ** 2 + (p.z - z) ** 2 + 8) ** 3
+    sum += w
+    y += p.y * w
+    on += p.on * w
+  }
+  return { y: y / sum, w: (near * on) / sum }
+}
+
+// 1 beside the ocean drive, 0 where the rest of the island's shore rules apply.
+function coastShore(q) {
+  return band(q.t, COAST.from, COAST.to, 0.008) * (1 - smoothstep((q.dist - 30) / 14))
+}
+
 const GRID_S = 36
 const startPt = pointAtT(0)
 const START_H = landform(startPt.x, startPt.z)
@@ -824,9 +940,11 @@ const PAVE_BEFORE = 110
 const PAVE_AFTER = 110
 const PAVE_HALF = BRIDGE_INNER
 // Asphalt on the straight before the bridge bend (meters before bridge center).
-// ~3× the original strip, grown only toward the early / far-from-bridge end.
-const APPROACH_PAVE_START = 208
+// Grown only toward the early / far-from-bridge end; it starts just past the jump's landing.
+const APPROACH_PAVE_START = 208 - JUMP_RUN
 const APPROACH_PAVE_END = 88
+// The waterfront of the ocean drive, from the foot of the hill to the turn up the bluff.
+const coastPave = [0.27, 0.62].map((u) => lerp(coastStart.s, coastEnd.s, u))
 // Matches the deck's ROAD_GAIN (1.2 on sRGB values) in bridge_blender.py.
 const ASPHALT_GAIN = 1.5
 const ASPHALT_AVG = [0.0667, 0.0628, 0.0536]
@@ -1005,7 +1123,8 @@ function paveInside(q) {
   // Only the inbound approach (s < bridge), not the far side of the river.
   const along = q.s - bridgePt.s
   const approach = Math.min(along + APPROACH_PAVE_START, -APPROACH_PAVE_END - along)
-  return [Math.max(finish, approach), PAVE_HALF - q.dist]
+  const coast = Math.min(q.s - coastPave[0], coastPave[1] - q.s)
+  return [Math.max(finish, approach, coast), PAVE_HALF - q.dist]
 }
 
 // River crossing under the bridge, in the bridge's straight frame: u along the road, v to its
@@ -1037,6 +1156,9 @@ function riverFloor(x, z) {
 
 function heightFrom(x, z, q) {
   let h = landform(x, z)
+  const coast = coastGrade(x, z, q)
+  const coastW = coast ? coast.w : 0
+  if (coast) h = lerp(h, coast.y, coastW)
   const fromStart = Math.min(q.s, LENGTH - q.s)
   const grid = (1 - smoothstep(fromStart / GRID_S)) * (1 - smoothstep(q.dist / 22))
   h += (START_H - h) * grid
@@ -1071,7 +1193,7 @@ function heightFrom(x, z, q) {
   const { w: sectionW, sec } = sectionAt(q.t)
   // Walls and ridges ease back to the plain berm where a chicane leg is about as
   // close as this road, so the ground meets the chicane's plain bank without a step.
-  const steep = sectionW * (sectionW > 0 && !inChicane(q.t) ? chicaneContest(x, z, q.dist) : 1)
+  const steep = sectionW * (sectionW > 0 && !inChicane(q.t) && !inCoast(q.t) ? chicaneContest(x, z, q.dist) : 1)
   let drop = DESERT_DROP
   let bank = BANK_WIDTH
   let wall = 0
@@ -1093,25 +1215,25 @@ function heightFrom(x, z, q) {
   const below = softBank((q.dist - BANK_START) / bank) * lerp(deckFade * pit, 1, far)
   const scrub =
     (Math.sin(x * 0.83 + z * 0.37) * 0.6 + Math.sin(z * 0.71 - x * 0.29 + 2.1) * 0.4) * SCRUB_HEIGHT
-  h += (scrub - drop) * below + wall
+  h += (scrub - drop) * below * (1 - coastW) + wall
 
   const canyon = hump(q.t, 0.78, 0.04) * smoothstep((q.lateral - ROAD_HALF) / 18)
   h += (-12 - h) * canyon
 
   // Roll the far desert into natural country, then drop the island rim into the sea.
   const away = smoothstep((q.dist - 12) / 28)
-  h += country(x, z) * away
+  h += country(x, z) * away * (1 - coastW)
   // Other stretches of road keep their ground even if the river's footprint reaches them.
   const river = riverFloor(x, z)
   if (river && (fromBridge < 34 || q.dist > 20)) h = lerp(h, Math.min(h, river.y), river.w)
-  h = villaTerrace(x, z, h)
-  h = walkwayGrade(x, z, h)
-  h = laneGrade(x, z, h, q)
   h = paddockGrade(x, z, h, q)
   if (!skipLake) h = centerLake(x, z, h, q)
   const seabed = -7.5 + Math.sin(x * 0.038 + 0.5) * 1.5 + Math.cos(z * 0.044) * 1.2
-  h = lerp(seabed, h, islandMask(x, z))
-  return h
+  h = lerp(seabed, h, Math.max(islandMask(x, z), coastW))
+  // After the coast falloff, so the sea side of the terrace stays as level as the rest.
+  h = villaTerrace(x, z, h, q)
+  h = villaBeach(x, z, h)
+  return laneGrade(x, z, h, q)
 }
 
 // Inland lake east of the bridge. Radii are the old waterline, meters from
@@ -1247,78 +1369,44 @@ function centerLake(x, z, h, q) {
   return y
 }
 
-// Lot pads from neighbourhood.js. The nearest lot wins, so two pads never stack.
-function villaTerrace(x, z, h) {
-  let lot = null
-  let best = Infinity
-  for (const candidate of LOTS) {
-    const dx = Math.max(Math.abs(x - candidate.x) - candidate.hx, 0)
-    const dz = Math.max(Math.abs(z - candidate.z) - candidate.hz, 0)
-    const d = Math.hypot(dx, dz)
-    if (d < best) {
-      best = d
-      lot = candidate
-    }
-  }
-  if (!lot || best >= PAD_BLEND) return h
-  return lerp(h, lot.y, smoothstep(1 - best / PAD_BLEND))
+// One level terrace under the whole neighbourhood (neighbourhood.js). Each side eases
+// back to the land over its own run: the east end is cut into the hill, so it gets the
+// longest. The road and its shoulder keep their own ground.
+const TERRACE_RUN = { west: 22, east: 28, sea: 15, road: 17 }
+
+function villaTerrace(x, z, h, q) {
+  const dx = x < TERRACE.x0 ? (TERRACE.x0 - x) / TERRACE_RUN.west : Math.max(x - TERRACE.x1, 0) / TERRACE_RUN.east
+  const dz = z < TERRACE.z0 ? (TERRACE.z0 - z) / TERRACE_RUN.sea : Math.max(z - TERRACE.z1, 0) / TERRACE_RUN.road
+  const d = Math.hypot(dx, dz)
+  if (d >= 1) return h
+  return lerp(h, TERRACE.y, smoothstep(1 - d) * smoothstep((q.dist - OFF_LIMITS) / 8))
 }
 
-// The footpath between gates is a straight grade from one pad to the next.
-// The flat band covers the path and the next 2 m ground vertex, so a hillside
-// triangle cannot rise through the slabs.
-const WALK_FLAT = PATH_W / 2 + 2.2
-const WALK_BLEND = 5
-let walkLinks = null
+// A gentle sand beach below the villas, instead of the bare bank into deep water. It eases
+// back to the natural shore past each end, and to the sea floor beyond the boardwalk.
+const BEACH_ENDS = 22
+const BEACH_SEAWARD = 15
 
-function walkwayLinks() {
-  if (walkLinks) return walkLinks
-  const ordered = [...LOTS].sort((a, b) => a.x - b.x)
-  walkLinks = []
-  for (let i = 0; i < ordered.length - 1; i++) {
-    const a = ordered[i]
-    const b = ordered[i + 1]
-    const gateA = { x: a.x + a.drive.x, z: a.z + a.hz - WALL_T }
-    const gateB = { x: b.x + b.drive.x, z: b.z + b.hz - WALL_T }
-    const linkZ = pathLinkZ(a, b)
-    walkLinks.push({
-      xa: gateA.x,
-      xb: gateB.x,
-      za: gateA.z,
-      zb: gateB.z,
-      linkZ,
-      y0: a.y,
-      y1: b.y,
-    })
+function beachProfile(z) {
+  const p = BEACH_PROFILE
+  if (z >= p[0][0]) return p[0][1]
+  for (let i = 1; i < p.length; i++) {
+    if (z >= p[i][0]) return lerp(p[i][1], p[i - 1][1], (z - p[i][0]) / (p[i - 1][0] - p[i][0]))
   }
-  return walkLinks
+  return p[p.length - 1][1]
 }
 
-function onLot(x, z) {
-  return LOTS.some((lot) => Math.abs(x - lot.x) <= lot.hx && Math.abs(z - lot.z) <= lot.hz)
-}
-
-function walkwayGrade(x, z, h) {
-  if (onLot(x, z)) return h
-  let best = Infinity
-  let grade = h
-  for (const link of walkwayLinks()) {
-    const x0 = Math.min(link.xa, link.xb) - WALK_FLAT
-    const x1 = Math.max(link.xa, link.xb) + WALK_FLAT
-    const z0 = Math.min(link.za, link.zb, link.linkZ)
-    const z1 = link.linkZ + WALK_FLAT
-    const ox = x < x0 ? x0 - x : x > x1 ? x - x1 : 0
-    const oz = z < z0 ? z0 - z : z > z1 ? z - z1 : 0
-    const d = Math.hypot(ox, oz)
-    if (d >= best) continue
-    best = d
-    const span = link.xb - link.xa || 1
-    const t = clamp((x - link.xa) / span, 0, 1)
-    grade = link.y0 + (link.y1 - link.y0) * t
-  }
-  if (best >= WALK_BLEND) return h
-  const influence = best <= 0 ? 1 : 1 - best / WALK_BLEND
-  return lerp(h, grade, smoothstep(influence))
+function villaBeach(x, z, h) {
+  if (z >= TERRACE.z0 || z <= BEACHFRONT.walkZ - BEACH_SEAWARD) return h
+  const ends = Math.max(BEACHFRONT.x0 - x, x - BEACHFRONT.x1, 0) / BEACH_ENDS
+  if (ends >= 1) return h
+  // The waterline wanders a little. The wander is nil at the spurs, so they stay flush.
+  const loose = smoothstep((BEACHFRONT.spurZ - z) / 8)
+  const at = z + (Math.sin(x * 0.09) + Math.sin(x * 0.21 + 1) * 0.5) * loose
+  // Averaged over a few metres, so the bank has no hard crease top or bottom.
+  const sand = (beachProfile(at - 1.5) + beachProfile(at) + beachProfile(Math.min(at + 1.5, TERRACE.z0))) / 3
+  const out = smoothstep((z - (BEACHFRONT.walkZ - BEACH_SEAWARD)) / BEACH_SEAWARD)
+  return lerp(h, sand, smoothstep(1 - ends) * out)
 }
 
 // Thin sand lane from the asphalt edge down to the street gate nearest the finish.
@@ -1332,15 +1420,11 @@ let laneLock = false
 
 function laneSpan() {
   if (laneMemo) return laneMemo
-  const ordered = [...LOTS].sort((a, b) => a.x - b.x)
   const finish = pointAtT(0)
+  const z = STREET.z
   let gate = null
-  for (let i = 0; i < ordered.length; i++) {
-    const lot = ordered[i]
-    const prev = ordered[i - 1]
-    const next = ordered[i + 1]
+  for (const lot of LOTS) {
     const x = lot.x + lot.drive.x
-    const z = prev ? pathLinkZ(prev, lot) : pathLinkZ(lot, next)
     const away = Math.hypot(x - finish.x, z - finish.z)
     if (!gate || away < gate.away) gate = { x, z, q: closest(x, z), away }
   }
@@ -1378,7 +1462,7 @@ export function nearVillaLane(x, z, pad = 0) {
 }
 
 function laneGrade(x, z, h, q) {
-  if (laneLock || onLot(x, z) || q.dist < ROAD_HALF + 0.4) return h
+  if (laneLock || onTerrace(x, z) || q.dist < ROAD_HALF + 0.4) return h
   const { along, d, h0, h1 } = laneQuery(x, z)
   if (along < 0 || along > 1 || d >= LANE_HALF + LANE_BLEND) return h
   const u = along * along * (3 - 2 * along)
@@ -1387,15 +1471,11 @@ function laneGrade(x, z, h, q) {
   return lerp(h, target, smoothstep(inf))
 }
 
-// Lot pads are sand. A short feather keeps the cut from ringing the walls.
+// The terrace is sand. A short feather keeps the cut from ringing it.
 function yardSand(x, z) {
-  let best = Infinity
-  for (const lot of LOTS) {
-    const dx = Math.max(Math.abs(x - lot.x) - lot.hx, 0)
-    const dz = Math.max(Math.abs(z - lot.z) - lot.hz, 0)
-    best = Math.min(best, Math.hypot(dx, dz))
-  }
-  return 1 - smoothstep(best / 4)
+  const dx = Math.max(TERRACE.x0 - x, x - TERRACE.x1, 0)
+  const dz = Math.max(TERRACE.z0 - z, z - TERRACE.z1, 0)
+  return 1 - smoothstep(Math.hypot(dx, dz) / 4)
 }
 
 function laneSand(x, z) {
@@ -1445,13 +1525,15 @@ export function roadDistance(x, z) {
 }
 
 // Water fills the low basins and bridge canyon. Kept under the lowest road
-// surface so shoreline shows without flooding the track. Lifted a metre and
+// surface so shoreline shows without flooding the track. The ocean drive is left out: it is
+// built to the sea, not the other way round. Lifted a metre and
 // a half; docks, hulls, skis, swimmers and wakes read this and sit on it.
 const WATER_CLEARANCE = 3.25
 const SEA_LIFT = 1.5
 function lowestRoad() {
   let low = Infinity
   for (const p of line) {
+    if (inCoast(p.t)) continue
     for (const side of [-ROAD_HALF, 0, ROAD_HALF]) {
       const x = p.x + p.fz * side
       const z = p.z - p.fx * side
@@ -1577,16 +1659,18 @@ function buildShoreField() {
 // bank only gets a strip at the water, so the rock above it stays put. Underwater
 // the sand stops once the bottom drops out of the shallows.
 // shoreDist is meters to the nearest water; rise is meters above the waterline.
-export function beachWeight(shoreDist, rise, x, z) {
-  const reach = lerp(36, 14, smoothstep(Math.max(0, rise) / 6))
+// coast (0 to 1) is the ocean drive, where the bluff runs straight into the water: rock and
+// scrub reach the waterline and only a thin wet strip stays sand.
+export function beachWeight(shoreDist, rise, x, z, coast = 0) {
+  const reach = lerp(lerp(36, 14, smoothstep(Math.max(0, rise) / 6)), 1, coast)
   const wobble = Math.sin(x * 0.09 + z * 0.07) * 2.2 + Math.sin(z * 0.16 - x * 0.05) * 1.4
   let cover = 1 - smoothstep((shoreDist - reach + 8 + wobble) / 10)
   if (rise < 0) cover *= 1 - smoothstep((-0.6 - rise) / 2.2)
   return cover
 }
 
-function beachCover(x, z, h) {
-  return beachWeight(shoreDistance(x, z), h - WATER_LEVEL, x, z)
+function beachCover(x, z, h, q) {
+  return beachWeight(shoreDistance(x, z), h - WATER_LEVEL, x, z, coastShore(q))
 }
 
 // Texture layer weights (desert, road edge, road center, racing line), in GROUND_LAYERS order.
@@ -1597,8 +1681,10 @@ function groundLayers(x, z, q, h) {
   // The riverbed and banks under the bridge are plain ground, not road.
   const sunk = smoothstep((BRIDGE_H - 1 - h) / 2) * (1 - smoothstep((bridgeAlong(q) - BRIDGE_END) / 6))
   // Pure sand holds through the road core, then soft-fades into dirt / desert.
-  const center = (1 - smoothstep((d - ROAD_CORE) / (ROAD_HALF + 2.5 - ROAD_CORE))) * (1 - sunk)
-  const worn = (1 - smoothstep((d - SHOULDER + 1) / 10)) * (1 - sunk)
+  // Along the ocean drive it is bare rock right up to the shoulder: bluff and sea bank alike.
+  const bluff = coastShore(q) * smoothstep((d - (q.lateral > 0 ? 6 : 7.5)) / (q.lateral > 0 ? 1.5 : 3))
+  const center = (1 - smoothstep((d - ROAD_CORE) / (ROAD_HALF + 2.5 - ROAD_CORE))) * (1 - sunk) * (1 - bluff)
+  const worn = (1 - smoothstep((d - SHOULDER + 1) / 10)) * (1 - sunk) * (1 - bluff)
   const edge = worn * (1 - center)
   // Packed clean sand down the middle, with its own wander so it drifts off-center.
   const drift = Math.sin(x * 0.13 - z * 0.19 + 0.7) * 0.8 + Math.sin(z * 0.27 + x * 0.09 + 2.1) * 0.5
@@ -1606,7 +1692,7 @@ function groundLayers(x, z, q, h) {
   const desert = 1 - center - edge
   // Beach sand replaces rock and dirt along the water. The shader height-blend
   // frays that seam, so stone still grains through where the two meet.
-  const beach = beachCover(x, z, h)
+  const beach = beachCover(x, z, h, q)
   const taken = (desert + edge) * beach
   const weights = [desert * (1 - beach), edge * (1 - beach), center - line + taken, line]
   // Fine sand on the pit and the lanes into it. The racing line stays asphalt.
@@ -1638,13 +1724,6 @@ function placeYaw(mesh, x, z, yaw, y, lateral) {
   mesh.rotation.y = yaw
 }
 
-function onYard(x, z) {
-  for (const lot of LOTS) {
-    if (Math.abs(x - lot.x) < lot.hx + 5 && Math.abs(z - lot.z) < lot.hz + 10) return true
-  }
-  return false
-}
-
 // How many 2 m cells a quad may span. 0 drops the face (open ocean; the seabed quad shows through).
 function groundCellSpan(x, z) {
   const q = closest(x, z)
@@ -1658,9 +1737,11 @@ function groundCellSpan(x, z) {
   const lakeShoreR = lakeShore(ldx, ldz)
   const inLake = lakeShoreR >= 8 && lakeR < lakeShoreR + 36
   if (y < WATER_LEVEL - 0.8 && land < 0.08 && !inRiver && !inLake && q.dist > 36) return 0
+  // The terrace edge and its sand and lawns need the fine grid too.
+  if (onTerrace(x, z, 6) || (z > BEACHFRONT.walkZ - 10 && onBeachfront(x, z))) return 1
   // 2 m only on the racing line, berms, canyon floor, and the pit.
-  const roadside = Math.max(SHOULDER + BANK_WIDTH, reachAt(q) + 4)
-  if (!onYard(x, z) && (q.dist < roadside || paddockInside(x, z) > -4)) return 1
+  const roadside = Math.max(SHOULDER + BANK_WIDTH, reachAt(q) + 4, inCoast(q.t) ? COAST_SHOULDER.land + COAST_BANK.land + 2 : 0)
+  if (q.dist < roadside || paddockInside(x, z) > -4) return 1
   if (inLake || q.dist < 64 || land > 0.15) return 4
   return 8
 }
@@ -1927,7 +2008,7 @@ export function addGroundCollider(world, RAPIER, positions, indices) {
 // ambientCG CC0 sets, 512 px. tile: meters per repeat. tint: linear multiplier
 // that brings the sources into one palette. mean/std: linear luminance of the
 // color map, used to normalize the height blend. avg: mean linear color of the map.
-const GROUND_LAYERS = [
+export const GROUND_LAYERS = [
   { name: 'desert', tile: 11.5, tint: [1.1, 1.3, 1.55], mean: 0.111, std: 0.037, avg: [0.2004, 0.0909, 0.0405] },
   { name: 'dirt', tile: 8, tint: [1.0, 0.9, 0.84], mean: 0.186, std: 0.01, avg: [0.2518, 0.1734, 0.1194] },
   { name: 'sand', tile: 7.5, tint: [0.56, 0.47, 0.44], mean: 0.492, std: 0.021, avg: [0.6005, 0.4792, 0.2942] },
@@ -1937,7 +2018,7 @@ const GROUND_LAYERS = [
 // ambientCG CC0 extras, masked in as soft patches rather than new ground bands.
 // Ground062S (gravel) breaks up desert and dirt. Gravel036S (roadgravel) breaks up
 // some asphalt stretches. Edge thresholds match worldGravelMask / roadGravelMask.
-const GRAVEL = {
+export const GRAVEL = {
   name: 'gravel',
   tile: 4.2,
   tint: [0.78, 0.68, 0.55],
@@ -1983,7 +2064,7 @@ const WORLD_GRAVEL_WEIGHT = 0.62
 const ROAD_GRAVEL_WEIGHT = 0.7
 // Grass007, warmed so the lawn scan sits in the desert palette and still reads greener than the dirt.
 // Color only, same as the gravel patch: a normal map would be a 17th texture sample.
-const GRASS = {
+export const GRASS = {
   name: 'grass',
   tile: 2.8,
   tint: [1.65, 0.82, 1.9],
@@ -2141,7 +2222,7 @@ export function grassGroundAt(x, z) {
 }
 
 const groundTexCache = new Map()
-function loadGroundTexture(file, srgb) {
+export function loadGroundTexture(file, srgb) {
   const key = `${file}:${srgb ? 1 : 0}`
   let tex = groundTexCache.get(key)
   if (tex) return tex
@@ -2155,7 +2236,7 @@ function loadGroundTexture(file, srgb) {
 }
 
 // Packed <name>_nr.jpg stores normal X/Y in R/G and roughness in B.
-function decodePackedNormal(nr) {
+export function decodePackedNormal(nr) {
   const nxy = nr.rg.mul(2).sub(1)
   const nz = sqrt(max(float(1).sub(dot(nxy, nxy)), 0))
   return vec3(nxy, nz).mul(0.5).add(0.5)

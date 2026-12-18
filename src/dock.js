@@ -1,7 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { terrainHeight, WATER_LEVEL } from './track.js'
-import { LOTS } from './neighbourhood.js'
 
 const MODEL_URL = '/models/dock_kit.glb'
 
@@ -14,6 +13,9 @@ const DECK = 1.05
 const RISE = 0.9
 const SCALE = 2
 const RUN = 4
+// For beachfront.js, which lays the villas' boardwalk from the same kit.
+export const DOCK_SCALE = SCALE
+export const DECK_Y = WATER_LEVEL + DECK
 const POST = 1.36
 const BERTH_POST = 2.26
 const FLARE = 1.15
@@ -109,12 +111,6 @@ function walk(x, z, dx, dz, target) {
   return null
 }
 
-function seawardFrom(x, z) {
-  const south = terrainHeight(x, z - 24)
-  const north = terrainHeight(x, z + 24)
-  return south < north ? [0, -1] : [0, 1]
-}
-
 function landward(x, z) {
   let best = { h: -Infinity, x: 0, z: 1 }
   for (let i = 0; i < 24; i++) {
@@ -127,7 +123,7 @@ function landward(x, z) {
   return best
 }
 
-function prepare(root) {
+export function prepareDock(root) {
   root.traverse((o) => {
     if (!o.isMesh) return
     o.castShadow = true
@@ -262,7 +258,7 @@ function placePier(templates, spot) {
 
 export async function createDocks(scene) {
   const gltf = await new GLTFLoader().loadAsync(MODEL_URL)
-  prepare(gltf.scene)
+  prepareDock(gltf.scene)
   const templates = new Map()
   for (const name of ['Dock_Post', ...Object.keys(PIECES)]) {
     const obj = gltf.scene.getObjectByName(name)
@@ -270,16 +266,8 @@ export async function createDocks(scene) {
     templates.set(name, obj)
   }
 
-  const villa = ['Dock_Ramp', 'Dock_Straight', 'Dock_Tee_R', 'Dock_Berth']
   const bay = ['Dock_Ramp', 'Dock_Straight', 'Dock_Straight', 'Dock_Berth']
   const spots = []
-
-  for (const lot of [LOTS[0], LOTS[2]]) {
-    const x = lot.x
-    const z = lot.z - lot.hz
-    const [dx, dz] = seawardFrom(x, z)
-    spots.push({ name: `Dock_Villa${lot.id}`, x, z, seekX: dx, seekZ: dz, outX: dx, outZ: dz, chain: villa })
-  }
 
   for (const boat of [
     { name: 'Dock_BayNorth', x: 96, z: 179 },
@@ -299,29 +287,8 @@ export async function createDocks(scene) {
     })
   }
 
-  const piers = []
   for (const spot of spots) {
     const pier = placePier(templates, spot)
-    if (!pier) continue
-    scene.add(pier)
-    piers.push(pier)
-  }
-  return piers
-}
-
-// Alongside the walkway, opposite the tee. The ramp is on the beach, so the
-// stern starts on the straight deck. The hull also passes the flared berth,
-// and that piling sets how far off the walkway it sits.
-export function berthOnWalkway(pier, halfBeam, halfLength) {
-  pier.updateMatrixWorld(true)
-  const gap = 0.55
-  const localX = -(BERTH_POST + gap / SCALE + halfBeam / SCALE)
-  const localZ = -RUN * 1.7 - halfLength / SCALE
-  const p = new THREE.Vector3(localX, 0, localZ).applyMatrix4(pier.matrixWorld)
-  return {
-    name: 'FishingBoatVilla',
-    x: p.x,
-    z: p.z,
-    yaw: pier.rotation.y + Math.PI,
+    if (pier) scene.add(pier)
   }
 }

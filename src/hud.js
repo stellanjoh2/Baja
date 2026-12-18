@@ -1,3 +1,5 @@
+import { CREAM, YELLOW, css } from './palette.js'
+
 export function createHud() {
   const add = (tag, className, parent, text) => {
     const node = document.createElement(tag)
@@ -254,7 +256,7 @@ export function createHud() {
       ctx.beginPath()
       ctx.moveTo(X(points[0].x), Y(points[0].z))
       for (let i = 1; i < n; i++) ctx.lineTo(X(points[i].x), Y(points[i].z))
-      ctx.strokeStyle = '#d6e04a'
+      ctx.strokeStyle = css(CREAM)
       ctx.lineWidth = 2
       ctx.lineJoin = 'round'
       ctx.lineCap = 'round'
@@ -276,7 +278,7 @@ export function createHud() {
       ctx.lineTo(5, 6)
       ctx.lineTo(-5, 6)
       ctx.closePath()
-      ctx.fillStyle = '#e23d8c'
+      ctx.fillStyle = css(YELLOW)
       ctx.fill()
       ctx.lineWidth = 2
       ctx.strokeStyle = '#1c1814'

@@ -1,11 +1,11 @@
 import { GATES } from './track.js'
 
-// Bumped with the center chicane: lap times from the shorter lap no longer compare.
-const BEST_KEY = 'madcup-best-lap-chicane'
+// Bumped with the ocean drive: lap times from the shorter lap no longer compare.
+const BEST_KEY = 'madcup-best-lap-coast'
 const EPS = 1e-8
 
-// Wide look at the map before the start lights.
-export const MAP_INTRO = 5
+// Flight in over the villas before the start lights.
+export const MAP_INTRO = 13
 
 function cross(ax, az, bx, bz) {
   return ax * bz - az * bx
@@ -76,7 +76,7 @@ export function createRace() {
 export function begin(state) {
   if (state.phase !== 'menu' && state.phase !== 'finished') return
   state.phase = 'countdown'
-  // Wide map shot, then an overview of the grid, then the usual 3-2-1 lights.
+  // Villa flight, then an overview of the grid, then the usual 3-2-1 lights.
   state.intro = MAP_INTRO
   state.countdown = 5
   state.lap = 1
@@ -87,6 +87,14 @@ export function begin(state) {
   state.lastLapTime = null
   state.improved = false
   state.gateLock = 0
+}
+
+// Cuts the flight and the grid overview, landing on the first red light.
+export function skipIntro(state) {
+  if (state.phase !== 'countdown' || (state.intro <= 0 && state.countdown <= 3)) return false
+  state.intro = 0
+  state.countdown = 3
+  return true
 }
 
 export function tick(state, dt) {

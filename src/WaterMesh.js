@@ -25,8 +25,11 @@ import {
   positionView,
   positionWorld,
   sub,
-  time,
   texture,
+  floor,
+  fract,
+  fwidth,
+  length,
   vec2,
   vec3,
   max,
@@ -41,6 +44,27 @@ import {
   mix,
   viewportDepthTexture,
 } from 'three/tsl'
+
+// Sin-free value noise (Memeworld's noiseGlsl): sin hashes break on ANGLE Metal.
+const hash21 = Fn(([q]) => {
+  const p = fract(q.mul(vec2(123.34, 456.21))).toVar()
+  p.addAssign(dot(p, p.add(45.32)))
+  return fract(p.x.mul(p.y))
+})
+const valueNoise = Fn(([p]) => {
+  const i = floor(p).toVar()
+  const f = fract(p).toVar()
+  const u = f.mul(f).mul(f.mul(-2).add(3))
+  return mix(
+    mix(hash21(i), hash21(i.add(vec2(1, 0))), u.x),
+    mix(hash21(i.add(vec2(0, 1))), hash21(i.add(vec2(1, 1))), u.x),
+    u.y,
+  )
+})
+
+// cos of the mirrored sun disc's edge: soft rim to hard core, about the sky disc's size.
+const SUN_LOW = Math.cos(0.014)
+const SUN_HIGH = Math.cos(0.008)
 
 export class WaterMesh extends Mesh {
   constructor(geometry, options = {}) {
@@ -60,9 +84,13 @@ export class WaterMesh extends Mesh {
       options.distortionScale !== undefined ? options.distortionScale : 20.0,
     )
     this.waveSpeed = uniform(options.waveSpeed !== undefined ? options.waveSpeed : 0.5)
+    // TSL's own time never advances here (main.js drives frames itself), so advance() ticks this.
+    this.time = uniform(0)
+    // 0 with the sun high, 1 low: the glint road stretches and goes fiery.
+    this.golden = uniform(0)
 
     const getNoise = Fn(([uv]) => {
-      const offset = time.mul(this.waveSpeed)
+      const offset = this.time.mul(this.waveSpeed)
       const uv0 = uv.mul(1 / 103).add(offset.mul(vec2(1 / 17, 1 / 29))).toVar()
       const uv1 = uv.mul(1 / 107).sub(offset.mul(vec2(-1 / 19, 1 / 31))).toVar()
       const uv2 = uv.mul(vec2(1 / 8907.0, 1 / 9803.0)).add(offset.mul(vec2(1 / 101, 1 / 97))).toVar()
@@ -91,9 +119,18 @@ export class WaterMesh extends Mesh {
       sunLit = light.shadow.shadowNode
     }
 
-    const reflection = reflect(this.sunDirection.negate(), surfaceNormal)
-    const direction = max(0.0, dot(eyeDirection, reflection))
-    const specularLight = pow(direction, 100).mul(this.sunColor).mul(2.0).mul(sunLit)
+    // Ported from Memeworld's waterMirror (lib/sea.js): the view mirrored off the ripples,
+    // the sun's disc in it, and the sun's road of glints towards the camera.
+    const mirrored = reflect(eyeDirection.negate(), surfaceNormal)
+    const sunDot = max(dot(mirrored, this.sunDirection), 0.0)
+    const sunDisc = smoothstep(SUN_LOW, SUN_HIGH, sunDot).mul(6.0).add(pow(sunDot, 20.0).mul(0.4))
+    const w = positionWorld.xz
+    // Pixel footprint: up close each glint is drawn, where they shrink under a pixel an even shimmer.
+    const px = length(fwidth(w)).mul(0.75)
+    const sparkle = smoothstep(0.62, 0.92, valueNoise(w.mul(3.3).add(surfaceNormal.xz.mul(6.0)).sub(this.time.mul(0.9))))
+    const shimmer = mix(sparkle.mul(3.2), float(0.75), smoothstep(0.15, 0.9, px))
+    const sunGlint = pow(sunDot, mix(float(160.0), float(45.0), this.golden))
+    const sunRoad = this.sunColor.mul(sunGlint).mul(shimmer).mul(mix(float(1.6), float(3.4), this.golden)).mul(sunLit)
     const diffuseLight = max(dot(this.sunDirection, surfaceNormal), 0.0).mul(this.sunColor).mul(0.5).mul(sunLit)
 
     // Screen-aligned tilt so ripples warp the mirror instead of sliding with world XZ.
@@ -108,6 +145,13 @@ export class WaterMesh extends Mesh {
 
     // Without real-time reflections the surface mirrors a flat sky color and skips the extra scene render.
     let mirror = uniform(new Color(options.skyColor !== undefined ? options.skyColor : 0xa9b8c0))
+    // The sky itself where the ripples point (one sky lookup), kept above the horizon. Blended
+    // into the tuned sky tint: the haze at the horizon is pink, which turns the lagoon lilac.
+    this.skyMix = uniform(options.skyMix !== undefined ? options.skyMix : 0.4)
+    if (options.skyAt) {
+      const sky = options.skyAt(normalize(vec3(mirrored.x, max(mirrored.y, 0.02), mirrored.z)))
+      mirror = mix(mirror, sky, this.skyMix)
+    }
     this._reflector = null
     if (options.reflections !== false) {
       const mirrorSampler = reflector({
@@ -164,10 +208,15 @@ export class WaterMesh extends Mesh {
       const scatter = waterTint.mul(theta)
       // Sun is warm sand; light the ripples in the water color so the surface stays cyan.
       const sunOnWater = diffuseLight.mul(waterTint).mul(2.2)
-      const reflected = mix(mirror, shallowCyan, shore.mul(0.3))
-      const body = mix(sunOnWater.add(scatter), reflected.add(specularLight), reflectance)
-      return mix(body, vec3(1), foam)
+      const reflected = mix(mirror, shallowCyan, shore.mul(0.3)).add(this.sunColor.mul(sunDisc).mul(sunLit))
+      const body = mix(sunOnWater.add(scatter), reflected, reflectance)
+      // The road is laid over the fresnel mix, as in Memeworld, so it reads at every angle.
+      return mix(body.add(sunRoad), vec3(1), foam)
     })()
+  }
+
+  advance(dt) {
+    this.time.value += dt
   }
 
   get resolutionScale() {

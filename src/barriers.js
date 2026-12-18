@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { pointAtS, pointAtT, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { RED, YELLOW } from './palette.js'
 
 // People stand about 1.55–1.9 m (the character is 1.59 m, scaled by ~1.08).
 // A crowd-control barrier is 1.1 m to the top rail, so heads and shoulders stay above it.
@@ -137,8 +138,8 @@ export function addStartBarriers(world, scene, RAPIER) {
   const spots = barrierSpots()
   const meshes = [
     new THREE.InstancedMesh(steel, steelMaterial(), spots.length),
-    new THREE.InstancedMesh(red, tapeMaterial(0xde1f26), spots.length),
-    new THREE.InstancedMesh(yellow, tapeMaterial(0xf2c31a), spots.length),
+    new THREE.InstancedMesh(red, tapeMaterial(RED), spots.length),
+    new THREE.InstancedMesh(yellow, tapeMaterial(YELLOW), spots.length),
   ]
   meshes[0].name = 'StartBarrierSteel'
   meshes[1].name = 'StartBarrierRed'

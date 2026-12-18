@@ -1,10 +1,12 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { texture } from 'three/tsl'
-import { terrainHeight, WATER_LEVEL } from './track.js'
+import { terrainHeight } from './track.js'
+import { CREAM, ORANGE, TEAL, YELLOW } from './palette.js'
 
 // From scripts/beach_blender.py. Lounge chairs, umbrellas, a small bar, and the
-// toon crowd in shorts: eight sunbathers, one wading, two floating. Each piece
+// toon crowd in shorts. The kit's wader is unused, and its two swimmers are only
+// placed at the villa beachfront (beachfront.js). Each piece
 // faces local +Z (the chairs' feet, the bar front, the wader's face, the swimmers' heads).
 const MODEL_URL = '/models/beach_kit.glb'
 const SCALE = 1.08
@@ -20,7 +22,7 @@ const NPC_EMISSIVE = 0.05
 const SEA = { x: 214, z: 6 }
 const SUN = { x: 0.559, z: 0.829 }
 
-const TINTS = [0xe15a3a, 0xf0c14a, 0x2f9e8f]
+export const TINTS = [ORANGE, TEAL, CREAM, YELLOW]
 // Same row as before the sea rose, slid up the beach onto sand that is still
 // dry. Spaced so the larger canopies don't stack.
 const CHAIRS = [
@@ -34,11 +36,6 @@ const CHAIRS = [
   { x: 194.7, z: 42.8 },
 ]
 const BAR = { x: 175.6, z: 44.8 }
-const WADER = { x: 186.6, z: 19.4 }
-const SWIMMERS = [
-  { x: 196.2, z: 16.8, name: 'SwimmerA', phase: 0.4 },
-  { x: 198.4, z: 18.8, name: 'SwimmerB', phase: 2.3 },
-]
 
 function yawToward(x, z, target) {
   return Math.atan2(target.x - x, target.z - z)
@@ -54,7 +51,25 @@ function npcMaterial(source) {
   return mat
 }
 
-function prep(root) {
+const KIT_COLORS = {
+  BarAwning: ORANGE,
+  BarCoolerLid: TEAL,
+  ChairACloth: ORANGE,
+  ChairBCloth: CREAM,
+}
+
+// beach_blender.py wrote its sRGB swatches into Blender's linear inputs, so the plain colours
+// ship washed out. Read them back as sRGB; the cloth and paint come from the palette.
+function kitPaint(mat) {
+  if (!mat || mat.map || mat.userData.kitPaint) return mat
+  mat.userData.kitPaint = true
+  const { r, g, b } = mat.color
+  if (mat.name in KIT_COLORS) mat.color.setHex(KIT_COLORS[mat.name])
+  else mat.color.setRGB(r, g, b, THREE.SRGBColorSpace)
+  return mat
+}
+
+export function prepBeachKit(root) {
   let npc = null
   root.traverse((o) => {
     if (!o.isMesh) return
@@ -62,7 +77,7 @@ function prep(root) {
     o.receiveShadow = true
     const mats = Array.isArray(o.material) ? o.material : [o.material]
     const next = mats.map((mat) => {
-      if (!mat?.name?.startsWith('base_material')) return mat
+      if (!mat?.name?.startsWith('base_material')) return kitPaint(mat)
       npc ??= npcMaterial(mat)
       return npc
     })
@@ -94,9 +109,8 @@ function placeOnSand(obj, x, z, yaw) {
 export async function createBeach(scene) {
   const gltf = await new GLTFLoader().loadAsync(MODEL_URL)
   const source = gltf.scene
-  prep(source)
+  prepBeachKit(source)
 
-  const swimmers = []
   for (const [i, spot] of CHAIRS.entries()) {
     const frame = i % 2 === 0 ? 'ChairAFrame' : 'ChairBFrame'
     const chair = source.getObjectByName(frame).clone(true)
@@ -121,34 +135,4 @@ export async function createBeach(scene) {
   bar.userData.placeable = true
   placeOnSand(bar, BAR.x, BAR.z, yawToward(BAR.x, BAR.z, SEA))
   scene.add(bar)
-
-  const wader = source.getObjectByName('Wader').clone(true)
-  wader.name = 'BeachWader'
-  wader.userData.placeable = true
-  wader.scale.setScalar(SCALE)
-  wader.rotation.y = yawToward(WADER.x, WADER.z, SEA)
-  wader.position.set(WADER.x, terrainHeight(WADER.x, WADER.z), WADER.z)
-  scene.add(wader)
-
-  for (const spot of SWIMMERS) {
-    const swimmer = source.getObjectByName(spot.name).clone(true)
-    swimmer.name = spot.name === 'SwimmerA' ? 'BeachSwimmerA' : 'BeachSwimmerB'
-    swimmer.userData.placeable = true
-    swimmer.userData.phase = spot.phase
-    swimmer.scale.setScalar(SCALE)
-    swimmer.rotation.y = yawToward(spot.x, spot.z, SEA) + (spot.phase - 1) * 0.15
-    swimmer.position.set(spot.x, WATER_LEVEL, spot.z)
-    scene.add(swimmer)
-    swimmers.push(swimmer)
-  }
-
-  let time = 0
-  return {
-    update(dt) {
-      time += dt
-      for (const swimmer of swimmers) {
-        swimmer.position.y = WATER_LEVEL + Math.sin(time * 1.5 + swimmer.userData.phase) * 0.07
-      }
-    },
-  }
 }

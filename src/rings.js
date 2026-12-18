@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { addRider } from './driver.js'
 import { WATER_LEVEL } from './track.js'
+import { BLUE, MAGENTA, ORANGE, RED, TEAL } from './palette.js'
 
 const MODEL_URL = '/models/game_ready_free_inflatable_rings.glb'
 // File rings are 1.73 m across with a 0.67 m hole. This scale puts the hole
@@ -37,18 +38,18 @@ const FLOAT = [
 // least 9 m off those centerlines, so a ski passes beside the rings.
 const SPOTS = [
   { x: 172, z: 29, yaw: 0.6, kind: 0 },
-  { x: 179, z: 26.5, yaw: 2.1, kind: 3, ride: { color: 0xe15a3a, skin: 29 } },
+  { x: 179, z: 26.5, yaw: 2.1, kind: 3, ride: { color: ORANGE, skin: 29 } },
   { x: 188, z: 28, yaw: -0.4, kind: 1 },
   { x: 174, z: 21, yaw: 1.2, kind: 4 },
-  { x: 194, z: 30, yaw: 2.27, kind: 2, ride: { color: 0x2f9e8f, skin: 28 } },
+  { x: 194, z: 30, yaw: 2.27, kind: 2, ride: { color: TEAL, skin: 28 } },
   { x: 198, z: 33.5, yaw: 0.15, kind: 5 },
-  { x: 205, z: 39, yaw: 2.05, kind: 0, ride: { color: 0x3d78c4, skin: 31 } },
+  { x: 205, z: 39, yaw: 2.05, kind: 0, ride: { color: BLUE, skin: 31 } },
   { x: 211.5, z: 45, yaw: -1.1, kind: 3 },
   { x: 218, z: 49.5, yaw: 1.8, kind: 1 },
-  { x: -80, z: -30, yaw: -0.28, kind: 2, ride: { color: 0xf0c14a, skin: 30 } },
+  { x: -80, z: -30, yaw: -0.28, kind: 2, ride: { color: MAGENTA, skin: 30 } },
   { x: -68, z: -33, yaw: 1.4, kind: 4 },
   { x: -56, z: -35, yaw: 2.4, kind: 5 },
-  { x: -45, z: -29, yaw: -0.63, kind: 0, ride: { color: 0xc4453a, skin: 27 } },
+  { x: -45, z: -29, yaw: -0.63, kind: 0, ride: { color: RED, skin: 27 } },
   { x: -24, z: 34, yaw: 2.8, kind: 3 },
   { x: -23, z: 16, yaw: -1.5, kind: 1 },
   { x: -108, z: 52, yaw: 0.9, kind: 4 },

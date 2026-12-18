@@ -508,6 +508,7 @@ yaw ${pose.yaw.toFixed(3)}  ${deg(pose.yaw)}    pitch ${pose.pitch.toFixed(3)}  
 
   return {
     get active() { return active },
+    close: () => setActive(false),
     update(dt, keys) {
       if (!active) return
       if (!dragging) fly(dt, keys)

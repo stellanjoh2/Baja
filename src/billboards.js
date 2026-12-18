@@ -14,9 +14,10 @@ const MODEL_URL = '/models/billboard.glb'
 // line of sight from the approach.
 const SIGNS = [
   { s: 100, side: 1, lateral: 40, art: '/textures/billboards/billboard_a.jpg' },
-  { s: 800, side: 1, lateral: 22, art: '/textures/billboards/billboard_b.jpg' },
-  // Just past the exit of the mesa chicane's closing S (chicane ends near s 638).
-  { s: 653, side: -1, lateral: 22, forward: 4, art: '/textures/billboards/orby-promo.mp4' },
+  { s: 994.46, side: 1, lateral: 22, art: '/textures/billboards/billboard_b.jpg' },
+  // At the end of the run south, where the road plunges off the hill to the ocean drive.
+  // Placed by hand: the road it was first measured from has moved.
+  { x: 31.54, z: 79.89, yaw: 2.645, art: '/textures/billboards/orby-promo.mp4' },
 ]
 // LED screens light themselves a little: enough to read in shade, not to bloom.
 const LED_GLOW = 0.35
@@ -35,7 +36,8 @@ const CLEAR = 7 * SCALE
 // Column only: the panel sits 6 m up.
 const COLUMN = { w: 2.1 * SCALE, d: 1.7 * SCALE, h: 6.1 * SCALE }
 
-function poseOf(sign) {
+function spotOf(sign) {
+  if (sign.x !== undefined) return sign
   const p = pointAtS(((sign.s % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH)
   const lat = sign.side * sign.lateral
   let x = p.x + p.fz * lat
@@ -45,6 +47,11 @@ function poseOf(sign) {
   // Slide along the facing; the aim stays as set from the shoulder spot.
   x += Math.sin(yaw) * (sign.forward ?? 0)
   z += Math.cos(yaw) * (sign.forward ?? 0)
+  return { x, z, yaw }
+}
+
+function poseOf(sign) {
+  const { x, z, yaw } = spotOf(sign)
   const c = Math.cos(yaw)
   const s = Math.sin(yaw)
   let y = -Infinity

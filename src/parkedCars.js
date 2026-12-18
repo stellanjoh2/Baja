@@ -2,15 +2,18 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { framePoint, pointAtS, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { ORANGE_FADED, STUCCO, TEAL_FADED } from './palette.js'
+import { recolor } from './recolor.js'
 
 // Source is already meters. 20% over that, then another 15%. A sedan lands
 // near 6.9 × 2.8, beside the 6.8 × 2.55 ice cream truck.
 const SCALE = 1.2 * 1.15
+// from is the body paint in the model's atlas, to the palette colour it becomes.
 const MODELS = [
-  { url: '/models/Classic%20Car_9.glb' },
-  { url: '/models/Hatchback%20Car_15.glb' },
-  { url: '/models/N%20Van_10.glb' },
-  { url: '/models/Pick%20Up_11.glb' },
+  { url: '/models/Classic%20Car_9.glb' }, // already BLUE_DEEP
+  { url: '/models/Hatchback%20Car_15.glb', from: 0xf8bc00, to: TEAL_FADED },
+  { url: '/models/N%20Van_10.glb', from: 0xbb8790, to: STUCCO, near: 0.06, far: 0.1 },
+  { url: '/models/Pick%20Up_11.glb', from: 0xb07900, to: ORANGE_FADED },
 ]
 // Nose (local +Z) faces back up the lap. Shoulders sit a few meters past the
 // dirt edge. A pair on the early right shoulder, a row of three on the way
@@ -19,9 +22,9 @@ const SPOTS = [
   { kind: 0, pit: true, fwd: 13.8, lat: -29 },
   { kind: 1, s: 104, side: 1, lateral: 10.2 },
   { kind: 2, s: 111.1, side: 1, lateral: 10.2 },
-  { kind: 1, s: 1029.65, side: 1, lateral: 9.8 },
-  { kind: 0, s: 1036.85, side: 1, lateral: 9.8 },
-  { kind: 3, s: 1045.15, side: 1, lateral: 9.8 },
+  { kind: 1, s: 1224.06, side: 1, lateral: 9.8 },
+  { kind: 0, s: 1231.26, side: 1, lateral: 9.8 },
+  { kind: 3, s: 1239.56, side: 1, lateral: 9.8 },
 ]
 const CLEAR = 5.3
 const SINK = 0.04
@@ -60,13 +63,15 @@ export function nearParkedCar(x, z, pad = 0) {
   return false
 }
 
-function paint(mat) {
-  if (!mat || mat.userData.parked) return
-  mat.userData.parked = true
+function paint(mat, model) {
+  if (!mat || mat.userData.parked) return mat?.userData.parked
   // The atlas omits metallicFactor, so glTF's default of 1 would chrome them.
   mat.metalness = 0
   mat.roughness = mat.name?.includes('Bloom') ? 0.28 : 0.72
   if (mat.map) mat.map.anisotropy = 8
+  mat.userData.parked =
+    mat.name === 'Color' && model.to !== undefined ? recolor(mat, model.from, model.to, model.near, model.far) : mat
+  return mat.userData.parked
 }
 
 function slice(geo, start, count) {
@@ -80,7 +85,7 @@ function slice(geo, start, count) {
 }
 
 // Wheels on y = 0, body centered. Nose stays on local +Z.
-function bake(root) {
+function bake(root, model) {
   root.scale.setScalar(SCALE)
   root.updateMatrixWorld(true)
   const box = new THREE.Box3().setFromObject(root)
@@ -97,8 +102,7 @@ function bake(root) {
     const groups = geo.groups.length ? geo.groups : [{ start: 0, count: geo.index.count, materialIndex: 0 }]
     for (const group of groups) {
       const mat = mats[group.materialIndex] ?? mats[0]
-      paint(mat)
-      parts.push({ geometry: slice(geo, group.start, group.count), material: mat })
+      parts.push({ geometry: slice(geo, group.start, group.count), material: paint(mat, model) })
     }
   })
   return { parts, size }
@@ -135,7 +139,7 @@ export async function createParkedCars(scene, world, RAPIER) {
   const dummy = new THREE.Object3D()
   for (const [kind, spots] of byKind) {
     const gltf = await new GLTFLoader().loadAsync(MODELS[kind].url)
-    const { parts, size } = bake(gltf.scene)
+    const { parts, size } = bake(gltf.scene, MODELS[kind])
     for (const { geometry, material } of parts) {
       const mesh = new THREE.InstancedMesh(geometry, material, spots.length)
       mesh.castShadow = true

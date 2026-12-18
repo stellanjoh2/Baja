@@ -238,7 +238,7 @@ export function poseWheels(rig, vehicle, steer, travels) {
   CORNERS.forEach((corner, i) => {
     const spec = rig.wheels[corner]
     const length = vehicle.wheelSuspensionLength(i) ?? SUSPENSION.restLength
-    const delta = clamp(SUSPENSION.restLength - length, -SUSPENSION.maxTravel, SUSPENSION.maxTravel)
+    const delta = clamp(SUSPENSION.restLength - length, -SUSPENSION.maxDroop, SUSPENSION.maxSqueeze)
     spec.hub.position.copy(spec.rest)
     spec.hub.position.y += delta
     spec.hub.rotation.set(0, spec.front ? steer : 0, 0)

@@ -2,9 +2,10 @@ import * as THREE from 'three/webgpu'
 import { DRIVERS } from './ai.js'
 import { framePoint, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { YELLOW } from './palette.js'
 
-// Grid order along the pits: the three rivals, then the player's unpainted yellow.
-const TEAM_COLORS = [...DRIVERS.map((driver) => driver.color), 0xf0cc22]
+// Grid order along the pits: the three rivals, then the player's yellow.
+const TEAM_COLORS = [...DRIVERS.map((driver) => driver.color), YELLOW]
 // Four bays centered on the finish, on the lot (fwd -19..19, lat -34..-20).
 const BAY_FWD = [-13.8, -4.6, 4.6, 13.8]
 const BAY_LAT = -29

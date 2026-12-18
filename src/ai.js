@@ -1,5 +1,6 @@
 import { BRIDGE_END, BRIDGE_S, JUMP_S, TRACK_HALF, TRACK_LENGTH, isOffLimits, nearestOnTrack, pointAtS, terrainHeight } from './track.js'
 import { AIR, airControl, applyDrag, createNitro, NITRO, placeBody, steerLock, stepNitro } from './vehicle.js'
+import { BLUE, GREEN, RED } from './palette.js'
 
 const L = TRACK_LENGTH
 const N = Math.round(L / 2)
@@ -240,9 +241,9 @@ export function advanceProgress(tracker, s) {
 export const RACE_DISTANCE = LAP_COUNT * L
 
 export const DRIVERS = [
-  { name: 'Vega', color: 0x3f8fe0, pace: 1.36, nitroChance: 1.0, bias: 0.4 },
-  { name: 'Rook', color: 0x48b46a, pace: 1.32, nitroChance: 1.0, bias: -0.5 },
-  { name: 'Moss', color: 0xff392c, pace: 1.28, nitroChance: 0.88, bias: 0.0 },
+  { name: 'Vega', color: BLUE, pace: 1.36, nitroChance: 1.0, bias: 0.4 },
+  { name: 'Rook', color: GREEN, pace: 1.32, nitroChance: 1.0, bias: -0.5 },
+  { name: 'Moss', color: RED, pace: 1.28, nitroChance: 0.88, bias: 0.0 },
 ]
 
 export function createRacer(world, body, vehicle, spec, random = Math.random) {
@@ -253,7 +254,7 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
     vehicle,
     world,
     me: {},
-    input: { steer: 0, throttle: 0, brake: 0, handbrake: false, nitro: 0 },
+    input: { steer: 0, throttle: 0, brake: 0, handbrake: false, nitro: 0, steady: true },
     tank: createNitro(0.4 + random() * 0.4),
     nitroOn: false,
     nitroLock: 1.35 + random() * 1.8,

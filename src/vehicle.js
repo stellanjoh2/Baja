@@ -6,7 +6,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 const MASS = 2720
 const GRAVITY = 9.81
 const REST = 0.34
-// Ground articulation. Past this the tire tucks through the fender.
+// Ground articulation off the pedals. The fender itself is 0.32 m above the tire.
 const TRAVEL = 0.18
 // In the air the wheel returns here, just off ride height, instead of hanging
 // at full travel. Accel and brake pitch stay on the ground.
@@ -21,6 +21,21 @@ const HEAVE = 30000
 // settle a little deeper. A hard stop already uses most of the travel, so this
 // stays small: on a hard stop the front tire stays about a centimetre and a half short of the fender.
 const PITCH_GIVE = 0.1
+// Extra give while the driver is on the pedals, so a hard stop digs the nose in
+// and a launch lifts it. It eases in and out with the pedal, and bumps and
+// landings off the pedals keep the stiffer spring.
+const DIVE_GIVE = 0.65
+const SQUAT_GIVE = 0.6
+const GIVE_RATE = 8
+// Extra reach downward on the pedals, so the light end keeps its tires on the
+// ground. Down is away from the fender, so it cannot clip.
+const DROOP = 0.14
+// Extra squash on the pedals for the loaded end. Stops 5 cm short of the fender.
+const SQUEEZE = 0.09
+// Newtons per wheel under full braking. Lets the tail come up instead of the
+// whole body sinking onto the front stops, which is what limits the dive.
+const DIVE_LIFT = 5000
+const DIVE_EASE = 9
 const PRELOAD = STATIC
 const BUMP = 272000
 // Soft anti-roll. A held corner lays the whole body over about two and a half
@@ -44,6 +59,20 @@ const LOW_GRIP = 0.38
 // Low-range reverse. The front axle takes the share the rear cannot hold,
 // which is what climbs a grade with the nose pointing downhill.
 const REVERSE = 0.85
+// Brake torque per wheel. The last of the pedal adds enough to stop all four
+// wheels dead at any load; lighter braking keeps them turning. The AI drives
+// with input.steady, which skips the lock-up and the extra dive and squat: its
+// corner speeds are planned for rolling tires, and it ran off the road without it.
+const BRAKE_F = 4240
+const BRAKE_R = 2400
+const BRAKE_LOCK = 12000
+const LOCK_PEDAL = 0.75
+// Pedal lag. Quick at a crawl, so a hill start bites before the truck rolls back.
+const DRIVE_RISE = 6
+const LOW_DRIVE_RISE = 9
+// A half-pressed trigger in low gear gives about two thirds pull. A straight
+// line left nothing to climb with once the slope had taken its share.
+const LOW_PEDAL = 0.4
 const CORNER_F = 7.2
 const CORNER_R = 8.6
 // Normal driving. The fronts were already at the limit, so more lock only
@@ -54,6 +83,20 @@ const MU_LAT = 1.12
 const MU_LONG = 1.05
 const RELAX_LONG = 0.14
 const RELAX_LAT = 0.42
+// Tire force builds with distance rolled, so near standstill it took a full
+// second to arrive: the wheels were turned and the truck went straight on.
+// These are the slowest speeds (m/s) the build-up runs at, for drive and for side grip.
+const CRAWL_LONG = 1.2
+const CRAWL_LAT = 3
+// Extra side stiffness at a crawl, so the truck follows the front wheels
+// instead of pushing wide. Full below BITE_FULL m/s, gone by BITE_END, so
+// hairpins gain from it and fast corners drive as before.
+const LOW_CORNER_F = 0.8
+const LOW_CORNER_R = 0.5
+const BITE_FULL = 6
+const BITE_END = 13
+const SIDE_VISCOUS = 5600
+const LOW_SIDE_VISCOUS = 10000
 // One wheel is never allowed to push much more than five times its share of the
 // weight; a spike above that at the rear kicks the tail up and flips the truck forward.
 const SUSP_CAP = STATIC * 5
@@ -102,7 +145,7 @@ const NITRO_LIFT_DAMP = 70000
 // dies quickly and the burn holds a straight line.
 const NITRO_STRAIGHT = 42000
 
-export const SUSPENSION = { restLength: REST, maxTravel: TRAVEL }
+export const SUSPENSION = { restLength: REST, maxTravel: TRAVEL, maxDroop: TRAVEL + DROOP, maxSqueeze: TRAVEL + SQUEEZE }
 
 // Both front wheels share one angle. A light truck's mechanical stop is about
 // 42°. It stays available at hairpin speeds, which is what tightens a slow
@@ -299,6 +342,8 @@ export function createVehicle(world, body, corners) {
   let plant = 0
   let massScale = 1
   let nitroRise = 0
+  let pedalGive = 0
+  let diveLift = 0
 
   function setMassScale(scale) {
     if (scale === massScale) return
@@ -318,6 +363,8 @@ export function createVehicle(world, body, corners) {
     airTime = 0
     plant = 0
     nitroRise = 0
+    pedalGive = 0
+    diveLift = 0
     setMassScale(1)
     for (const wheel of wheels) {
       wheel.length = REST
@@ -375,13 +422,19 @@ export function createVehicle(world, body, corners) {
 
     // Quick rack near standstill, like power steering; it settles with speed.
     // Drift still speeds the rack so a slide can be caught with countersteer.
-    const crawl = 1 / (1 + speed * 0.18)
-    const steerTarget = -steerCmd * steerLock(speed, drift)
+    // Backing up gives up lock with speed too; full lock at any reverse speed spun it.
+    const roll = Math.abs(dot(lin, fwd))
+    const bite = 1 - clamp((roll - BITE_FULL) / (BITE_END - BITE_FULL), 0, 1)
+    const crawl = 1 / (1 + roll * 0.18)
+    const steerTarget = -steerCmd * steerLock(roll, drift)
     // Rack speed. Writing the target in one step pops the front tires to the new angle.
     const steerRate = 1.4 + 1.8 * crawl + drift * 1.8
     steerAngle += clamp(steerTarget - steerAngle, -steerRate * dt, steerRate * dt)
 
-    const maxToi = REST + TRAVEL + wheels[0].radius + 0.15
+    const reach = Math.min(1, pedalGive / Math.min(DIVE_GIVE, SQUAT_GIVE))
+    const droop = TRAVEL + DROOP * reach
+    const squeeze = TRAVEL + SQUEEZE * reach
+    const maxToi = REST + TRAVEL + wheels[0].radius + DROOP + 0.15
     for (const wheel of wheels) {
       const origin = add(pos, rotate(q, { x: wheel.x, y: wheel.y + REST, z: wheel.z }))
       const hit = world.castRayAndGetNormal(
@@ -402,7 +455,7 @@ export function createVehicle(world, body, corners) {
         ny = -ny
         nz = -nz
       }
-      const planted = !!hit && ny > 0.42 && raw <= REST + TRAVEL + 0.02
+      const planted = !!hit && ny > 0.42 && raw <= REST + droop + 0.02
       wheel.grounded = planted
       if (!planted) {
         // A boost with the nose up leaves the front tires reached down, so the
@@ -422,11 +475,11 @@ export function createVehicle(world, body, corners) {
       // Damper uses the hardpoint's current speed. A one-frame length difference
       // lags the spring and pumps energy into pitch.
       const rate = clamp(closing, -DAMPER_RATE, DAMPER_RATE)
-      wheel.length = clamp(raw, REST - TRAVEL, REST + TRAVEL)
-      const compression = REST - Math.min(raw, REST + TRAVEL)
+      wheel.length = clamp(raw, REST - squeeze, REST + droop)
+      const compression = REST - Math.min(raw, REST + droop)
       let susp = PRELOAD + SPRING * compression
       susp += damperForce(rate)
-      if (raw < REST - TRAVEL) susp += (REST - TRAVEL - raw) * BUMP
+      if (raw < REST - squeeze) susp += (REST - squeeze - raw) * BUMP
       wheel.susp = susp
       const nlen = Math.hypot(nx, ny, nz) || 1
       wheel.nx = wheel.nx * 0.35 + (nx / nlen) * 0.65
@@ -444,8 +497,10 @@ export function createVehicle(world, body, corners) {
 
     couple(wheels[0], wheels[1], ARB_FRONT)
     couple(wheels[2], wheels[3], ARB_REAR)
-    leanStop(wheels[0], wheels[1])
-    leanStop(wheels[2], wheels[3])
+    // The knee moves down with the extra pedal travel, or it would hold the nose up on a straight stop.
+    const knee = LEAN_KNEE + SQUEEZE * reach
+    leanStop(wheels[0], wheels[1], knee)
+    leanStop(wheels[2], wheels[3], knee)
     let heaveSum = 0
     let heaveN = 0
     let frontSum = 0
@@ -469,11 +524,19 @@ export function createVehicle(world, body, corners) {
       const heave = (HEAVE * heaveSum) / heaveN
       for (const wheel of wheels) if (wheel.grounded) wheel.susp += heave
     }
+    // Eases off over the last few m/s, so the tail is already coming down at the stop.
+    const onBrakes = speed > 1.35 && throttleIn < 0.2 ? brakeIn * clamp(speed / DIVE_EASE, 0, 1) : 0
+    const onPower = brakeIn < 0.05 && nitro === 0 ? throttleIn : 0
+    const calm = plant > 0 || input.steady
+    const giveTarget = calm ? 0 : Math.max(DIVE_GIVE * onBrakes, SQUAT_GIVE * onPower)
+    pedalGive += (giveTarget - pedalGive) * (1 - Math.exp(-dt * GIVE_RATE))
+    diveLift += ((calm ? 0 : DIVE_LIFT * onBrakes) - diveLift) * (1 - Math.exp(-dt * GIVE_RATE))
+    if (frontN > 0 && rearN > 0) for (const wheel of wheels) if (wheel.grounded) wheel.susp += diveLift
     // Bleed the front-to-rear split only. Heave and roll are unchanged, and the
-    // tire still stops at TRAVEL, short of the body.
+    // tire still stops short of the body.
     if (frontN > 0 && rearN > 0) {
       const pitch = (frontSum / frontN - rearSum / rearN) / 2
-      const bleed = PITCH_GIVE * SPRING * pitch
+      const bleed = (PITCH_GIVE + pedalGive) * SPRING * pitch
       for (const wheel of wheels) {
         if (wheel.grounded) wheel.susp += wheel.front ? -bleed : bleed
       }
@@ -498,23 +561,25 @@ export function createVehicle(world, body, corners) {
     const powered = (POWER * (1 + NITRO_POWER * nitro)) / gearOmega
     const axleCap = MAX_AXLE * (1 + LOW_TORQUE * low)
     const urge = Math.min(axleCap, powered)
+    const pedalCurve = 1 - LOW_PEDAL * low
     let driveTarget = 0
     if (brakeIn > 0.15 && speed < 1.35 && throttleIn < 0.2) {
       if (along < -0.3) reverseGear = true
       fourByFour = true
-      driveTarget = -brakeIn * urge * REVERSE
+      driveTarget = -Math.pow(brakeIn, pedalCurve) * urge * REVERSE
       brakeIn = 0
     } else {
       if (throttle > 0.02) {
-        driveTarget = throttle * urge
+        driveTarget = Math.pow(throttle, pedalCurve) * urge
       } else if (brakeIn < 0.08) {
         driveTarget = -clamp(rearOmega * 22, -768, 768)
       }
       driveTarget *= 1 - pull
     }
-    drive += (driveTarget - drive) * (1 - Math.exp(-dt * 6))
+    drive += (driveTarget - drive) * (1 - Math.exp(-dt * (DRIVE_RISE + (LOW_DRIVE_RISE - DRIVE_RISE) * low)))
+    const frontDriven = fourByFour && drive < 0
     const grip = 1 + LOW_GRIP * low * (1 - drift)
-    const [torqueFL, torqueFR, torqueL, torqueR] = driveAxles(drive, wheels, grip, fourByFour && drive < 0)
+    const [torqueFL, torqueFR, torqueL, torqueR] = driveAxles(drive, wheels, grip, frontDriven)
     // The pedal lights the brake lamps, the handbrake does not. Backing up on the pedal is reverse, not braking.
     brakePedal = clamp(input.brake ?? 0, 0, 1)
     braking = brakePedal > 0.05 && !reverseGear
@@ -530,11 +595,12 @@ export function createVehicle(world, body, corners) {
       !reverseGear &&
       !crawlBrake
 
+    const lockTorque = input.steady ? 0 : BRAKE_LOCK * clamp((brakeIn - LOCK_PEDAL) / (1 - LOCK_PEDAL), 0, 1)
     grounded = 0
     for (let i = 0; i < wheels.length; i++) {
       const wheel = wheels[i]
       const driveTorque = i === 0 ? torqueFL : i === 1 ? torqueFR : i === 2 ? torqueL : i === 3 ? torqueR : 0
-      let brakeTorque = wheel.front ? brakeIn * 4240 : brakeIn * 2400
+      let brakeTorque = brakeIn * (wheel.front ? BRAKE_F : BRAKE_R) + lockTorque
       if (!wheel.front) brakeTorque += 5760 * pull
       if (!wheel.grounded) {
         const inertia = wheel.front ? 2.4 : 12.8
@@ -549,26 +615,32 @@ export function createVehicle(world, body, corners) {
       }
       grounded++
       const normal = { x: wheel.nx, y: wheel.ny, z: wheel.nz }
-      const steered = wheel.front ? steerAngle : 0
+      // In a slow turn the inner front wheel needs more angle than the outer.
+      // Sharing one angle had the two tires pushing against each other.
+      const steered = wheel.front
+        ? steerAngle + (ackermann(steerAngle, wheel.x, wheels[0].z - wheels[2].z) - steerAngle) * bite
+        : 0
       const wheelFwd = norm(reject(add(scale(fwd, Math.cos(steered)), scale(left, Math.sin(steered))), normal))
       let wheelLeft = norm(reject(add(scale(left, Math.cos(steered)), scale(fwd, -Math.sin(steered))), normal))
       wheelLeft = norm(reject(wheelLeft, wheelFwd))
       const vel = body.velocityAtPoint({ x: wheel.cx, y: wheel.cy, z: wheel.cz })
       const vLong = vel.x * wheelFwd.x + vel.y * wheelFwd.y + vel.z * wheelFwd.z
       const vLat = vel.x * wheelLeft.x + vel.y * wheelLeft.y + vel.z * wheelLeft.z
+      const freeRoll = wheel.front && !frontDriven && brakeTorque === 0
       const slipVel = wheel.omega * wheel.radius - vLong
       wheel.slip = Math.hypot(slipVel, vLat)
-      const ref = Math.max(Math.abs(speed), 5)
+      const ref = Math.max(roll, 5)
       const kappa = slipVel / ref
       const alpha = Math.atan2(vLat, ref)
       const load = Math.max(wheel.susp, 0)
       const sens = Math.pow(clamp(load / STATIC, 0.25, 3.5), -0.12)
       let muLat = MU_LAT * sens
       let muLong = MU_LONG * sens
-      if (!wheel.front || (fourByFour && drive < 0)) muLong *= 1 + LOW_GRIP * low * (1 - drift)
+      if (!wheel.front || frontDriven) muLong *= 1 + LOW_GRIP * low * (1 - drift)
       const turn = 1 + TURN * (1 - drift)
       muLat *= turn
       let corner = (wheel.front ? CORNER_F : CORNER_R) * load * turn
+      corner *= 1 + (wheel.front ? LOW_CORNER_F : LOW_CORNER_R) * bite * (1 - drift)
       if (!wheel.front) {
         muLat *= 1 - DRIFT_REAR_GRIP * drift
         corner *= (1 - 0.4 * drift) * carve
@@ -595,8 +667,9 @@ export function createVehicle(world, body, corners) {
         // pitching chassis, must not be allowed to grow into a full friction force.
         const viscous = 6400 * Math.abs(slipVel)
         targetLong = clamp(targetLong, -viscous, viscous)
+        if (freeRoll) targetLong *= 1 - bite
         targetLat = -shape(corner, alpha, peakLat)
-        const sideViscous = 5600 * Math.abs(vLat)
+        const sideViscous = (SIDE_VISCOUS + LOW_SIDE_VISCOUS * bite) * Math.abs(vLat)
         targetLat = clamp(targetLat, -sideViscous, sideViscous)
         if (Math.abs(vLong) > 0.3) targetLong -= Math.sign(vLong) * 0.028 * load
       }
@@ -613,8 +686,8 @@ export function createVehicle(world, body, corners) {
         wheel.fy = targetLat
       } else {
         const patch = Math.max(Math.hypot(vLong, vLat), Math.abs(slipVel))
-        const longBlend = 1 - Math.exp((-dt * Math.max(patch, 0.4)) / RELAX_LONG)
-        const latBlend = 1 - Math.exp((-dt * Math.max(patch, 0.4)) / RELAX_LAT)
+        const longBlend = 1 - Math.exp((-dt * Math.max(patch, CRAWL_LONG)) / RELAX_LONG)
+        const latBlend = 1 - Math.exp((-dt * Math.max(patch, CRAWL_LAT)) / RELAX_LAT)
         wheel.fx += (targetLong - wheel.fx) * longBlend
         wheel.fy += (targetLat - wheel.fy) * latBlend
       }
@@ -627,7 +700,8 @@ export function createVehicle(world, body, corners) {
         wheel.fy /= held
       }
 
-      const inertia = wheel.front ? 2.4 : 12.8
+      // Geared to the drivetrain in reverse, so the front wheels carry its inertia too.
+      const inertia = wheel.front && !frontDriven ? 2.4 : 12.8
       if (parked) {
         // Static grip means no slip: the tire rolls with the ground. Feeding the holding
         // force back as torque spun the unbraked front wheels up on the grid.
@@ -637,6 +711,10 @@ export function createVehicle(world, body, corners) {
         const brakeStep = (brakeTorque / inertia) * dt
         if (Math.abs(next) <= brakeStep) wheel.omega = 0
         else wheel.omega = next - Math.sign(next) * brakeStep
+        // A light wheel with no torque on it just rolls with the ground. Stepping it
+        // through the tire force overshoots every frame, which dragged the front
+        // and used up the side grip a slow turn needs.
+        if (freeRoll) wheel.omega += (vLong / wheel.radius - wheel.omega) * bite
       }
       wheel.omega = clamp(wheel.omega, -180, 180)
       wheel.rotation += wheel.omega * dt
@@ -790,15 +868,21 @@ function couple(left, right, rate) {
   right.susp -= rate * diff
 }
 
-function leanStop(left, right) {
+function leanStop(left, right, knee) {
   if (!left.grounded || !right.grounded) return
   const cl = REST - left.length
   const cr = REST - right.length
   const deep = Math.max(cl, cr)
-  if (deep <= LEAN_KNEE || cl === cr) return
-  const extra = (deep - LEAN_KNEE) * LEAN_KNEE_RATE
+  if (deep <= knee || cl === cr) return
+  const extra = (deep - knee) * LEAN_KNEE_RATE
   if (cl > cr) left.susp += extra
   else right.susp += extra
+}
+
+// Steer angle for one front wheel so both roll around the same point.
+function ackermann(angle, x, wheelbase) {
+  const t = Math.tan(angle)
+  return Math.atan2(wheelbase * t, wheelbase - x * t)
 }
 
 function shape(slope, slip, peak) {

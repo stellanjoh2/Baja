@@ -100,7 +100,7 @@ function createSeabed(scene) {
   scene.add(bed)
 }
 
-export function createWater(scene, sun) {
+export function createWater(scene, sun, skyAt) {
   createSeabed(scene)
 
   const normals = new THREE.TextureLoader().load('/textures/water/waternormals.jpg')
@@ -135,6 +135,7 @@ export function createWater(scene, sun) {
     distortionScale: 6,
     reflections: false,
     skyColor: 0x5698a0,
+    skyAt,
     fog: true,
     shadowLight: sun,
     shoreMap,
@@ -150,6 +151,10 @@ export function createWater(scene, sun) {
     setSun(direction, color) {
       water.sunDirection.value.copy(direction).normalize()
       water.sunColor.value.set(color)
+      water.golden.value = 1 - THREE.MathUtils.smoothstep(water.sunDirection.value.y, 0.09, 0.42)
+    },
+    advance(dt) {
+      water.advance(dt)
     },
     setColor(color) {
       water.waterColor.value.set(color)

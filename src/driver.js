@@ -3,12 +3,11 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneCharacter } from 'three/addons/utils/SkeletonUtils.js'
 import { float, fract, mix, texture, uv, vec3 } from 'three/tsl'
 import { COLOR_GAIN } from './truck.js'
+import { CREAM, YELLOW } from './palette.js'
 
 const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
 
-// Unpainted body, sampled from the yellow paint map. Rivals pass DRIVERS[].color.
-const PLAYER_COLOR = 0xe9c825
-// paintTruck lifts a rival's hex before the shared brightness gain. The suit uses the same lift.
+// paintTruck lifts a truck's hex before the shared brightness gain. The suit uses the same lift.
 const PAINT_LIFT = 1.25
 
 // Left seat. Cushion top is ~1.58, floor 1.29, roof skin 2.57, wheel centered on this seat.
@@ -89,7 +88,7 @@ let skin = null
 
 function sharedMaterials(sourceSkin) {
   boots ??= new THREE.MeshStandardNodeMaterial({ color: 0x1a1c1f, roughness: 0.7, metalness: 0.04 })
-  stripe ??= new THREE.MeshStandardNodeMaterial({ color: 0xf3f1ea, roughness: 0.7, metalness: 0 })
+  stripe ??= new THREE.MeshStandardNodeMaterial({ color: CREAM, roughness: 0.7, metalness: 0 })
   // The GLB material glows: emissive 0.9 with the palette as its emissive map. The crowd
   // (crowd.js crowdMaterial) rebuilds it as a plain lit palette with a faint emissive, so do the same.
   if (!skin) {
@@ -162,7 +161,7 @@ function loadTemplate() {
 export async function seatDrivers(playerModel, rivals) {
   const template = await loadTemplate()
   const trucks = [
-    { model: playerModel, color: PLAYER_COLOR, lift: 1 },
+    { model: playerModel, color: YELLOW, lift: PAINT_LIFT },
     ...rivals.map((rival) => ({ model: rival.model, color: rival.spec.color, lift: PAINT_LIFT })),
   ]
   trucks.forEach((truck, i) => {

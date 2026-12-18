@@ -1,16 +1,19 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { attribute, clamp, cos, float, floor, fract, instancedDynamicBufferAttribute, int, ivec2, mix, mod, select, sin, smoothstep, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
+import { attribute, clamp, cos, float, floor, fract, instancedDynamicBufferAttribute, int, ivec2, mix, mod, select, sin, smoothstep, step, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
 import { CROWD_BEHIND } from './barriers.js'
+import { beachfrontGuests } from './beachfront.js'
 import { foodTruckGuests, nearFoodTruck } from './foodTruck.js'
 import { nearBillboard } from './billboards.js'
 import { nearParkedCar } from './parkedCars.js'
-import { LOTS } from './neighbourhood.js'
+import { nearTvVan } from './tvVan.js'
+import { onTerrace } from './neighbourhood.js'
 import { BRIDGE_S, JUMP_S, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL, WING_END } from './track.js'
 import { paddockCrew } from './paddock.js'
 import { nearPowerLine } from './powerline.js'
 import { outputFor } from './slowmoAudio.js'
 import { yachtGuests } from './yacht.js'
+import { BLUE, BLUE_DEEP, CHARCOAL, CREAM, MAGENTA, ORANGE_FADED, RED_FADED, STUCCO, TEAL, TEAL_FADED, YELLOW_FADED } from './palette.js'
 
 const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
 const CHEER_URLS = ['/sounds/crowd-cheer.opus', '/sounds/crowd-cheer-2.opus']
@@ -59,11 +62,19 @@ const FLASH_HEIGHT = 1.5
 const FLASH_REACH = 0.35
 
 // The texture is a 16 x 2 grid of vertical gradients. A palette slot is row * 16 + column;
-// each clothing part samples one column, so swapping the column recolors it and keeping
-// the position inside the row keeps its shading. Bottom-row columns 12-15 are skin tones.
+// each part samples one column, and keeping the position inside the row keeps its shading.
+// Bottom-row columns 12-15 are skin tones; face details keep their own cells.
 const SKIN_SLOTS = [28, 29, 30, 31]
 const SKIN_WEIGHTS = [0.35, 0.3, 0.2, 0.15]
-const CLOTH_SLOTS = Array.from({ length: 28 }, (_, i) => i)
+// Clothes come from the shared palette instead of the texture: one texel per entry, and
+// slots below CLOTH.length point at it. Repeats are weights. Keep yellow rare, so the
+// player's truck stands out on the grid.
+const CLOTH = [
+  CREAM, CREAM, CREAM, CREAM, STUCCO, STUCCO,
+  TEAL, TEAL, TEAL, TEAL_FADED, TEAL_FADED, TEAL_FADED,
+  BLUE, BLUE, BLUE_DEEP, BLUE_DEEP, BLUE_DEEP,
+  ORANGE_FADED, ORANGE_FADED, RED_FADED, MAGENTA, YELLOW_FADED, CHARCOAL, CHARCOAL,
+]
 // Per-vertex part ids, matching the order of the two per-instance slot vec4s.
 const SKIN = 0
 const SHIRT = 1
@@ -78,6 +89,8 @@ const CAP_CHANCE = 0.7
 const PALETTE_BRIGHTNESS = 0.75
 
 const HAIRPIN_LIP = 7.2
+// The ocean drive is hemmed in by water, so people there keep off the asphalt.
+const SHORE_LIP = 6.5
 // Nobody stands on the dirt fringe beside the jump ramp or its landing.
 const JUMP_CLEAR = [-22, 26]
 
@@ -89,10 +102,12 @@ const SPOTS = [
   { t: 0.11, side: -1, count: 70, spread: 30, depth: 8 },
   { t: 0.2, side: 1, count: 50, spread: 26, depth: 7 },
   { t: 0.26, side: -1, count: 65, spread: 30, depth: 8 },
-  // 0.46–0.47 sit on the canyon walls; the preceding ridge drop has no overlook.
-  { t: 0.46, side: -1, count: 90, spread: 36, depth: 9 },
-  { t: 0.47, side: 1, count: 80, spread: 30, depth: 9 },
-  { t: 0.485, side: -1, count: 75, spread: 28, depth: 8 },
+  // Ocean drive: the hilltop over the plunge, the bluff over the water, and the outside of
+  // the hairpin at the top, behind its barriers. The sea side stays empty. reach is the
+  // farthest anyone stands from the centerline, so they line the road and the hill stays clear.
+  { t: 0.4355, side: -1, count: 45, spread: 46, depth: 9, reach: 12 },
+  { t: 0.4595, side: -1, count: 40, spread: 44, depth: 9, lip: SHORE_LIP, reach: 11 },
+  { t: 0.4935, side: -1, count: 55, spread: 38, depth: 9, lip: HAIRPIN_LIP, reach: 12 },
   { t: 0.56, side: 1, count: 45, spread: 24, depth: 6 },
   { t: 0.64, side: 1, count: 65, spread: 30, depth: 8 },
   { t: 0.7, side: 1, count: 45, spread: 24, depth: 6 },
@@ -302,6 +317,14 @@ async function bakeCharacter() {
   return { geometry, clips, positions: dataTexture(posData), normals: dataTexture(nrmData), palette }
 }
 
+function clothTexture() {
+  const data = new Uint8Array(CLOTH.flatMap((hex) => [hex >> 16, (hex >> 8) & 255, hex & 255, 255]))
+  const tex = new THREE.DataTexture(data, CLOTH.length, 1)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  return tex
+}
+
 function crowdMaterial(baked, time) {
   const pose = attribute('crowdPose', 'vec4')
   const anim = attribute('crowdAnim', 'vec4')
@@ -341,7 +364,11 @@ function crowdMaterial(baked, time) {
   const base = uv()
   const within = clamp(fract(base.y.mul(2)).add(look.z), 0.03, 0.97)
   const swapped = vec2(mod(slot, 16).add(0.5).div(16), floor(slot.div(16)).add(within).div(2))
-  const color = texture(baked.palette, varying(select(slot.lessThan(0), base, swapped))).rgb.mul(PALETTE_BRIGHTNESS)
+  const painted = texture(baked.palette, varying(select(slot.lessThan(0), base, swapped))).rgb
+  // Same top-to-bottom shade as the drivers' suits.
+  const cloth = texture(clothTexture(), varying(vec2(slot.add(0.5).div(CLOTH.length), 0.5))).rgb.mul(mix(float(0.82), float(1.06), varying(within)))
+  const isCloth = varying(select(slot.greaterThan(-0.5).and(slot.lessThan(CLOTH.length)), float(1), float(0)))
+  const color = mix(painted, cloth, step(0.5, isCloth)).mul(PALETTE_BRIGHTNESS)
   material.colorNode = color
   material.emissiveNode = color.mul(0.05)
   return material
@@ -384,11 +411,11 @@ function angDelta(from, to) {
   return Math.atan2(Math.sin(to - from), Math.cos(to - from))
 }
 
-// Walled yards by the finish. A body this far outside the wall stays on the roadside.
+// The villa terrace by the finish. A body this far outside it stays on the roadside.
 const VILLA_PAD = 0.6
 
 function inVillaLot(x, z) {
-  return LOTS.some((lot) => Math.abs(x - lot.x) < lot.hx + VILLA_PAD && Math.abs(z - lot.z) < lot.hz + VILLA_PAD)
+  return onTerrace(x, z, VILLA_PAD)
 }
 
 // Deck and wing walls. Approaches on either side are fine.
@@ -428,7 +455,7 @@ function tooClose(taken, x, z) {
 function placeSpot(spot, rand, taken) {
   const center = pointAtT(spot.t)
   const people = []
-  const maxRow = FRONT_ROW + spot.depth + 18
+  const maxRow = spot.reach ?? FRONT_ROW + spot.depth + 18
   const closeGoal = Math.round(spot.count * CLOSE_SHARE)
   // The start stands behind the barriers, so that crowd stays put. Open sections step aside.
   const sheltered = spot.lip != null
@@ -461,6 +488,7 @@ function placeSpot(spot, rand, taken) {
     let seat = null
     let seated = false
     for (let climb = 0; climb < 12; climb++) {
+      if (spot.reach && latAbs > spot.reach) break
       const lateral = latAbs * spot.side
       x = p.x + p.fz * lateral
       z = p.z - p.fx * lateral
@@ -474,7 +502,7 @@ function placeSpot(spot, rand, taken) {
         latAbs += 2
         continue
       }
-      if (nearFoodTruck(x, z) || nearParkedCar(x, z) || nearBillboard(x, z)) {
+      if (nearFoodTruck(x, z) || nearParkedCar(x, z) || nearTvVan(x, z) || nearBillboard(x, z)) {
         latAbs += 2.4
         continue
       }
@@ -545,7 +573,7 @@ function fillInstances(people, clips, rand) {
     data.set([person.x, person.y, person.z, person.yaw], o + POSE)
     data.set([clip.row, clip.frames, rand() * 10, 0.85 + rand() * 0.3], o + ANIM)
     data.set([SCALE * (0.9 + rand() * 0.2), rand() < CAP_CHANCE ? 1 : 0, -0.22 + rand() * 0.26, 0], o + LOOK)
-    const cloth = () => CLOTH_SLOTS[Math.floor(rand() * CLOTH_SLOTS.length)]
+    const cloth = () => Math.floor(rand() * CLOTH.length)
     const socks = cloth()
     data.set([pickWeighted(rand, SKIN_SLOTS, SKIN_WEIGHTS), cloth(), cloth(), cloth()], o + SLOTS_A)
     data.set([socks, rand() < 0.5 ? socks : cloth(), cloth(), cloth()], o + SLOTS_B)
@@ -1202,6 +1230,7 @@ export async function createCrowd(scene) {
   addCluster(guests)
   addCluster(crew)
   for (const group of boats) addCluster(group)
+  addCluster(beachfrontGuests())
   const cheer = await createCheer(clusters)
   const flashes = createFlashes(scene)
   const splash = createSplash(scene)

@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, clamp, distance, float, floor, mix, mod, select, texture, uv, vec3 } from 'three/tsl'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { pointAtT, terrainHeight } from './track.js'
+import { BLUE, BLUE_DEEP, CREAM, MAGENTA, TEAL, YELLOW } from './palette.js'
 
 const MODEL_URL = '/models/hot_air_balloon_low_poly.glb'
 // Real sport balloons stand ~25–30 m crown to basket floor (envelope ~17 m wide).
@@ -15,25 +16,25 @@ const ENVELOPE = new THREE.Color(0x18a3f9)
 // Checker rows up the envelope. The lower bulb is one long face, so those cuts
 // are closer together and the squares stay square instead of turning into stripes.
 const RING_V = [0.12, 0.16, 0.2, 0.24, 0.28, 0.325, 0.417, 0.5, 0.583, 0.667, 0.75, 0.828, 0.917]
-// Cool pairs keep the original blue's lightness and saturation, about 55° apart
-// so a checker still reads. Odd count: five Baja flag balloons, four cool.
-const FLAG = [0xe21678, 0xf2ba16]
+// Cool pairs sit far enough apart in lightness for the checker to read. Odd count: five Baja flag balloons, four cool.
+const FLAG = [MAGENTA, YELLOW]
 const PAIRS = [
-  [0x18f9d3, 0x184cf9], // turquoise / blue
-  [0x18f9b5, 0x186af9], // teal / azure
-  [0x8118f9, 0x1863f9], // violet / blue
-  FLAG, // flag red / yellow
+  [TEAL, BLUE_DEEP],
+  [TEAL, CREAM],
+  [BLUE, CREAM],
   FLAG,
   FLAG,
   FLAG,
   FLAG,
-  [0x3d18f9, 0xe618f9], // indigo / purple
+  FLAG,
+  [BLUE_DEEP, BLUE],
 ]
 
 // Spread along the lap, pushed off to alternating sides of the road.
 const SPOTS = [
   { at: 0.12, side: 90, alt: 0, radius: 60, speed: 0.012, phase: 0.0 },
-  { at: 0.45, side: -120, alt: 10, radius: 80, speed: -0.009, phase: 2.1 },
+  // Anchored where it was before the ocean drive moved this stretch of the lap.
+  { x: 15.8, z: -13.6, alt: 10, radius: 80, speed: -0.009, phase: 2.1 },
   { at: 0.78, side: 100, alt: 5, radius: 70, speed: 0.01, phase: 4.3 },
   { at: 0.03, side: -130, alt: 16, radius: 75, speed: -0.011, phase: 1.1 },
   { at: 0.28, side: -85, alt: 8, radius: 65, speed: 0.008, phase: 5.5 },

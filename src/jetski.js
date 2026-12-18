@@ -4,6 +4,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { addRider } from './driver.js'
 import { BRIDGE_S, WATER_LEVEL, pointAtS } from './track.js'
 import { SPOT, YAW } from './yacht.js'
+import { BLUE, CREAM, GREEN, MAGENTA, ORANGE, RED } from './palette.js'
+import { recolor } from './recolor.js'
 
 const MODEL_URL = '/models/jetski_red_low_poly_cel_shaded.glb'
 // Unbent bridge frame, same bend as scripts/bridge_blender.py. Along is meters
@@ -51,8 +53,8 @@ const WAKE_GAP = 1.05
 const WAKE_START = 1.7
 
 const BRIDGE_RIDERS = [
-  { color: 0xd08a3a, skin: 29, phase: 0 },
-  { color: 0x3d78c4, skin: 31, phase: 0.5 },
+  { color: ORANGE, skin: 29, phase: 0 },
+  { color: BLUE, skin: 31, phase: 0.5 },
 ]
 // Around the lighthouse yacht. Along is the keel, side is to starboard.
 // The beach pinches the port bow, so that corner stays just off the hull.
@@ -74,8 +76,8 @@ const YACHT_LOOP = [
   [-50, -8],
 ]
 const YACHT_RIDERS = [
-  { color: 0xc4453a, skin: 28, phase: 0 },
-  { color: 0x2f9a6a, skin: 30, phase: 0.5 },
+  { color: CREAM, skin: 28, phase: 0 },
+  { color: GREEN, skin: 30, phase: 0.5 },
 ]
 // Inland lake. East and north, meters from the basin center in track.js.
 // The bridge patrol already runs the south-west channel, so this lap stays
@@ -98,7 +100,7 @@ const LAKE_LOOP = [
   [46, -14],
   [50, -8],
 ]
-const LAKE_RIDERS = [{ color: 0x7d4cc4, skin: 27, phase: 0 }]
+const LAKE_RIDERS = [{ color: MAGENTA, skin: 27, phase: 0 }]
 
 // [bone, pitch, swing] in degrees. Thighs straddle the side decks, arms reach the bars.
 const RIDE = [
@@ -253,6 +255,9 @@ function wakeGeometry() {
   return geo
 }
 
+// The hull red in the cel texture.
+const SKI_RED = 0xf5141e
+
 function prepareSki(root) {
   root.traverse((object) => {
     if (!object.isMesh) return
@@ -268,6 +273,8 @@ function prepareSki(root) {
       mat.metalness = 0
       mat.roughness = 0.72
     }
+    const painted = mats.map((mat) => (mat ? recolor(mat, SKI_RED, RED) : mat))
+    object.material = Array.isArray(object.material) ? painted : painted[0]
   })
 }
 

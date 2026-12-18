@@ -98,18 +98,70 @@ async function copyText(text) {
   }
 }
 
+// One labelled control bound to settings[key]. range: [options], [true] for a checkbox, [] for a
+// color, or [min, max, step, unit] for a slider. sync() shows a value changed elsewhere.
+export function makeRow(settings, key, label, range, changed) {
+  const row = document.createElement('label')
+  row.className = 'tuner-row'
+  row.innerHTML = `<span class="tuner-label">${label}</span>`
+  const [min, max, step, unit = ''] = range
+  let input
+  let sync = () => { input.value = settings[key] }
+  if (Array.isArray(min)) {
+    input = document.createElement('select')
+    for (const option of min) input.add(new Option(option, option))
+    input.addEventListener('change', () => { settings[key] = input.value; changed() })
+    row.append(input)
+  } else if (min === true) {
+    input = document.createElement('input')
+    input.type = 'checkbox'
+    input.addEventListener('change', () => { settings[key] = input.checked; changed() })
+    sync = () => { input.checked = settings[key] }
+    row.append(input)
+  } else if (range.length === 0) {
+    input = document.createElement('input')
+    input.type = 'color'
+    input.addEventListener('input', () => { settings[key] = input.value; changed() })
+    row.append(input)
+  } else {
+    input = document.createElement('input')
+    input.type = 'range'
+    Object.assign(input, { min, max, step })
+    const readout = document.createElement('span')
+    readout.className = 'tuner-value'
+    const show = () => { readout.textContent = Number(settings[key]).toFixed(decimals(step)) + unit }
+    input.addEventListener('input', () => {
+      settings[key] = Number(input.value)
+      show()
+      changed()
+    })
+    sync = () => {
+      input.value = settings[key]
+      show()
+    }
+    row.append(input, readout)
+  }
+  sync()
+  return { row, sync }
+}
+
 // Hidden look-dev panel on P. Tweaks persist in localStorage until reset.
-export function createTuner(onChange) {
+// onClose runs when the panel closes. While keepOpen() is true, P only stows it: out of sight, nothing
+// reset. onStow(stowed) reports that.
+export function createTuner(onChange, { onClose, keepOpen, onStow } = {}) {
   const settings = load()
-  const controls = new Map()
+  const syncs = []
 
   const root = document.createElement('div')
   root.className = 'tuner'
   root.hidden = true
-  root.innerHTML = '<div class="tuner-head"><span>LOOK</span><span class="tuner-key">P to close</span></div>'
+  root.innerHTML = '<div class="tuner-head"><div class="tuner-tabs"></div><span class="tuner-key">P to close</span></div>'
+  const page = document.createElement('div')
+  page.className = 'tuner-page'
+  root.append(page)
   const body = document.createElement('div')
   body.className = 'tuner-body'
-  root.append(body)
+  page.append(body)
 
   const changed = () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
@@ -121,46 +173,14 @@ export function createTuner(onChange) {
     section.open = true
     section.innerHTML = `<summary>${title}</summary>`
     for (const [key, label, ...range] of fields) {
-      const row = document.createElement('label')
-      row.className = 'tuner-row'
-      row.innerHTML = `<span class="tuner-label">${label}</span>`
-      let input
-      let readout = null
-      if (Array.isArray(range[0])) {
-        input = document.createElement('select')
-        for (const option of range[0]) input.add(new Option(option, option))
-        input.addEventListener('change', () => { settings[key] = input.value; changed() })
-      } else if (range.length === 0) {
-        input = document.createElement('input')
-        input.type = 'color'
-        input.addEventListener('input', () => { settings[key] = input.value; changed() })
-      } else {
-        const [min, max, step] = range
-        input = document.createElement('input')
-        input.type = 'range'
-        Object.assign(input, { min, max, step })
-        readout = document.createElement('span')
-        readout.className = 'tuner-value'
-        input.addEventListener('input', () => {
-          settings[key] = Number(input.value)
-          readout.textContent = settings[key].toFixed(decimals(step))
-          changed()
-        })
-      }
-      row.append(input)
-      if (readout) row.append(readout)
-      section.append(row)
-      controls.set(key, { input, readout, step: range[2] })
+      const made = makeRow(settings, key, label, range, changed)
+      section.append(made.row)
+      syncs.push(made.sync)
     }
     body.append(section)
   }
 
-  const sync = () => {
-    for (const [key, { input, readout, step }] of controls) {
-      input.value = settings[key]
-      if (readout) readout.textContent = Number(settings[key]).toFixed(decimals(step))
-    }
-  }
+  const sync = () => { for (const update of syncs) update() }
 
   const actions = document.createElement('div')
   actions.className = 'tuner-actions'
@@ -182,17 +202,61 @@ export function createTuner(onChange) {
     onChange(settings)
   })
   actions.append(copy, reset)
-  root.append(actions)
+  page.append(actions)
   // A focused slider would also eat the arrow keys used for steering.
-  root.addEventListener('change', (event) => event.target.blur())
+  page.addEventListener('change', (event) => event.target.blur())
   document.body.append(root)
   sync()
 
+  const tabs = []
+  const select = (tab) => {
+    for (const other of tabs) {
+      other.page.hidden = other !== tab
+      other.button.classList.toggle('is-on', other === tab)
+    }
+    tab.onSelect?.()
+  }
+  function addTab(label, tabPage, onSelect) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = label
+    const tab = { button, page: tabPage, onSelect }
+    button.addEventListener('click', () => {
+      button.blur()
+      select(tab)
+    })
+    root.querySelector('.tuner-tabs').append(button)
+    if (tabPage.parentNode !== root) root.append(tabPage)
+    tabPage.hidden = tabs.length > 0
+    button.classList.toggle('is-on', tabs.length === 0)
+    tabs.push(tab)
+  }
+  addTab('LOOK', page)
+
+  function setOpen(open) {
+    root.hidden = !open
+    root.classList.remove('is-stowed')
+    // Opens on the last tab added: Photo, which freezes the race at once. Look is one click away.
+    select(open ? tabs.at(-1) : tabs[0])
+    if (!open) onClose?.()
+    else if (document.pointerLockElement) document.exitPointerLock()
+  }
+
+  function toggleStowed() {
+    onStow?.(root.classList.toggle('is-stowed'))
+  }
+
   window.addEventListener('keydown', (event) => {
     if (event.code !== 'KeyP' || event.repeat) return
-    root.hidden = !root.hidden
-    if (!root.hidden && document.pointerLockElement) document.exitPointerLock()
+    if (!root.hidden && keepOpen?.()) toggleStowed()
+    else setOpen(root.hidden)
   })
 
-  return { settings }
+  return {
+    settings,
+    addTab,
+    close: () => setOpen(false),
+    toggleStowed,
+    setHint(text) { root.querySelector('.tuner-key').textContent = text },
+  }
 }

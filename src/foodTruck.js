@@ -2,6 +2,8 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { pointAtS, pointAtT, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { TEAL } from './palette.js'
+import { recolor } from './recolor.js'
 
 const MODEL_URL = '/models/stylized_food_truck.glb'
 // Source footprint, meters. The loaded graph is already this size before SCALE.
@@ -13,7 +15,7 @@ const SCALE = 1.25 * 1.15
 // The finish crowd fills 23 m either side of the line.
 const PARKS = [
   { along: -30, side: 1 },
-  { s: 769.65, side: -1 },
+  { s: 964.06, side: -1 },
   { s: 236, side: -1, lateral: 14 },
 ]
 const LATERAL = 8.7
@@ -26,6 +28,9 @@ const ROOF = 3.81
 const GUESTS = 2
 
 // Poses never change, and nearFoodTruck/nearParkedCar run for every candidate plant and person.
+// Body paint in the model's texture.
+const TRUCK_BLUE = 0x3894b5
+
 const poseCache = new Map()
 
 function poseOf(park) {
@@ -113,10 +118,12 @@ function bakedTruck(root) {
   const geometry = src.geometry.clone()
   geometry.applyMatrix4(src.matrixWorld)
   const mats = Array.isArray(src.material) ? src.material : [src.material]
-  for (const mat of mats) {
-    if (mat?.map) mat.map.anisotropy = 8
-  }
-  return { geometry, material: src.material, size }
+  const painted = mats.map((mat) => {
+    if (!mat?.map) return mat
+    mat.map.anisotropy = 8
+    return recolor(mat, TRUCK_BLUE, TEAL)
+  })
+  return { geometry, material: Array.isArray(src.material) ? painted : painted[0], size }
 }
 
 // Cab (local +Z) aims at cars driving up the road, and the wheels follow the shoulder.

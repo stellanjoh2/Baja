@@ -37,6 +37,7 @@ const MODELS = [
   '/models/stone_bridge.glb',
   '/models/stylized_food_truck.glb',
   '/models/tanku_rocks.glb',
+  '/models/tv_van.glb',
   '/models/yacht.glb',
 ]
 

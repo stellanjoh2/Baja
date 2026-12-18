@@ -16,8 +16,8 @@ const HEAR_DIST = 150
 const FULL_DIST = 28
 // Sparse cries. Squared so a pass swells, then drops out on the open lap.
 const GULL_LEVEL = 0.5
-// One take, then silence of the same length, so cries come half as often as a loop.
-const CRY_REST = 1
+// One take, then silence three times its length, so cries come a quarter as often as a loop.
+const CRY_REST = 3
 // The baked flock is ~10 m tall. Drawn smaller so the birds read at a distance.
 const FLOCK_SCALE = 0.75
 // Clear air between the lamp and the bottom of the flock.
@@ -59,7 +59,12 @@ function bakeFlock(root, clip) {
   for (const mesh of meshes) {
     const geo = mesh.geometry
     const count = geo.attributes.position.count
-    uvs.set(geo.attributes.uv.array.subarray(0, count * 2), v0 * 2)
+    // The GLB interleaves its vertex data, so uv.array is the whole strided buffer: read through the accessor.
+    const uv = geo.attributes.uv
+    for (let v = 0; v < count; v++) {
+      uvs[(v0 + v) * 2] = uv.getX(v)
+      uvs[(v0 + v) * 2 + 1] = uv.getY(v)
+    }
     for (let v = 0; v < count; v++) vids[v0 + v] = v0 + v
     for (let i = 0; i < geo.index.count; i++) indices[i0 + i] = geo.index.getX(i) + v0
     v0 += count

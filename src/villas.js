@@ -1,24 +1,33 @@
 import * as THREE from 'three/webgpu'
-import { terrainHeight } from './track.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { WORLD_GROUPS } from './vehicle.js'
-import { LOTS, WALL_H, SEA_WALL_H, WALL_T, PATH_W, pathLinkZ } from './neighbourhood.js'
+import { LOTS, PAVING, RING, SEA_WALL_H, STREET, PATH_W, WALL_H, WALL_T, onBeachfront, onTerrace } from './neighbourhood.js'
+import { CHARCOAL, STUCCO, TEAL } from './palette.js'
 
 // Builds the lots in neighbourhood.js. Swap a named group and leave its parent
 // where it is. The lot origin is the pad: local +Z faces the road.
 
 const mats = {
-  stucco: new THREE.MeshStandardMaterial({ color: 0xe6ddd0, roughness: 0.88, metalness: 0 }),
+  stucco: new THREE.MeshStandardMaterial({ color: STUCCO, roughness: 0.88, metalness: 0 }),
   trim: new THREE.MeshStandardMaterial({ color: 0x8d5c34, roughness: 0.72, metalness: 0 }),
-  shutter: new THREE.MeshStandardMaterial({ color: 0x2aa3b0, roughness: 0.5, metalness: 0.02 }),
+  shutter: new THREE.MeshStandardMaterial({ color: TEAL, roughness: 0.5, metalness: 0.02 }),
   glass: new THREE.MeshStandardMaterial({ color: 0x1a2328, roughness: 0.25, metalness: 0.04 }),
+  lamp: new THREE.MeshStandardMaterial({ color: 0xf0dfb8, roughness: 0.5, metalness: 0 }),
   wood: new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.68, metalness: 0 }),
-  canopy: new THREE.MeshStandardMaterial({ color: 0x1c9aab, roughness: 0.55, metalness: 0 }),
-  pole: new THREE.MeshStandardMaterial({ color: 0x2a2a28, roughness: 0.6, metalness: 0.15 }),
+  canopy: new THREE.MeshStandardMaterial({ color: TEAL, roughness: 0.55, metalness: 0 }),
+  pole: new THREE.MeshStandardMaterial({ color: CHARCOAL, roughness: 0.6, metalness: 0.15 }),
   soil: new THREE.MeshStandardMaterial({ color: 0x6a5a3e, roughness: 0.96, metalness: 0 }),
-  pave: new THREE.MeshStandardMaterial({ color: 0xc4b49a, roughness: 0.9, metalness: 0 }),
+  // Asphalt grey. The grade in look.js lifts and cools it, so judge it on screen.
+  pave: new THREE.MeshStandardMaterial({ color: 0x827d72, roughness: 0.9, metalness: 0 }),
 }
 
 const VILLAS = { azul: casaAzul, palma: casaPalma, sol: casaSol, brisa: casaBrisa, nube: casaNube }
+
+// The solid blocks of each house, without windows or trim. vistas.js builds its far towns from these,
+// so the villages across the water share the villas' shapes.
+export function villaMassing() {
+  return Object.values(VILLAS).map((house) => house().filter((p) => p.col).map(({ x, y, z, w, h, d }) => ({ x, y, z, w, h, d })))
+}
 
 const coats = new Map()
 
@@ -40,18 +49,9 @@ function tint(parts, stucco, frame) {
   })
 }
 
-let villaBounds = null
-
+// The terrace with its plots and road, and the beach below it. Scenery stays off.
 export function nearVillas(x, z, pad = 0) {
-  if (LOTS.some((lot) => Math.abs(x - lot.x) < lot.hx + pad && Math.abs(z - lot.z) < lot.hz + pad)) return true
-  villaBounds ??= {
-    north: Math.max(...LOTS.map((lot) => lot.z + lot.hz)) + PATH_W + 2,
-    south: Math.min(...LOTS.map((lot) => lot.z + lot.hz)),
-    west: Math.min(...LOTS.map((lot) => lot.x - lot.hx)),
-    east: Math.max(...LOTS.map((lot) => lot.x + lot.hx)),
-  }
-  const { north, south, west, east } = villaBounds
-  return x > west - pad && x < east + pad && z > south && z < north + pad
+  return onTerrace(x, z, pad) || onBeachfront(x, z, pad)
 }
 
 function box(mat, w, h, d, x, y, z, col = false) {
@@ -69,15 +69,76 @@ function windowBack(x, y, z, w, h) {
 }
 
 function windowOn(x, y, z, w, h, nz) {
-  return [
+  const parts = [
     box(mats.glass, w, h, 0.1, x, y, z),
-    box(mats.shutter, 0.28, h + 0.16, 0.12, x - w / 2 - 0.22, y - 0.08, z + nz * 0.04),
-    box(mats.shutter, 0.28, h + 0.16, 0.12, x + w / 2 + 0.22, y - 0.08, z + nz * 0.04),
+    // Plaster surround, filling the gap between the glass and the shutters.
+    ...surround(x, y, z + nz * 0.05, w, h, 0.08, 0.16),
+    // Sash bars: one upright, one rail above the middle.
+    detail(mats.stucco, 0.06, h, 0.06, x, y, z + nz * 0.05),
+    detail(mats.stucco, w, 0.06, 0.06, x, y + h * 0.6, z + nz * 0.05),
+    detail(mats.trim, w + 0.9, 0.12, 0.26, x, y - 0.2, z + nz * 0.08),
+  ]
+  const slats = 5
+  const pitch = (h + 0.16) / slats
+  for (const side of [-1, 1]) {
+    const sx = x + side * (w / 2 + 0.22)
+    parts.push(box(mats.shutter, 0.28, h + 0.16, 0.1, sx, y - 0.08, z + nz * 0.03))
+    for (let i = 0; i < slats; i++) {
+      parts.push(detail(mats.shutter, 0.2, pitch * 0.62, 0.05, sx, y - 0.08 + (i + 0.19) * pitch, z + nz * 0.1))
+    }
+  }
+  return parts
+}
+
+// Small relief on a face. Too fine for the shadow map, so it casts nothing.
+function detail(mat, w, h, d, x, y, z) {
+  return { ...box(mat, w, h, d, x, y, z), cast: false }
+}
+
+// Jambs and a head around an opening that faces along Z.
+function surround(x, y, z, w, h, t, d) {
+  return [
+    detail(mats.stucco, t, h + t, d, x - (w + t) / 2, y, z),
+    detail(mats.stucco, t, h + t, d, x + (w + t) / 2, y, z),
+    detail(mats.stucco, w, t, d, x, y + h, z),
   ]
 }
 
+// Sectional garage door: four leaves with raised panels, the top one glazed, in a
+// plaster surround with a lamp on each side. z is the wall face.
+function garage(x, z, w, h) {
+  const rows = 4
+  const cols = 4
+  const leaf = h / rows
+  const bay = (w - 0.16) / cols
+  const parts = [
+    box(mats.glass, w, h, 0.06, x, 0, z + 0.02),
+    ...surround(x, 0, z + 0.1, w, h, 0.2, 0.28),
+    detail(mats.trim, w + 0.7, 0.12, 0.42, x, h + 0.2, z + 0.16),
+    detail(mats.pole, 0.5, 0.06, 0.08, x, leaf * 0.9, z + 0.18),
+  ]
+  for (let r = 0; r < rows; r++) {
+    parts.push(box(mats.wood, w, leaf - 0.05, 0.12, x, r * leaf + 0.025, z + 0.06))
+    for (let c = 0; c < cols; c++) {
+      const px = x + (c - (cols - 1) / 2) * bay
+      const mat = r === rows - 1 ? mats.glass : mats.wood
+      parts.push(detail(mat, bay - 0.2, leaf - 0.28, 0.05, px, r * leaf + 0.14, z + 0.13))
+    }
+  }
+  for (const side of [-1, 1]) {
+    const lx = x + side * (w / 2 + 0.4)
+    parts.push(detail(mats.pole, 0.16, 0.36, 0.2, lx, 2.05, z + 0.1))
+    parts.push(detail(mats.lamp, 0.12, 0.22, 0.06, lx, 2.11, z + 0.2))
+  }
+  return parts
+}
+
+// Roof edge: the coping, with a plaster drip course tucked under it.
 function cap(x, y, z, w, d) {
-  return box(mats.trim, w, 0.4, d, x, y - 0.16, z)
+  return [
+    box(mats.trim, w, 0.4, d, x, y - 0.16, z),
+    detail(mats.stucco, w - 0.16, 0.16, d - 0.16, x, y - 0.32, z),
+  ]
 }
 
 function steps(parts, x, z0, rise, run, n, w) {
@@ -93,9 +154,9 @@ function casaAzul() {
   const parts = [
     box(mats.stucco, 13.5, 7.8, 11, 3, 0, 0, true),
     box(mats.stucco, 9, 3.6, 9.5, -7.8, 0, 0.3, true),
-    cap(3, 7.8, 0, 13.9, 11.4),
-    cap(-7.8, 3.6, 0.3, 9.4, 9.9),
-    box(mats.wood, 3.8, 3.1, 0.16, 6.4, 0, mainZ + 0.04),
+    ...cap(3, 7.8, 0, 13.9, 11.4),
+    ...cap(-7.8, 3.6, 0.3, 9.4, 9.9),
+    ...garage(6.4, mainZ, 3.8, 3.1),
     ...windowFront(0.2, 4.55, mainZ + 0.02, 1.15, 1.45),
     ...windowFront(2.5, 4.55, mainZ + 0.02, 1.15, 1.45),
     ...windowFront(-0.2, 1.15, mainZ + 0.02, 1.15, 1.55),
@@ -105,7 +166,9 @@ function casaAzul() {
     box(mats.glass, 0.12, 2.05, 0.95, 9.82, 3.74, 4.2),
   ]
   // Loggia under the terrace wing, three dark openings toward the street.
-  for (const x of [-11, -8.5, -6]) parts.push(box(mats.glass, 1.45, 2.35, 0.35, x, 0, 4.95))
+  for (const x of [-11, -8.5, -6]) {
+    parts.push(box(mats.glass, 1.45, 2.35, 0.35, x, 0, 4.95), ...surround(x, 0, 5.1, 1.45, 2.35, 0.14, 0.24))
+  }
   steps(parts, 10.6, 1.2, 0.44, 0.4, 8, 1.35)
   parts.push(box(mats.stucco, 1.7, 0.22, 1.8, 10.4, 3.52, 4.45))
   return parts
@@ -118,15 +181,16 @@ function casaPalma() {
     box(mats.stucco, 7.2, 3.4, 7, -7.2, 0, 0.6, true),
     box(mats.stucco, 7.2, 3.4, 7, 7.2, 0, 0.6, true),
     box(mats.stucco, 4.2, 10.4, 4.2, -5.2, 0, -3.6, true),
-    cap(0, 7.2, 0, 8.9, 10.4),
-    cap(-7.2, 3.4, 0.6, 7.55, 7.4),
-    cap(7.2, 3.4, 0.6, 7.55, 7.4),
-    cap(-5.2, 10.4, -3.6, 4.55, 4.55),
+    ...cap(0, 7.2, 0, 8.9, 10.4),
+    ...cap(-7.2, 3.4, 0.6, 7.55, 7.4),
+    ...cap(7.2, 3.4, 0.6, 7.55, 7.4),
+    ...cap(-5.2, 10.4, -3.6, 4.55, 4.55),
     ...windowFront(-1.5, 4.2, front + 0.02, 1.05, 1.35),
     ...windowFront(1.5, 4.2, front + 0.02, 1.05, 1.35),
     ...windowFront(-7.2, 1.05, 0.6 + 3.5 + 0.02, 1.05, 1.4),
     ...windowFront(7.2, 1.05, 0.6 + 3.5 + 0.02, 1.05, 1.4),
-    ...windowFront(0, 1.05, front + 0.02, 1.2, 1.7),
+    // The drive ends here.
+    ...garage(0, front, 3.6, 2.9),
     ...windowBack(-1.5, 4.15, -5.02, 1.05, 1.3),
     ...windowBack(1.5, 1.1, -5.02, 1.15, 1.5),
   ]
@@ -140,10 +204,10 @@ function casaBrisa() {
     box(mats.stucco, 12.5, 7.2, 8.2, 1.2, 0, 0, true),
     box(mats.stucco, 4.2, 10.2, 4.2, -7.6, 0, -0.6, true),
     box(mats.stucco, 8.4, 3.4, 4, 1.6, 0, -4.8, true),
-    cap(1.2, 7.2, 0, 12.9, 8.6),
-    cap(-7.6, 10.2, -0.6, 4.55, 4.55),
-    cap(1.6, 3.4, -4.8, 8.8, 4.4),
-    box(mats.wood, 3.4, 2.8, 0.16, 5.2, 0, front + 0.04),
+    ...cap(1.2, 7.2, 0, 12.9, 8.6),
+    ...cap(-7.6, 10.2, -0.6, 4.55, 4.55),
+    ...cap(1.6, 3.4, -4.8, 8.8, 4.4),
+    ...garage(5.2, front, 3.4, 2.8),
     ...windowFront(-1.2, 4.3, front + 0.02, 1.1, 1.4),
     ...windowFront(1.6, 4.3, front + 0.02, 1.1, 1.4),
     ...windowFront(1.6, 1.05, front + 0.02, 1.15, 1.5),
@@ -161,10 +225,10 @@ function casaNube() {
     box(mats.stucco, 5.6, 4.2, 9.5, 5.4, 0, -0.8, true),
     box(mats.stucco, 6, 3.2, 3.2, -5, 0, 5.4, true),
     box(mats.stucco, 6, 3.2, 3.2, 5, 0, 5.4, true),
-    cap(-5.4, 7.6, 0.2, 6, 11.4),
-    cap(5.4, 4.2, -0.8, 6, 9.9),
-    cap(-5, 3.2, 5.4, 6.4, 3.55),
-    cap(5, 3.2, 5.4, 6.4, 3.55),
+    ...cap(-5.4, 7.6, 0.2, 6, 11.4),
+    ...cap(5.4, 4.2, -0.8, 6, 9.9),
+    ...cap(-5, 3.2, 5.4, 6.4, 3.55),
+    ...cap(5, 3.2, 5.4, 6.4, 3.55),
     ...windowFront(-6.2, 4.4, face + 0.02, 1.05, 1.3),
     ...windowFront(-3.8, 1.05, face + 0.02, 1.05, 1.4),
     ...windowFront(3.8, 1.05, face + 0.02, 1.05, 1.35),
@@ -184,10 +248,10 @@ function casaSol() {
     box(mats.stucco, 5.2, 6.2, 12, 5.4, 0, -0.3, true),
     box(mats.stucco, 5.5, 3.3, 2.8, -4.6, 0, 6.2, true),
     box(mats.stucco, 5.5, 3.3, 2.8, 4.6, 0, 6.2, true),
-    cap(-5.4, 7, 0, 5.6, 12.4),
-    cap(5.4, 6.2, -0.3, 5.6, 12.4),
-    cap(-4.6, 3.3, 6.2, 5.85, 3.15),
-    cap(4.6, 3.3, 6.2, 5.85, 3.15),
+    ...cap(-5.4, 7, 0, 5.6, 12.4),
+    ...cap(5.4, 6.2, -0.3, 5.6, 12.4),
+    ...cap(-4.6, 3.3, 6.2, 5.85, 3.15),
+    ...cap(4.6, 3.3, 6.2, 5.85, 3.15),
     ...windowFront(-5.6, 1.05, face + 0.02, 1.05, 1.35),
     ...windowFront(-3.2, 1.05, face + 0.02, 1.05, 1.35),
     ...windowFront(3.2, 1.05, face + 0.02, 1.05, 1.35),
@@ -215,15 +279,20 @@ function umbrella(group, x, y, z) {
   group.add(canopy)
 }
 
+// A low plinth grounds every block on the lawn.
+function plinths(parts) {
+  return parts.filter((p) => p.col).map((p) => detail(p.mat, p.w + 0.12, 0.35, p.d + 0.12, p.x, 0, p.z))
+}
+
 function addHouse(world, parent, RAPIER, name, parts, worldX, worldY, worldZ) {
   const group = new THREE.Group()
   group.name = name
-  for (const p of parts) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(p.w, p.h, p.d), p.mat)
-    mesh.position.set(p.x, p.y + p.h / 2, p.z)
-    mesh.castShadow = p.cast
-    mesh.receiveShadow = true
-    group.add(mesh)
+  // One mesh per material, split by whether it casts a shadow.
+  const bins = new Map()
+  for (const p of [...parts, ...plinths(parts)]) {
+    const key = `${p.mat.uuid}:${p.cast}`
+    if (!bins.has(key)) bins.set(key, { mat: p.mat, cast: p.cast, boxes: [] })
+    bins.get(key).boxes.push(new THREE.BoxGeometry(p.w, p.h, p.d).translate(p.x, p.y + p.h / 2, p.z))
     if (!p.col) continue
     const body = world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(worldX + p.x, worldY + p.y + p.h / 2, worldZ + p.z),
@@ -233,35 +302,87 @@ function addHouse(world, parent, RAPIER, name, parts, worldX, worldY, worldZ) {
       body,
     )
   }
+  for (const { mat, cast, boxes } of bins.values()) {
+    const mesh = new THREE.Mesh(mergeGeometries(boxes), mat)
+    for (const g of boxes) g.dispose()
+    mesh.castShadow = cast
+    mesh.receiveShadow = true
+    group.add(mesh)
+  }
   parent.add(group)
   return group
 }
 
-function addGarden(parent, lot, y) {
+function addGarden(parent, lot) {
   const group = new THREE.Group()
   group.name = `Garden_${lot.id}`
   for (const bed of lot.beds) {
-    const ground = terrainHeight(lot.x + bed.x, lot.z + bed.z)
-    const top = Math.min(y + 0.05, ground + 0.06) - y
     const soil = new THREE.Mesh(new THREE.BoxGeometry(bed.w, 0.06, bed.d), mats.soil)
-    soil.position.set(bed.x, top - 0.03, bed.z)
+    soil.position.set(bed.x, 0.02, bed.z)
     soil.receiveShadow = true
     group.add(soil)
   }
   parent.add(group)
 }
 
+const PAVE_T = 0.1
+// Slab top over the level ground. High enough not to shimmer against it from the air.
+const PAVE_TOP = 0.07
+
+function slab(x0, x1, z0, z1) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, PAVE_T, z1 - z0), mats.pave)
+  mesh.position.set((x0 + x1) / 2, PAVE_TOP - PAVE_T / 2, (z0 + z1) / 2)
+  mesh.receiveShadow = true
+  return mesh
+}
+
+// One slab from the house, through the gate, to the near edge of the street.
 function addDrive(parent, lot) {
-  const z0 = lot.drive.toZ
-  const z1 = lot.hz - WALL_T
-  if (z1 - z0 < 0.4) return
+  const { x, w, toZ } = lot.drive
   const group = new THREE.Group()
   group.name = `Pavement_${lot.id}`
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(lot.drive.w, 0.05, z1 - z0), mats.pave)
-  mesh.position.set(lot.drive.x, 0.035, (z0 + z1) / 2)
-  mesh.receiveShadow = true
-  group.add(mesh)
+  group.add(slab(x - w / 2, x + w / 2, toZ, STREET.z - PATH_W / 2 - lot.z))
   parent.add(group)
+}
+
+function roundRect(path, { x0, x1, z0, z1, r }) {
+  // The shape lies in XY and is turned flat, so its Y is -Z.
+  path.moveTo(x0 + r, -z1)
+  path.lineTo(x1 - r, -z1)
+  path.absarc(x1 - r, -z1 + r, r, -Math.PI / 2, 0)
+  path.lineTo(x1, -z0 - r)
+  path.absarc(x1 - r, -z0 - r, r, 0, Math.PI / 2)
+  path.lineTo(x0 + r, -z0)
+  path.absarc(x0 + r, -z0 - r, r, Math.PI / 2, Math.PI)
+  path.lineTo(x0, -z1 + r)
+  path.absarc(x0 + r, -z1 + r, r, Math.PI, Math.PI * 1.5)
+  return path
+}
+
+function ringRoad() {
+  const shape = roundRect(new THREE.Shape(), RING.outer)
+  shape.holes.push(roundRect(new THREE.Path(), RING.inner))
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: PAVE_T, bevelEnabled: false, curveSegments: 14 })
+  geometry.rotateX(-Math.PI / 2)
+  const mesh = new THREE.Mesh(geometry, mats.pave)
+  mesh.position.y = PAVE_TOP - PAVE_T
+  mesh.receiveShadow = true
+  return mesh
+}
+
+function addStreet(parent) {
+  const ring = new THREE.Group()
+  ring.name = 'Pavement_Ring'
+  ring.position.y = LOTS[0].y
+  ring.add(ringRoad())
+  parent.add(ring)
+  for (const p of PAVING) {
+    const group = new THREE.Group()
+    group.name = p.name
+    group.position.y = LOTS[0].y
+    group.add(slab(p.x0, p.x1, p.z0, p.z1))
+    parent.add(group)
+  }
 }
 
 function subtractRange(span, cuts) {
@@ -279,20 +400,6 @@ function subtractRange(span, cuts) {
     parts = next
   }
   return parts.filter(([a, b]) => b - a > 0.35)
-}
-
-function sideCuts(lot, sign) {
-  const edge = lot.x + sign * lot.hx
-  const cuts = []
-  for (const other of LOTS) {
-    if (other.id === lot.id) continue
-    const otherEdge = other.x - sign * other.hx
-    if (Math.abs(edge - otherEdge) > 3) continue
-    const z0 = Math.max(lot.z - lot.hz, other.z - other.hz)
-    const z1 = Math.min(lot.z + lot.hz, other.z + other.hz)
-    if (z1 - z0 > 0.4) cuts.push([z0 - lot.z, z1 - lot.z])
-  }
-  return cuts
 }
 
 function addWallRun(parent, world, RAPIER, name, segments, originX, originY, originZ, stucco) {
@@ -327,174 +434,28 @@ function addWallRun(parent, world, RAPIER, name, segments, originX, originY, ori
   parent.add(group)
 }
 
-function seatWall(lot, y, seg) {
-  const n = Math.max(2, Math.ceil(seg.length / 2))
-  let drop = 0
-  for (let i = 0; i <= n; i++) {
-    const t = i / n - 0.5
-    const lx = seg.along === 'x' ? seg.x + t * seg.length : seg.x
-    const lz = seg.along === 'z' ? seg.z + t * seg.length : seg.z
-    drop = Math.min(drop, terrainHeight(lot.x + lx, lot.z + lz) - y)
-  }
-  return { ...seg, base: drop, h: seg.h - drop }
-}
-
 function lotWalls(parent, world, RAPIER, lot, y, stucco) {
+  // The front and sea walls own the corners; the side walls fit between them.
   const gap0 = lot.drive.x - lot.drive.w / 2 - 0.2
   const gap1 = lot.drive.x + lot.drive.w / 2 + 0.2
   const front = []
   for (const [a, b] of subtractRange([-lot.hx, lot.hx], [[gap0, gap1]])) {
-    front.push(seatWall(lot, y, { along: 'x', x: (a + b) / 2, z: lot.hz - WALL_T / 2, length: b - a, h: WALL_H, base: 0 }))
+    front.push({ along: 'x', x: (a + b) / 2, z: lot.hz - WALL_T / 2, length: b - a, h: WALL_H, base: 0 })
   }
   addWallRun(parent, world, RAPIER, `Wall_${lot.id}_front`, front, lot.x, y, lot.z, stucco)
   addWallRun(parent, world, RAPIER, `Wall_${lot.id}_sea`, [
-    seatWall(lot, y, { along: 'x', x: 0, z: -lot.hz + WALL_T / 2, length: lot.hx * 2, h: SEA_WALL_H, base: 0 }),
+    { along: 'x', x: 0, z: -lot.hz + WALL_T / 2, length: lot.hx * 2, h: SEA_WALL_H, base: 0 },
   ], lot.x, y, lot.z, stucco)
   for (const [sign, side] of [[-1, 'west'], [1, 'east']]) {
-    const segments = subtractRange([-lot.hz, lot.hz], sideCuts(lot, sign)).map(([a, b]) => seatWall(lot, y, {
+    const segments = [{
       along: 'z',
       x: sign * (lot.hx - WALL_T / 2),
-      z: (a + b) / 2,
-      length: b - a,
+      z: 0,
+      length: lot.hz * 2 - WALL_T * 2,
       h: WALL_H,
       base: 0,
-    }))
+    }]
     addWallRun(parent, world, RAPIER, `Wall_${lot.id}_${side}`, segments, lot.x, y, lot.z, stucco)
-  }
-}
-
-function partyWalls(parent, world, RAPIER) {
-  for (let i = 0; i < LOTS.length; i++) {
-    for (let j = i + 1; j < LOTS.length; j++) {
-      const west = LOTS[i].x < LOTS[j].x ? LOTS[i] : LOTS[j]
-      const east = west === LOTS[i] ? LOTS[j] : LOTS[i]
-      const x0 = west.x + west.hx
-      const x1 = east.x - east.hx
-      if (x1 - x0 < 0.05 || x1 - x0 > 3) continue
-      const z0 = Math.max(west.z - west.hz, east.z - east.hz)
-      const z1 = Math.min(west.z + west.hz, east.z + east.hz)
-      if (z1 - z0 < 0.4) continue
-      const y0 = Math.min(west.y, east.y)
-      const y1 = Math.max(west.y, east.y)
-      const highEast = east.y >= west.y
-      const stucco = coat((highEast ? east : west).paint, 0.88)
-      const px = highEast ? x1 + WALL_T / 2 : x0 - WALL_T / 2
-      const d = z1 - z0
-      const cz = (z0 + z1) / 2
-      const group = new THREE.Group()
-      group.name = `Wall_${west.id}_${east.id}`
-      const step = y1 - y0
-      if (step > 0.12) {
-        const retain = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, step, d), stucco)
-        retain.position.set((x0 + x1) / 2, y0 + step / 2, cz)
-        retain.castShadow = true
-        retain.receiveShadow = true
-        group.add(retain)
-        const stepBody = world.createRigidBody(
-          RAPIER.RigidBodyDesc.fixed().setTranslation((x0 + x1) / 2, y0 + step / 2, cz),
-        )
-        world.createCollider(
-          RAPIER.ColliderDesc.cuboid((x1 - x0) / 2, step / 2, d / 2).setCollisionGroups(WORLD_GROUPS),
-          stepBody,
-        )
-      }
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(WALL_T, WALL_H, d), stucco)
-      wall.position.set(px, y1 + WALL_H / 2, cz)
-      wall.castShadow = true
-      wall.receiveShadow = true
-      group.add(wall)
-      const coping = new THREE.Mesh(new THREE.BoxGeometry(WALL_T + 0.08, 0.14, d + 0.08), mats.trim)
-      coping.position.set(px, y1 + WALL_H + 0.07, cz)
-      coping.castShadow = true
-      group.add(coping)
-      const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(px, y1 + WALL_H / 2, cz))
-      world.createCollider(
-        RAPIER.ColliderDesc.cuboid(WALL_T / 2, WALL_H / 2, d / 2).setCollisionGroups(WORLD_GROUPS),
-        body,
-      )
-      parent.add(group)
-    }
-  }
-}
-
-const PAVE_T = 0.05
-const PAVE_CLEAR = 0.08
-const placedPaving = new Set()
-
-function paveBox(group, x, z, w, d, y, pitch = 0, axis = 'x') {
-  const key = `${x.toFixed(2)}:${z.toFixed(2)}:${w.toFixed(2)}:${d.toFixed(2)}`
-  if (placedPaving.has(key)) return
-  placedPaving.add(key)
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, PAVE_T, d), mats.pave)
-  mesh.position.set(x, y, z)
-  if (pitch) mesh.rotation[axis] = pitch
-  mesh.receiveShadow = true
-  group.add(mesh)
-}
-
-// One rectangle along X or Z. y0 and y1 are the slab centres at the two ends.
-// A corner square already occupies the turn, so the run stops on that face.
-function paveLeg(group, x0, z0, x1, z1, y0, y1) {
-  const alongX = Math.abs(x1 - x0) >= Math.abs(z1 - z0)
-  const len = alongX ? Math.abs(x1 - x0) : Math.abs(z1 - z0)
-  if (len < 0.08) return
-  const y = (y0 + y1) / 2
-  if (alongX) {
-    const rise = x0 <= x1 ? y1 - y0 : y0 - y1
-    const span = Math.hypot(len, rise)
-    paveBox(group, (x0 + x1) / 2, z0, span, PATH_W, y, Math.atan2(rise, len), 'z')
-  } else {
-    const rise = z0 <= z1 ? y1 - y0 : y0 - y1
-    const span = Math.hypot(len, rise)
-    paveBox(group, x0, (z0 + z1) / 2, PATH_W, span, y, -Math.atan2(rise, len), 'x')
-  }
-}
-
-function gatePaths(parent) {
-  const ordered = [...LOTS].sort((a, b) => a.x - b.x)
-  const half = PATH_W / 2
-  placedPaving.clear()
-  const links = []
-  for (let i = 0; i < ordered.length - 1; i++) {
-    const a = ordered[i]
-    const b = ordered[i + 1]
-    const xa = a.x + a.drive.x
-    const xb = b.x + b.drive.x
-    const gy = (x) => {
-      const t = Math.min(1, Math.max(0, (x - xa) / (xb - xa || 1)))
-      return a.y + (b.y - a.y) * t
-    }
-    links.push({
-      a, b, xa, xb, gy,
-      za: a.z + a.hz - WALL_T,
-      zb: b.z + b.hz - WALL_T,
-      linkZ: pathLinkZ(a, b),
-    })
-  }
-  // A shared corner takes the higher grade so neither run sinks into the slope.
-  const landings = new Map()
-  for (const link of links) {
-    for (const x of [link.xa, link.xb]) {
-      const key = `${x.toFixed(2)}:${link.linkZ.toFixed(2)}`
-      const y = Math.max(link.gy(x - half), link.gy(x + half)) + PAVE_CLEAR
-      landings.set(key, Math.max(landings.get(key) ?? -Infinity, y))
-    }
-  }
-  for (const link of links) {
-    const group = new THREE.Group()
-    group.name = `Pavement_${link.a.id}_${link.b.id}`
-    const yA = landings.get(`${link.xa.toFixed(2)}:${link.linkZ.toFixed(2)}`)
-    const yB = landings.get(`${link.xb.toFixed(2)}:${link.linkZ.toFixed(2)}`)
-    paveBox(group, link.xa, link.linkZ, PATH_W, PATH_W, yA)
-    paveBox(group, link.xb, link.linkZ, PATH_W, PATH_W, yB)
-    const zFace = (z) => z < link.linkZ ? link.linkZ - half : link.linkZ + half
-    // The spur runs onto the drive so the joint is a step, not a dirt gap.
-    const into = (z) => z < link.linkZ ? z - 0.35 : z + 0.35
-    paveLeg(group, link.xa, into(link.za), link.xa, zFace(link.za), yA, yA)
-    const xSign = Math.sign(link.xb - link.xa) || 1
-    paveLeg(group, link.xa + xSign * half, link.linkZ, link.xb - xSign * half, link.linkZ, yA, yB)
-    paveLeg(group, link.xb, into(link.zb), link.xb, zFace(link.zb), yB, yB)
-    parent.add(group)
   }
 }
 
@@ -504,7 +465,7 @@ export function addVillas(world, scene, RAPIER) {
   scene.add(neighbourhood)
 
   for (const lot of LOTS) {
-    const y = terrainHeight(lot.x, lot.z)
+    const y = lot.y
     const lotGroup = new THREE.Group()
     lotGroup.name = `Lot_${lot.id}`
     lotGroup.userData.placeable = true
@@ -515,18 +476,18 @@ export function addVillas(world, scene, RAPIER) {
     const villa = addHouse(
       world, lotGroup, RAPIER, `PlaceholderVilla_${lot.id}`,
       tint(VILLAS[lot.villa](), stucco, coat(lot.frame, 0.5)),
-      lot.x, y, lot.z,
+      lot.x, y, lot.z + lot.house.z,
     )
+    villa.position.z = lot.house.z
     if (lot.villa === 'azul') {
       umbrella(villa, -10.2, 3.84, 0.6)
       umbrella(villa, -6.4, 3.84, -1.1)
     }
     if (lot.villa === 'brisa') umbrella(villa, 1.6, 3.4, -4.6)
-    addGarden(lotGroup, lot, y)
+    addGarden(lotGroup, lot)
     addDrive(lotGroup, lot)
     lotWalls(lotGroup, world, RAPIER, lot, y, stucco)
   }
 
-  partyWalls(neighbourhood, world, RAPIER)
-  gatePaths(neighbourhood)
+  addStreet(neighbourhood)
 }

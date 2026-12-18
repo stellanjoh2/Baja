@@ -1,11 +1,13 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { berthOnWalkway } from './dock.js'
+import { BOAT_BERTHS } from './beachfront.js'
 import { WATER_LEVEL } from './track.js'
+import { RED_FADED, TEAL, YELLOW_FADED } from './palette.js'
+import { recolor } from './recolor.js'
 
 const MODEL_URL = '/models/fishing_boat.glb'
 
-// Bays the chase camera looks into, plus one moored on the residential pier.
+// Bays the chase camera looks into. The villas' own boats are in BOAT_BERTHS.
 // Bow is model +Z.
 const SPOTS = [
   { name: 'FishingBoatNorth', x: 96, z: 179, yaw: 1.571 },
@@ -20,7 +22,20 @@ const LENGTH = 24.8
 // fish-hold start near y = 55. This line runs through the middle of the hull.
 const WATERLINE = 42
 
-export async function createFishingBoats(scene, piers = []) {
+// Hull paint by berth `paint` id. The source hull is HULL; whites, wood and trim stay.
+const HULL = 0x0088a0
+const PAINTS = [TEAL, RED_FADED, YELLOW_FADED]
+
+function repaint(root, paint, cache) {
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material.map) return
+    const key = `${o.material.uuid}:${paint}`
+    if (!cache.has(key)) cache.set(key, recolor(o.material, HULL, PAINTS[paint]))
+    o.material = cache.get(key)
+  })
+}
+
+export async function createFishingBoats(scene) {
   const gltf = await new GLTFLoader().loadAsync(MODEL_URL)
   const root = gltf.scene
   const box = new THREE.Box3().setFromObject(root)
@@ -39,10 +54,8 @@ export async function createFishingBoats(scene, piers = []) {
   root.scale.setScalar(scale)
   root.position.set(-center.x * scale, -WATERLINE * scale, -center.z * scale)
 
-  const villa = piers.find((pier) => pier.name === 'Dock_Villa04')
-  const spots = villa
-    ? [...SPOTS, berthOnWalkway(villa, (box.max.x - box.min.x) * scale * 0.5, LENGTH * 0.5)]
-    : SPOTS
+  const spots = [...SPOTS, ...BOAT_BERTHS]
+  const paints = new Map()
 
   for (let i = 0; i < spots.length; i++) {
     const spot = spots[i]
@@ -50,8 +63,12 @@ export async function createFishingBoats(scene, piers = []) {
     pivot.name = spot.name
     pivot.userData.placeable = true
     pivot.rotation.y = spot.yaw
-    pivot.position.set(spot.x, WATER_LEVEL + 0.5, spot.z)
-    pivot.add(i === 0 ? root : root.clone())
+    const size = (spot.length ?? LENGTH) / LENGTH
+    pivot.scale.setScalar(size)
+    pivot.position.set(spot.x, WATER_LEVEL + 0.5 * size, spot.z)
+    const boat = root.clone()
+    repaint(boat, spot.paint ?? 0, paints)
+    pivot.add(boat)
     scene.add(pivot)
   }
 }

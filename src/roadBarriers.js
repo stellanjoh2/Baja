@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { pointAtS, terrainHeight, TRACK_HALF } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { ORANGE } from './palette.js'
 
 // Plastic water barrier from road_barrier.glb. 2 m long, 0.6 m wide, 0.81 m tall.
 // Same proportions as the 62 × 18 × 24 mm block, scaled up to the roadside.
@@ -13,8 +14,8 @@ const SPACING = 1.92
 const LATERAL = TRACK_HALF + 0.38
 
 // Outside of the bends that stay under ~25 m radius. The east S gets a run on
-// each apex; the chicane's two hairpins and its exit get one each, as does the
-// tight corner past the jump. Straights, the bridge, the jump and the spectator
+// each apex; the chicane's two hairpins and the ocean drive's bends get one each,
+// as does the tight corner past the jump. Straights, the bridge, the jump and the spectator
 // hairpin stay clear.
 const RUNS = [
   { s0: 194, s1: 208, side: 1 },
@@ -24,8 +25,12 @@ const RUNS = [
   // (its outer bank falls away down the mesa edge), and of the exit right-hander.
   { s0: 302, s1: 334, side: 1 },
   { s0: 448, s1: 486, side: -1 },
-  { s0: 606, s1: 632, side: 1 },
-  { s0: 780.6, s1: 795.6, side: 1 },
+  // Ocean drive: outside of the plunge off the hill, of the right-hander where the road
+  // leaves the water, and of the hairpin at the top of the bluff.
+  { s0: 600, s1: 622, side: 1 },
+  { s0: 757, s1: 800, side: 1 },
+  { s0: 852, s1: 886, side: -1 },
+  { s0: 975.06, s1: 990.06, side: 1 },
 ]
 
 function poseAt(s, side) {
@@ -123,7 +128,7 @@ export function addRoadBarriers(world, scene, RAPIER) {
       if (o.isMesh) byName[o.name] = o
     })
     // The model is red and white. The roadside run reads as orange and white.
-    if (byName.BarrierRed?.material) byName.BarrierRed.material.color.set(0xf26522)
+    if (byName.BarrierRed?.material) byName.BarrierRed.material.color.set(ORANGE)
     addInstances(group, byName.BarrierRed, spots.filter((s) => s.red))
     addInstances(group, byName.BarrierWhite, spots.filter((s) => !s.red))
   })

@@ -3,12 +3,14 @@ import { dot, hue, length, materialColor, max, positionGeometry, positionLocal, 
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import {
   BRIDGE_S,
+  COAST,
   firstTurnRockSpots,
   grassCoverAt,
   grassGroundAt,
   groundColorAt,
   GRASS_FADE,
   groundFace,
+  inCoast,
   nearestOnTrack,
   setForestPatches,
   nearPaddock,
@@ -16,6 +18,7 @@ import {
   nearVillaLane,
   pastReach,
   pointAtS,
+  pointAtT,
   roadDistance,
   terrainHeight,
   TRACK_LENGTH,
@@ -23,9 +26,10 @@ import {
 } from './track.js'
 import { nearFoodTruck } from './foodTruck.js'
 import { nearParkedCar } from './parkedCars.js'
-import { nearLighthouse } from './lighthouse.js'
+import { nearTvVan } from './tvVan.js'
+import { nearLighthouse, SPOT as LIGHTHOUSE } from './lighthouse.js'
 import { nearBillboard } from './billboards.js'
-import { LOTS } from './neighbourhood.js'
+import { BEACH_PALMS, LOTS } from './neighbourhood.js'
 import { nearVillas } from './villas.js'
 import { nearPowerLine } from './powerline.js'
 import { nearFence } from './fences.js'
@@ -49,6 +53,14 @@ const PALMS = { url: '/models/palms.glb', scale: [1.61, 2.3] }
 // ground faces sit a little below the height the trees used to be planted on.
 const PALM_SINK = 0.04
 const PALM_STRETCH = 0.08
+// Rule for every palm cluster: the middle of a green patch holds the most water, so the tallest palms
+// stand there and they get smaller toward the sand. Scale at the sand's edge and in the middle.
+// The top matches PALMS.scale, which PALM_NEAR's trunk clearance is worked out from.
+const PALM_CLUSTER_SCALE = [1.25, 2.3]
+// Spread in height left between palms of one rank, small enough to keep the order.
+const PALM_CLUSTER_STRETCH = 0.02
+// Sand nearer than this many meters holds a palm back, even near the patch's middle.
+const SAND_REACH = 12
 // Bushes, broad leaves and dry ground cover from the same pack, via scripts/plants_from_tanku_blender.py.
 // Authored about 0.2–3.4 m tall, drawn at 1.5–1.875 times that. Weights match TankU's vegetation catalog.
 const PLANTS = { url: '/models/plants.glb', count: 158, scale: [1.5, 1.875] }
@@ -193,6 +205,18 @@ const TANKU_ROCK_WEIGHT = {
 }
 const BRIDGE_CLEAR = 34
 
+// The lawn around the lighthouse. It covers the island's soil; the shader keeps it off the beach.
+const LIGHTHOUSE_LAWN = { x: 198, z: 77, a: 38, b: 33 }
+// Low planting only, in clumps with open grass between them, so the island stays open and the tower clear.
+const LIGHTHOUSE_PLANTS = { clumps: 17, perClump: [5, 8], spread: 3.6, gap: 6.5, scale: [1.2, 1.8], tallest: 2.6 }
+// Small groves with room between them. room keeps trunks far enough out that fronds clear the tower and the path.
+const LIGHTHOUSE_PALMS = { groves: 5, perGrove: [2, 4], spread: 5, gap: 12, room: 4 }
+// Past the 3.7 m tower base, and the half-width of the open path from its door toward the road.
+const LIGHTHOUSE_BASE = 5
+const LIGHTHOUSE_PATH = 2.2
+// Outcrops this close to the tower are not drawn. Covers the headland out to the inlet.
+const LIGHTHOUSE_OPEN = 48
+
 const GROUND = { x0: -250, x1: 250, z0: -190, z1: 190 }
 // Past the reset line so trucks never reach them, but close enough to frame the road.
 const NEAR = 2.5
@@ -245,7 +269,7 @@ function clear(x, z, placed, spacing) {
 
 function fits(x, z, nearCrowd) {
   if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) return false
-  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearBillboard(x, z) || nearVillas(x, z) || nearVillaLane(x, z, 2) || nearPowerLine(x, z) || nearFence(x, z) || nearFoodTruck(x, z) || nearParkedCar(x, z)) return false
+  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearBillboard(x, z) || nearVillas(x, z) || nearVillaLane(x, z, 2) || nearPowerLine(x, z) || nearFence(x, z) || nearFoodTruck(x, z) || nearParkedCar(x, z) || nearTvVan(x, z)) return false
   if (pastReach(x, z) < NEAR) return false
   const y = terrainHeight(x, z)
   if (y < WATER_LEVEL + 0.8) return false
@@ -289,6 +313,7 @@ function gardenPalms() {
   for (const lot of LOTS) {
     for (const palm of lot.palms ?? []) spots.push({ x: lot.x + palm.x, z: lot.z + palm.z })
   }
+  spots.push(...BEACH_PALMS)
   return spots
 }
 
@@ -439,7 +464,7 @@ function footprint(x, z, r) {
 function boulderFits(x, z, r, nearCrowd) {
   if (!fits(x, z, nearCrowd)) return false
   if (nearLighthouse(x, z, r) || nearBillboard(x, z, r)) return false
-  if (nearPaddock(x, z, r + 4)) return false
+  if (nearPaddock(x, z, r + 4) || nearVillas(x, z, r)) return false
   if (nearPowerLine(x, z, r) || nearFence(x, z, r)) return false
   return footprint(x, z, r * 0.75).every(
     (p) =>
@@ -481,9 +506,28 @@ function placeBoulders(rand, nearCrowd, avoid) {
   return placed
 }
 
+// Sea stacks and shore rocks along the ocean drive, the same canyon rock standing in the
+// water. s and lateral (the sea is on the positive side) place them past the bank; base is
+// the foot, in meters under the surface. All out of a truck's reach, so no colliders.
+const SEA_ROCKS = [
+  // [s, lateral, width, lift, base, turn]
+  [660, 27, 9, 1.1, 3, 0.4], [686, 12.2, 3, 0.8, 0.41, 0.7],
+  [694, 34, 8, 1.2, 3, 2.9], [701, 12.6, 3.6, 0.8, 0.45, 4.1], [706, 18.5, 5, 1, 0.9, 5.2], [716, 30, 13, 1.7, 5, 3.4],
+  [722, 12, 2.6, 0.8, 0.36, 1.9], [728, 21, 5, 0.9, 0.9, 0.2], [737, 12.8, 3.8, 0.9, 0.5, 2.6], [744, 26, 9, 1.3, 3.5, 4.8],
+  [751, 12.4, 2.8, 0.8, 0.36, 3.7], [757, 37, 15, 1.6, 5.5, 1.6], [762, 15, 4.4, 1, 0.68, 5.6], [770, 22, 7, 1.1, 2.6, 0.9],
+  [778, 14, 4, 0.9, 0.54, 3.1], [784, 25, 8, 1.2, 3, 2.3],
+]
+
+function seaRockSpots() {
+  return SEA_ROCKS.map(([s, lateral, width, lift, base, ry]) => {
+    const p = pointAtS(s)
+    return { x: p.x + p.fz * lateral, z: p.z - p.fx * lateral, width, lift, y: WATER_LEVEL - base, rx: 0.12, ry, rz: -0.1 }
+  })
+}
+
 function rockletFits(x, z, nearCrowd, bridge) {
   if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) return false
-  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearBillboard(x, z) || nearVillas(x, z) || nearFoodTruck(x, z) || nearParkedCar(x, z) || nearVillaLane(x, z, 1.5) || nearPowerLine(x, z) || nearFence(x, z)) return false
+  if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearBillboard(x, z) || nearVillas(x, z) || nearFoodTruck(x, z) || nearParkedCar(x, z) || nearTvVan(x, z) || nearVillaLane(x, z, 1.5) || nearPowerLine(x, z) || nearFence(x, z)) return false
   if (Math.hypot(x - bridge.x, z - bridge.z) < BRIDGE_CLEAR || roadDistance(x, z) < ROCKLET_BAND[0]) return false
   if (nearPaddock(x, z, 1.5)) return false
   const y = terrainHeight(x, z)
@@ -696,7 +740,7 @@ function overlaps(x, z, r, circles) {
 function plantFits(x, z, radius) {
   if (x < GROUND.x0 + radius || x > GROUND.x1 - radius || z < GROUND.z0 + radius || z > GROUND.z1 - radius) return false
   if (Math.hypot(x, z) < 8 + radius) return false
-  if (nearStartArch(x, z, radius) || nearLighthouse(x, z, radius) || nearBillboard(x, z, radius) || nearVillas(x, z, radius) || nearYacht(x, z, radius) || nearPowerLine(x, z, radius) || nearFence(x, z, radius) || nearFoodTruck(x, z, radius) || nearParkedCar(x, z, radius)) return false
+  if (nearStartArch(x, z, radius) || nearLighthouse(x, z, radius) || nearBillboard(x, z, radius) || nearVillas(x, z, radius) || nearYacht(x, z, radius) || nearPowerLine(x, z, radius) || nearFence(x, z, radius) || nearFoodTruck(x, z, radius) || nearParkedCar(x, z, radius) || nearTvVan(x, z, radius)) return false
   if (pastReach(x, z) < TRUCK_REACH + radius + STAND_GAP) return false
   const road = nearestOnTrack(x, z)
   const dx = road.x - x
@@ -861,7 +905,7 @@ function forestFits(x, z, radius, bridge) {
     Math.abs(terrainHeight(x, z + 1.2) - terrainHeight(x, z - 1.2)),
   )
   if (slope > 0.9) return false
-  if (nearFoodTruck(x, z, radius + 1.2) || nearParkedCar(x, z, radius + 1.2) || nearPaddock(x, z, radius + 2) || nearVillaLane(x, z, radius)) return false
+  if (nearFoodTruck(x, z, radius + 1.2) || nearParkedCar(x, z, radius + 1.2) || nearTvVan(x, z, radius + 1.2) || nearPaddock(x, z, radius + 2) || nearVillaLane(x, z, radius)) return false
   return plantFits(x, z, radius)
 }
 
@@ -927,6 +971,36 @@ function grassGround(x, z) {
     if (grassGroundAt(x + Math.cos(a) * LAWN_RING, z + Math.sin(a) * LAWN_RING) < LAWN_COVER) return false
   }
   return true
+}
+
+// How well watered a spot in a green patch is: 1 in the middle, 0 at the edge, halved beside sand.
+function wetness(patch, x, z) {
+  const dx = x - patch.x
+  const dz = z - patch.z
+  const along = (dx * patch.fx + dz * patch.fz) / patch.a
+  const across = (dx * patch.lx + dz * patch.lz) / patch.b
+  let sand = SAND_REACH
+  for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2
+    for (let d = 0; d < sand; d += 1.5) {
+      if (grassGroundAt(x + Math.cos(a) * d, z + Math.sin(a) * d) < 0.5) sand = d
+    }
+  }
+  // Sand scales the score instead of capping it, so palms that all stand on sand still rank by distance.
+  return Math.max(0.01, 1 - Math.hypot(along, across)) * (0.5 + (0.5 * sand) / SAND_REACH)
+}
+
+// Sizes one cluster by the rule at PALM_CLUSTER_SCALE. Palms arrive with a random model (kind); the
+// models differ in height, so the tall ones are handed to the wettest spots along with the scale.
+function sizePalmCluster(cluster, patch, heights) {
+  const wet = new Map(cluster.map((p) => [p, wetness(patch, p.x, p.z)]))
+  const order = [...cluster].sort((a, b) => wet.get(b) - wet.get(a))
+  const kinds = cluster.map((p) => p.kind).sort((a, b) => heights[b] - heights[a])
+  const [low, high] = PALM_CLUSTER_SCALE
+  order.forEach((p, i) => {
+    p.kind = kinds[i]
+    p.size = high - (high - low) * (order.length > 1 ? i / (order.length - 1) : 0)
+  })
 }
 
 // Solid grass under the stem and a little ring around it, as the ground shader paints it.
@@ -1046,11 +1120,142 @@ function placeForest(rand, kinds, taken) {
   return { placed, patches }
 }
 
+// Scrub on the ocean drive's bluffs: bushes and dry sprigs on the rock face and its rim, as on a
+// Californian coast road. Up here the bank itself keeps trucks away, so these may stand
+// closer than the reset line, as long as they are well above or clear of the road.
+const COAST_SCRUB = { step: 7, gap: 12, perClump: [5, 9], spread: 3.4, scale: [1.1, 1.75], out: 10.5, rise: 2.2 }
+
+function coastScrubFits(x, z, radius) {
+  const road = nearestOnTrack(x, z)
+  if (!inCoast(road.t) || road.dist < COAST_SCRUB.out + radius * 0.5) return false
+  const y = terrainHeight(x, z)
+  if (y < WATER_LEVEL + 1.2) return false
+  if (pastReach(x, z) < TRUCK_REACH + radius && y < terrainHeight(road.x, road.z) + COAST_SCRUB.rise) return false
+  if (nearBillboard(x, z, radius) || nearPowerLine(x, z, radius) || nearFence(x, z, radius)) return false
+  return grassGround(x, z)
+}
+
+function placeCoastScrub(rand, kinds, taken) {
+  const { step, gap, perClump, spread, scale: range, out } = COAST_SCRUB
+  const foliage = forestKinds(kinds).filter((k) => k.kind.height * range[0] < 3)
+  const placed = []
+  const patches = []
+  if (!foliage.length) return { placed, patches }
+  const weight = foliage.reduce((n, k) => n + k.weight, 0)
+  const blocked = taken.slice()
+  const anchors = []
+  const s0 = pointAtT(COAST.from).s + 14
+  const s1 = pointAtT(COAST.to).s - 14
+  for (let s = s0; s < s1; s += step) {
+    for (const side of [-1, 1]) {
+      const p = pointAtS(s)
+      const lateral = side * (out + 3 + rand() * 9)
+      const ax = p.x + p.fz * lateral
+      const az = p.z - p.fx * lateral
+      if (!clear(ax, az, anchors, gap) || !coastScrubFits(ax, az, 0.5)) continue
+      const want = perClump[0] + Math.floor(rand() * (perClump[1] - perClump[0] + 1))
+      const clump = []
+      for (let k = 0; k < want * 16 && clump.length < want; k++) {
+        const { kind } = pickKind(rand, foliage, weight)
+        const scale = range[0] + rand() * (range[1] - range[0])
+        const radius = grownRadius(kind, scale, PLANT_TILT, PLANT_STRETCH)
+        const ang = rand() * Math.PI * 2
+        const dist = Math.sqrt(rand()) * spread
+        const x = ax + Math.cos(ang) * dist
+        const z = az + Math.sin(ang) * dist
+        if (!coastScrubFits(x, z, radius)) continue
+        if (clump.some((q) => Math.hypot(q.x - x, q.z - z) < 1.3) || overlaps(x, z, radius * 0.5, blocked)) continue
+        clump.push({ x, z, scale, kind, r: radius })
+      }
+      if (clump.length < 3) continue
+      anchors.push({ x: ax, z: az })
+      placed.push(...clump)
+      for (const q of clump) blocked.push({ x: q.x, z: q.z, r: q.r * 0.5 })
+      patches.push(foliageEllipse(clump))
+    }
+  }
+  return { placed, patches }
+}
+
+function lighthousePlantFits(x, z, radius) {
+  const dx = x - LIGHTHOUSE.x
+  const dz = z - LIGHTHOUSE.z
+  if (Math.hypot(dx, dz) < LIGHTHOUSE_BASE + radius) return false
+  const road = nearestOnTrack(LIGHTHOUSE.x, LIGHTHOUSE.z)
+  const len = Math.hypot(road.x - LIGHTHOUSE.x, road.z - LIGHTHOUSE.z)
+  const ux = (road.x - LIGHTHOUSE.x) / len
+  const uz = (road.z - LIGHTHOUSE.z) / len
+  if (dx * ux + dz * uz > 0 && Math.abs(dx * uz - dz * ux) < LIGHTHOUSE_PATH + radius) return false
+  if (nearBillboard(x, z, radius) || nearPowerLine(x, z, radius) || nearFence(x, z, radius)) return false
+  if (pastReach(x, z) < TRUCK_REACH + radius + STAND_GAP) return false
+  return terrainHeight(x, z) > WATER_LEVEL + 0.8 && grassGround(x, z)
+}
+
+function placeLighthousePalms(rand, taken) {
+  const { groves, perGrove, spread, gap, room } = LIGHTHOUSE_PALMS
+  const lawn = { ...LIGHTHOUSE_LAWN, fx: 1, fz: 0, lx: 0, lz: 1 }
+  const ok = (x, z) => onSolidGrass(lawn, x, z) && lighthousePlantFits(x, z, room) && !overlaps(x, z, PALM_TRUNK, taken)
+  const palms = []
+  const anchors = []
+  for (let tries = 0; tries < groves * 100 && anchors.length < groves; tries++) {
+    const ax = lawn.x + (rand() * 2 - 1) * lawn.a
+    const az = lawn.z + (rand() * 2 - 1) * lawn.b
+    if (!clear(ax, az, anchors, gap) || !clear(ax, az, palms, PALM_SPACING) || !ok(ax, az)) continue
+    const want = perGrove[0] + Math.floor(rand() * (perGrove[1] - perGrove[0] + 1))
+    const grove = [{ x: ax, z: az }]
+    for (let k = 0; k < want * 20 && grove.length < want; k++) {
+      const ang = rand() * Math.PI * 2
+      const dist = Math.sqrt(rand()) * spread
+      const x = ax + Math.cos(ang) * dist
+      const z = az + Math.sin(ang) * dist
+      if (clear(x, z, grove, PALM_SPACING) && clear(x, z, palms, PALM_SPACING) && ok(x, z)) grove.push({ x, z })
+    }
+    if (grove.length < 2) continue
+    anchors.push(grove[0])
+    palms.push(...grove)
+  }
+  return palms
+}
+
+// Bushes and leafy plants in clumps over the lighthouse lawn.
+function placeLighthousePlants(rand, kinds, taken) {
+  const { clumps, perClump, spread, gap, scale: range, tallest } = LIGHTHOUSE_PLANTS
+  const foliage = oasisKinds(kinds).filter((k) => k.kind.height * range[0] <= tallest)
+  const lawn = { ...LIGHTHOUSE_LAWN, fx: 1, fz: 0, lx: 0, lz: 1 }
+  if (!foliage.length) return { placed: [], lawn }
+  const weight = foliage.reduce((n, k) => n + k.weight, 0)
+  const placed = []
+  const anchors = []
+  for (let tries = 0; tries < clumps * 60 && anchors.length < clumps; tries++) {
+    const ax = lawn.x + (rand() * 2 - 1) * lawn.a
+    const az = lawn.z + (rand() * 2 - 1) * lawn.b
+    if (!onSolidGrass(lawn, ax, az) || !clear(ax, az, anchors, gap) || !lighthousePlantFits(ax, az, 0.5)) continue
+    const want = perClump[0] + Math.floor(rand() * (perClump[1] - perClump[0] + 1))
+    const clump = []
+    for (let k = 0; k < want * 16 && clump.length < want; k++) {
+      const { kind } = pickKind(rand, foliage, weight)
+      const scale = Math.min(range[0] + rand() * (range[1] - range[0]), tallest / kind.height)
+      const radius = grownRadius(kind, scale, PLANT_TILT, PLANT_STRETCH)
+      const ang = rand() * Math.PI * 2
+      const dist = Math.sqrt(rand()) * spread
+      const x = ax + Math.cos(ang) * dist
+      const z = az + Math.sin(ang) * dist
+      if (!onSolidGrass(lawn, x, z) || !lighthousePlantFits(x, z, radius)) continue
+      if (clump.some((p) => Math.hypot(p.x - x, p.z - z) < 1.2) || overlaps(x, z, radius * 0.5, taken)) continue
+      clump.push({ x, z, scale, kind, r: radius })
+    }
+    if (clump.length < 3) continue
+    anchors.push({ x: ax, z: az })
+    placed.push(...clump)
+  }
+  return { placed, lawn }
+}
+
 function tankuRockFits(x, z, radius, nearCrowd) {
   if (x < GROUND.x0 + radius || x > GROUND.x1 - radius || z < GROUND.z0 + radius || z > GROUND.z1 - radius) return false
   if (Math.hypot(x, z) < 8 + radius || nearCrowd(x, z)) return false
   if (nearStartArch(x, z, radius) || nearLighthouse(x, z, radius) || nearBillboard(x, z, radius) || nearVillas(x, z, radius) || nearYacht(x, z, radius)) return false
-  if (nearFoodTruck(x, z, radius) || nearParkedCar(x, z, radius) || nearVillaLane(x, z, radius) || nearPowerLine(x, z, radius) || nearFence(x, z, radius) || nearPaddock(x, z, radius + 1)) return false
+  if (nearFoodTruck(x, z, radius) || nearParkedCar(x, z, radius) || nearTvVan(x, z, radius) || nearVillaLane(x, z, radius) || nearPowerLine(x, z, radius) || nearFence(x, z, radius) || nearPaddock(x, z, radius + 1)) return false
   const bridge = pointAtS(BRIDGE_S)
   if (Math.hypot(x - bridge.x, z - bridge.z) < BRIDGE_CLEAR + radius) return false
   if (roadDistance(x, z) < ROCKLET_BAND[0] + radius) return false
@@ -1112,7 +1317,8 @@ function addInstances(scene, parts, spots, range, tilt, rand, stretch = 0, castS
   const dummy = new THREE.Object3D()
   const meshes = parts.map(({ geometry, material }) => new THREE.InstancedMesh(geometry, material, spots.length))
   spots.forEach((p, j) => {
-    const scale = p.scale ?? range[0] + rand() * (range[1] - range[0])
+    const drawn = p.scale ?? range[0] + rand() * (range[1] - range[0])
+    const scale = p.size ?? drawn
     const face = onFace ? groundFace(p.x, p.z) : null
     const bury = (p.bury ?? 0.04 * scale) + (face ? sink : 0)
     dummy.position.set(p.x, (face ? face.y : terrainHeight(p.x, p.z)) - bury, p.z)
@@ -1122,7 +1328,7 @@ function addInstances(scene, parts, spots, range, tilt, rand, stretch = 0, castS
     } else {
       dummy.rotation.set((rand() - 0.5) * tilt, rand() * Math.PI * 2, (rand() - 0.5) * tilt)
     }
-    const tall = 1 + (rand() - 0.5) * 2 * stretch
+    const tall = 1 + (rand() - 0.5) * 2 * (p.size ? PALM_CLUSTER_STRETCH : stretch)
     dummy.scale.set(scale / Math.sqrt(tall), scale * tall, scale / Math.sqrt(tall))
     dummy.updateMatrix()
     for (const mesh of meshes) mesh.setMatrixAt(j, dummy.matrix)
@@ -1171,6 +1377,7 @@ function boulderPose(p, rand, tall) {
   const tx = p.rx ?? (rand() - 0.5) * BOULDERS.tilt
   const ty = p.ry ?? rand() * Math.PI * 2
   const tz = p.rz ?? (rand() - 0.5) * BOULDERS.tilt
+  if (p.y !== undefined) return { lift, tx, ty, tz, y: p.y }
   const r = p.width / 2
   const ground = Math.min(terrainHeight(p.x, p.z), ...footprint(p.x, p.z, r * 0.8).map((q) => terrainHeight(q.x, q.z)))
   const sink = 0.12 * tall * lift * p.width + Math.sin(Math.max(Math.abs(tx), Math.abs(tz))) * r
@@ -1195,8 +1402,11 @@ function addBoulders(scene, parts, spots, rand) {
   const tint = new THREE.Color()
   const sample = [0, 0, 0]
   const meshes = parts.map(({ geometry, material }) => new THREE.InstancedMesh(geometry, material, spots.length))
-  spots.forEach((p, j) => {
+  let j = 0
+  for (const p of spots) {
+    // Posed even when hidden, so the random stream and every other boulder stay put.
     const pose = boulderPose(p, rand, tall)
+    if (p.hidden) continue
     boulderTint(p, tint, sample)
     dummy.position.set(p.x, pose.y, p.z)
     dummy.rotation.set(pose.tx, pose.ty, pose.tz)
@@ -1206,8 +1416,10 @@ function addBoulders(scene, parts, spots, rand) {
       mesh.setMatrixAt(j, dummy.matrix)
       mesh.setColorAt(j, tint)
     }
-  })
+    j++
+  }
   for (const mesh of meshes) {
+    mesh.count = j
     mesh.computeBoundingSphere()
     mesh.castShadow = true
     mesh.receiveShadow = true
@@ -1226,7 +1438,9 @@ export async function createFlora(scene, crowdSpots = []) {
   // Own seed, so adding rocks leaves the existing palm and cactus layout untouched.
   const rockRand = mulberry32(9137)
   // First-turn roadside rocks use the same Megascans mesh/texture as the open-country ones.
-  const boulders = [...placeBoulders(rockRand, nearCrowd, [...palms, ...cacti]), ...firstTurnRockSpots()]
+  const boulders = [...placeBoulders(rockRand, nearCrowd, [...palms, ...cacti]), ...firstTurnRockSpots(), ...seaRockSpots()]
+  // Hidden rather than dropped: the rocks and plants placed after these keep their layout.
+  for (const b of boulders) b.hidden = Math.hypot(b.x - LIGHTHOUSE.x, b.z - LIGHTHOUSE.z) < LIGHTHOUSE_OPEN
   const rockletRand = mulberry32(5150)
   const rocklets = placeRocklets(rockletRand, nearCrowd, [...palms, ...cacti], boulders)
   const [rock, rockletScene, palmKinds, plantNodes, tankuNodes, ...cactusKinds] = await Promise.all([
@@ -1248,8 +1462,10 @@ export async function createFlora(scene, crowdSpots = []) {
   }
   for (const kind of rockletKinds) addRocklets(scene, kind.parts, kind.spots, rockletRand)
 
-  const byKind = palmKinds.map(() => [])
-  for (const p of palms.slice(0, firstPalms)) byKind[Math.floor(rand() * palmKinds.length)].push(p)
+  const palmHeights = palmKinds.map((parts) => partBounds(parts).height)
+  // The green groves draw from their own stream, so the original palms keep their turn.
+  palms.forEach((p, i) => { p.kind = Math.floor((i < firstPalms ? rand : extraRand)() * palmKinds.length) })
+  for (const grove of groves) sizePalmCluster(grove, foliageEllipse(grove), palmHeights)
   // Bushes and low plants ship in the same pack, so the palm brightness and hue paint them too.
   for (const parts of [...palmKinds, ...plantNodes.map((kind) => kind.parts)]) {
     for (const { material } of parts) {
@@ -1268,11 +1484,8 @@ export async function createFlora(scene, crowdSpots = []) {
       applyWind(material)
     }
   }
-  palmKinds.forEach((parts, i) => addInstances(scene, parts, byKind[i], PALMS.scale, 0, rand, PALM_STRETCH, true, true, PALM_SINK))
-  // The green groves draw from their own stream, so the original palms keep their size and turn.
-  const extraByKind = palmKinds.map(() => [])
-  for (const p of palms.slice(firstPalms)) extraByKind[Math.floor(extraRand() * palmKinds.length)].push(p)
-  palmKinds.forEach((parts, i) => addInstances(scene, parts, extraByKind[i], PALMS.scale, 0, extraRand, PALM_STRETCH, true, true, PALM_SINK))
+  palmKinds.forEach((parts, i) => addInstances(scene, parts, palms.slice(0, firstPalms).filter((p) => p.kind === i), PALMS.scale, 0, rand, PALM_STRETCH, true, true, PALM_SINK))
+  palmKinds.forEach((parts, i) => addInstances(scene, parts, palms.slice(firstPalms).filter((p) => p.kind === i), PALMS.scale, 0, extraRand, PALM_STRETCH, true, true, PALM_SINK))
   const garden = gardenPalms()
   const gardenRand = mulberry32(3301)
   const gardenByKind = palmKinds.map(() => [])
@@ -1314,7 +1527,25 @@ export async function createFlora(scene, crowdSpots = []) {
     taken.concat(plants.map((p) => ({ x: p.x, z: p.z, r: p.r }))),
   )
   const forest = forestPack.placed
-  const roadside = oasis.concat(plants, forest)
+  const scrub = placeCoastScrub(
+    mulberry32(8087),
+    plantNodes,
+    taken.concat(plants, forest).map((p) => ({ x: p.x, z: p.z, r: p.r })),
+  )
+  const roadside = oasis.concat(plants, forest, scrub.placed)
+  const isHidden = (c) => boulders.some((b) => b.hidden && b.x === c.x && b.z === c.z)
+  const islandRand = mulberry32(6607)
+  const islandTaken = taken.filter((c) => !isHidden(c)).concat(plants.concat(forest).map((p) => ({ x: p.x, z: p.z, r: p.r })))
+  const islandPalmRand = mulberry32(2719)
+  const islandPalms = placeLighthousePalms(islandPalmRand, islandTaken)
+  for (const p of islandPalms) {
+    p.kind = Math.floor(islandPalmRand() * palmKinds.length)
+    islandTaken.push({ x: p.x, z: p.z, r: PALM_TRUNK })
+  }
+  // One lawn, so its groves are sized together.
+  sizePalmCluster(islandPalms, { ...LIGHTHOUSE_LAWN, fx: 1, fz: 0, lx: 0, lz: 1 }, palmHeights)
+  palmKinds.forEach((parts, i) => addInstances(scene, parts, islandPalms.filter((p) => p.kind === i), PALMS.scale, 0, islandPalmRand, PALM_STRETCH, true, true, PALM_SINK))
+  const island = placeLighthousePlants(islandRand, plantNodes, islandTaken)
   const gardenPlantRand = mulberry32(8843)
   const gardenPlants = placeGardenPlants(gardenPlantRand, plantNodes)
   const onLot = (lot, p) => Math.abs(p.x - lot.x) <= lot.hx + 1.5 && Math.abs(p.z - lot.z) <= lot.hz + 1.5
@@ -1327,13 +1558,15 @@ export async function createFlora(scene, crowdSpots = []) {
     ...garden.filter((p) => onLot(lot, p)),
     ...gardenPlants.filter((p) => onLot(lot, p)),
   ], true))
-  const green = [...palms, ...garden, ...oasis, ...plants, ...forest, ...gardenPlants]
+  const green = [...palms, ...garden, ...oasis, ...plants, ...forest, ...scrub.placed, ...gardenPlants]
   const lawns = seatOnGrass([
     ...yards,
     ...groves.map((grove) => foliageEllipse([...grove, ...oasis.filter((p) => nearGrove(grove, p))])),
     ...forestPack.patches,
+    ...scrub.patches,
     ...road.clumps.map((clump) => foliageEllipse(clump)),
   ], green)
+  lawns.push(island.lawn)
   setForestPatches(lawns)
   // Rule: green leafy plants and bushes only grow on grass. The patches above try to cover every
   // stem, but the shader keeps grass off sand (outside yards) and pavement, and drops patches past
@@ -1343,5 +1576,6 @@ export async function createFlora(scene, crowdSpots = []) {
   for (const kind of plantNodes) {
     addInstances(scene, kind.parts, roadside.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, plantRand, PLANT_STRETCH, false, true)
     addInstances(scene, kind.parts, gardenPlants.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, gardenPlantRand, GARDEN_PLANT_STRETCH, false, true)
+    addInstances(scene, kind.parts, island.placed.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, islandRand, PLANT_STRETCH, false, true)
   }
 }
