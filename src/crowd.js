@@ -12,6 +12,7 @@ import { BRIDGE_S, JUMP_S, nearestOnTrack, nearPaddock, nearStartArch, nearVilla
 import { paddockCrew } from './paddock.js'
 import { nearPowerLine } from './powerline.js'
 import { outputFor } from './slowmoAudio.js'
+import { aoVeil } from './aoMarks.js'
 import { yachtGuests } from './yacht.js'
 import { BLUE, BLUE_DEEP, CHARCOAL, CREAM, MAGENTA, ORANGE_FADED, RED_FADED, STUCCO, TEAL, TEAL_FADED, YELLOW_FADED } from './palette.js'
 
@@ -934,7 +935,7 @@ function createSplash(scene) {
     const wake = smoothstep(float(0.72), float(0.18), r).mul(float(0.1))
     mat.colorNode = vec3(0.94, 0.98, 1)
     mat.opacityNode = rim.add(wake).mul(alpha).clamp(0, 1)
-    return mat
+    return aoVeil(mat)
   }
 
   function columnMaterial(alpha) {
@@ -949,7 +950,7 @@ function createSplash(scene) {
     const sheet = smoothstep(float(1), float(0.02), x).mul(smoothstep(float(1), float(0.0), y))
     mat.colorNode = vec3(0.95, 0.98, 1)
     mat.opacityNode = sheet.mul(alpha).clamp(0, 1)
-    return mat
+    return aoVeil(mat)
   }
 
   const rings = []
@@ -986,7 +987,7 @@ function createSplash(scene) {
   const dropOffsetAttr = new THREE.InstancedBufferAttribute(dropOff, 3)
   const dropSizeAttr = new THREE.InstancedBufferAttribute(dropSize, 1)
   const dropAlphaAttr = new THREE.InstancedBufferAttribute(dropAlpha, 1)
-  const dropMat = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false })
+  const dropMat = aoVeil(new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false }))
   dropMat.positionNode = instancedDynamicBufferAttribute(dropOffsetAttr)
   dropMat.scaleNode = instancedDynamicBufferAttribute(dropSizeAttr)
   const disc = float(1).sub(smoothstep(float(0.06), float(0.42), uv().sub(0.5).length()))

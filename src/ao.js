@@ -127,8 +127,9 @@ export function createAO(renderer, camera, depthNode, colorNode) {
     return sum.x.div(sum.y.max(0.00001)).clamp(0, 1).pow(u.strength)
   })
 
-  // 1 on a normal surface, 0 on one marked to take no occlusion.
-  const receives = (color) => float(2).sub(color.a).clamp(0, 1)
+  // 1 on a normal surface, 0 on one marked to take no occlusion, between the two behind dust. Cubed,
+  // since lit dust outshines the dark things behind it: they fade from the mix faster than it covers them.
+  const receives = (color) => float(2).sub(color.a).clamp(0, 1).pow(3)
 
   return {
     u,

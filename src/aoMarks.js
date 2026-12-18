@@ -26,15 +26,22 @@ export const aoNoReceive = (material) => mark(material, NO_RECEIVE)
 // Thin things (fences, wires, flags) that a low-resolution pass hits one frame and misses the next.
 export const aoOff = (material) => mark(material, OFF)
 
-// For a blended surface, whose alpha is already its opacity: same colour blend as normal, and the
-// frame's alpha is tripled, which lifts it past NO_RECEIVE however clear the surface is.
-export function aoNoReceiveBlended(material) {
+// Blended surfaces can't write a mark, since their alpha is their opacity. They move the frame's
+// alpha while blending instead; the colour blends as usual.
+function blendAlpha(material, src, dst, constant) {
   material.blending = CustomBlending
   material.blendEquation = material.blendEquationAlpha = AddEquation
   material.blendSrc = SrcAlphaFactor
   material.blendDst = OneMinusSrcAlphaFactor
-  material.blendSrcAlpha = OneFactor
-  material.blendDstAlpha = ConstantAlphaFactor
-  material.blendAlpha = 3
+  material.blendSrcAlpha = src
+  material.blendDstAlpha = dst
+  material.blendAlpha = constant
   return material
 }
+
+// Water: triples the frame's alpha, which lifts it past NO_RECEIVE however clear the surface is.
+export const aoNoReceiveBlended = (material) => blendAlpha(material, OneFactor, ConstantAlphaFactor, 3)
+
+// Dust, smoke and spray: they write no depth, so the occlusion under them belongs to what is behind.
+// Each puff hides as much of it as it hides of the background.
+export const aoVeil = (material) => blendAlpha(material, ConstantAlphaFactor, OneMinusSrcAlphaFactor, NO_RECEIVE)

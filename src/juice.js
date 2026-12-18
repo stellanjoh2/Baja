@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { float, instancedDynamicBufferAttribute, mix, mx_noise_float, smoothstep, uv, vec3 } from 'three/tsl'
 import { GATES, groundColorAt, onPavement, terrainHeight, WATER_LEVEL } from './track.js'
 import { outputFor } from './slowmoAudio.js'
+import { aoVeil } from './aoMarks.js'
 
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
 const POOL = 3000
@@ -86,7 +87,7 @@ export function createJuice(scene) {
   const shadeAttr = new THREE.InstancedBufferAttribute(shades, 1)
   const tintAttr = new THREE.InstancedBufferAttribute(tints, 3)
 
-  const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false })
+  const material = aoVeil(new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false }))
   material.positionNode = instancedDynamicBufferAttribute(offsetAttr)
   material.scaleNode = instancedDynamicBufferAttribute(sizeAttr)
   material.rotationNode = instancedDynamicBufferAttribute(spinAttr)
@@ -259,6 +260,7 @@ export function createJuice(scene) {
     fog: false,
     toneMapped: false,
   })
+  aoVeil(smokeMat)
   smokeMat.positionNode = instancedDynamicBufferAttribute(smokeOffAttr)
   smokeMat.scaleNode = instancedDynamicBufferAttribute(smokeSizeAttr)
   smokeMat.rotationNode = instancedDynamicBufferAttribute(smokeSpinAttr)

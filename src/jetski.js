@@ -6,6 +6,7 @@ import { BRIDGE_S, WATER_LEVEL, pointAtS } from './track.js'
 import { SPOT, YAW } from './yacht.js'
 import { BLUE, CREAM, GREEN, MAGENTA, ORANGE, RED } from './palette.js'
 import { recolor } from './recolor.js'
+import { aoVeil } from './aoMarks.js'
 
 const MODEL_URL = '/models/jetski_red_low_poly_cel_shaded.glb'
 // Unbent bridge frame, same bend as scripts/bridge_blender.py. Along is meters
@@ -229,7 +230,7 @@ function wakeMaterial() {
   const fade = smoothstep(float(1), float(0.02), v)
   mat.colorNode = vec3(0.94, 0.98, 1)
   mat.opacityNode = streaks.mul(0.85).add(body).mul(fade).mul(0.78)
-  return mat
+  return aoVeil(mat)
 }
 
 function wakeGeometry() {
