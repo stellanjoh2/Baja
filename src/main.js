@@ -673,7 +673,7 @@ async function main() {
     scene.environmentRotation.y = THREE.MathUtils.degToRad(s.hdriRotation)
     scene.environmentIntensity = s.hdriBrightness * 0.28
     if (vistas) vistas.rotation.y = THREE.MathUtils.degToRad(s.vistaRotation)
-    grade?.apply(wireframeOn ? { ...s, bloomStrength: 0 } : s)
+    grade?.apply(wireframeOn ? { ...s, bloomStrength: 0, aoStrength: 0 } : s)
     // Diffuse light on flat sunlit ground, matching three's Lambert (albedo / π per light).
     const up = Math.max(Math.sin(THREE.MathUtils.degToRad(s.sunElevation)), 0)
     const sunC = new THREE.Color(s.sunColor)

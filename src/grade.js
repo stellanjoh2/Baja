@@ -1,8 +1,10 @@
 import { ACESFilmicToneMapping, AgXToneMapping, ClampToEdgeWrapping, LinearToneMapping, NeutralToneMapping, NoColorSpace, ReinhardToneMapping, RenderPipeline, SRGBColorSpace, TextureLoader, Vector3 } from 'three/webgpu'
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
+import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js'
 import { motionBlur } from 'three/addons/tsl/display/MotionBlur.js'
-import { convertToTexture, dot, float, int, luminance, mix, pass, renderOutput, screenUV, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { convertToTexture, dot, float, int, luminance, mix, pass, renderOutput, rtt, screenSize, screenUV, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { createAO } from './ao.js'
 
 export const TONE_MAPPINGS = {
   ACES: ACESFilmicToneMapping,
@@ -19,7 +21,10 @@ function rawHex(hex) {
 }
 
 export function createLook(renderer, scene, camera, settings) {
-  const color = pass(scene, camera).getTextureNode('output')
+  const scenePass = pass(scene, camera)
+  const color = scenePass.getTextureNode('output')
+  // Reads the multisampled depth directly, which only the WebGPU backend can do.
+  const ao = renderer.backend.isWebGPUBackend ? createAO(renderer, camera, scenePass.getTextureNode('depth'), color) : null
 
   const u = {
     contrast: uniform(1),
@@ -32,6 +37,10 @@ export function createLook(renderer, scene, camera, settings) {
     aberration: uniform(0),
     aberrationScale: uniform(0.25),
     nitro: uniform(0),
+    tiltStrength: uniform(0),
+    tiltFocus: uniform(0.4),
+    tiltBand: uniform(0.14),
+    tiltFalloff: uniform(0.35),
     lensDirt: uniform(settings.lensDirt ?? 1.6),
     lensDirtView: uniform(0),
   }
@@ -49,29 +58,53 @@ export function createLook(renderer, scene, camera, settings) {
   const dirt = dirtTex.sample(screenUV).rgb
   const hot = smoothstep(float(4), float(12), luminance(glow.rgb))
   const dirtAmount = u.lensDirtView.max(hot).mul(u.lensDirt)
-  const lit = color.add(glow).add(vec4(dirt.mul(dirtAmount), 0))
-  const mid = float(0.18)
-  // Contrast pivots on mid-grey, so deep shade dips below zero; ACES turns negatives teal.
-  let graded = lit.rgb.sub(mid).mul(u.contrast).add(mid).max(0)
-  const luma = dot(graded, vec3(0.2126, 0.7152, 0.0722))
-  graded = mix(vec3(luma), graded, u.saturation)
-  graded = graded.mul(u.tint)
-  // Cool blue pull while nitro burns (matches exhaust flame).
-  graded = graded.mul(mix(vec3(1, 1, 1), vec3(0.78, 0.94, 1.28), u.nitro))
-  const highlights = smoothstep(float(0.45), float(1.5), luma)
-  graded = graded.mul(float(1).sub(highlights.mul(u.rolloff)))
+
+  // Tilt shift: blur by distance from a horizontal focus band, no depth involved. The blur widens
+  // with the mask, so the edge of the band eases out of focus instead of showing a double image.
+  const tiltEdge = float(1).sub(screenUV.y).sub(u.tiltFocus).abs().sub(u.tiltBand).div(u.tiltFalloff)
+  const tiltMask = smoothstep(float(0), float(1), tiltEdge)
+  // Half-resolution passes; scaled by height so a photo at a higher resolution blurs the same.
+  const tiltRadius = tiltMask.mul(u.tiltStrength).mul(screenSize.y.div(540))
+  // The shaded frame is copied at half size for the blur, which runs at half size anyway.
+  const tilted = (base) => mix(
+    base,
+    base === color
+      ? gaussianBlur(color, tiltRadius, 4, { resolutionScale: 0.5 })
+      : gaussianBlur(rtt(ao.shade(color), null, null, { resolutionScale: 0.5, depthBuffer: false }), tiltRadius, 4),
+    smoothstep(float(0), float(0.25), tiltMask.mul(u.tiltStrength)),
+  )
+
+  function grade(base) {
+    const lit = base.add(glow).add(vec4(dirt.mul(dirtAmount), 0))
+    const mid = float(0.18)
+    // Contrast pivots on mid-grey, so deep shade dips below zero; ACES turns negatives teal.
+    let graded = lit.rgb.sub(mid).mul(u.contrast).add(mid).max(0)
+    const luma = dot(graded, vec3(0.2126, 0.7152, 0.0722))
+    graded = mix(vec3(luma), graded, u.saturation)
+    graded = graded.mul(u.tint)
+    // Cool blue pull while nitro burns (matches exhaust flame).
+    graded = graded.mul(mix(vec3(1, 1, 1), vec3(0.78, 0.94, 1.28), u.nitro))
+    const highlights = smoothstep(float(0.45), float(1.5), luma)
+    graded = graded.mul(float(1).sub(highlights.mul(u.rolloff)))
+    // The scene's alpha carries ambient occlusion marks (aoMarks.js), not opacity.
+    return vec4(graded, 1)
+  }
 
   const pipeline = new RenderPipeline(renderer)
   pipeline.outputColorTransform = false
   // Aberration is only in the chain while it does something: it copies the frame to a texture and
   // runs another full-screen pass, and at zero strength it still ran every frame. The nitro blur
   // stays in permanently: swapping it out when nitro ended shifted the frame darker.
-  const want = { toneMapping: null, aberration: false }
+  // Tilt shift is left out the same way at zero strength, so its blur passes cost nothing when off.
+  const want = { toneMapping: null, aberration: false, tiltShift: false, ao: false, aoView: false }
   const variants = new Map()
   let current = null
 
-  function chain({ toneMapping: name, aberration }) {
-    const mapped = renderOutput(vec4(graded, lit.a), TONE_MAPPINGS[name] ?? ACESFilmicToneMapping, SRGBColorSpace)
+  function chain({ toneMapping: name, aberration, tiltShift, ao: shaded, aoView }) {
+    if (aoView && ao) return ao.view()
+    let base = shaded ? ao.shade(color) : color
+    if (tiltShift) base = tilted(base)
+    const mapped = renderOutput(grade(base), TONE_MAPPINGS[name] ?? ACESFilmicToneMapping, SRGBColorSpace)
     const edge = smoothstep(u.vignetteInner, u.vignetteOuter, uv().sub(0.5).length())
     let out = vec4(mapped.rgb.mul(float(1).sub(edge.mul(u.vignette))), mapped.a)
     // Radial screen-space streaks from center — fake velocity, no MRT needed.
@@ -81,7 +114,7 @@ export function createLook(renderer, scene, camera, settings) {
   }
 
   function select() {
-    const key = `${want.toneMapping}|${want.aberration}`
+    const key = `${want.toneMapping}|${want.aberration}|${want.tiltShift}|${want.ao}|${want.aoView}`
     if (key === current) return
     current = key
     if (!variants.has(key)) variants.set(key, chain(want))
@@ -92,6 +125,13 @@ export function createLook(renderer, scene, camera, settings) {
   function apply(s) {
     want.toneMapping = s.toneMapping
     want.aberration = s.aberration > 0
+    want.tiltShift = s.tiltStrength > 0
+    want.ao = !!ao && s.aoStrength > 0
+    if (ao) {
+      ao.u.strength.value = s.aoStrength
+      ao.u.radius.value = s.aoRadius
+      ao.u.sunlit.value = s.aoSunlit
+    }
     select()
     glow.strength.value = s.bloomStrength
     glow.radius.value = s.bloomRadius
@@ -108,6 +148,10 @@ export function createLook(renderer, scene, camera, settings) {
     u.aberration.value = s.aberration
     u.aberrationScale.value = s.aberrationScale
     u.lensDirt.value = s.lensDirt
+    u.tiltStrength.value = s.tiltStrength
+    u.tiltFocus.value = s.tiltFocus
+    u.tiltBand.value = s.tiltBand
+    u.tiltFalloff.value = s.tiltFalloff
   }
 
   apply(settings)
@@ -136,6 +180,7 @@ export function createLook(renderer, scene, camera, settings) {
       pipeline.needsUpdate = true
     },
     render() {
+      ao?.update()
       pipeline.render()
     },
   }

@@ -24,6 +24,7 @@ import {
   TRACK_LENGTH,
   WATER_LEVEL,
 } from './track.js'
+import { aoNoReceive } from './aoMarks.js'
 import { nearFoodTruck } from './foodTruck.js'
 import { nearParkedCar } from './parkedCars.js'
 import { nearTvVan } from './tvVan.js'
@@ -1482,6 +1483,7 @@ export async function createFlora(scene, crowdSpots = []) {
       if (foliageMaterials.has(material)) continue
       foliageMaterials.add(material)
       applyWind(material)
+      aoNoReceive(material)
     }
   }
   palmKinds.forEach((parts, i) => addInstances(scene, parts, palms.slice(0, firstPalms).filter((p) => p.kind === i), PALMS.scale, 0, rand, PALM_STRETCH, true, true, PALM_SINK))

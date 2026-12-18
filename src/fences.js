@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { pointAtS, terrainHeight } from './track.js'
 import { PROP_GROUPS } from './vehicle.js'
+import { aoOff } from './aoMarks.js'
 
 // Wooden farm fences around the center chicane's mesa (the farm zone), from
 // fence_kit.glb (scripts/fence_blender.py). Same wood as the harbor docks.
@@ -213,7 +214,9 @@ export function addFences(world, scene, RAPIER) {
   return new GLTFLoader().loadAsync(URL).then((gltf) => {
     const byName = {}
     gltf.scene.traverse((o) => {
-      if (o.isMesh) byName[o.name] = o
+      if (!o.isMesh) return
+      byName[o.name] = o
+      if (!o.material.outputNode) aoOff(o.material)
     })
     const kinds = new Set([...posts.map((p) => p.kind), ...sections.map((s) => s.kind)])
     for (const kind of kinds) {

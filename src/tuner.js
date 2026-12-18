@@ -37,6 +37,11 @@ const SECTIONS = [
     ['groundColor', 'Ground color'],
     ['hemiIntensity', 'Intensity', 0, 4, 0.05],
   ]],
+  ['Ambient occlusion', [
+    ['aoStrength', 'Strength (0 is off)', 0, 4, 0.05],
+    ['aoRadius', 'Radius (m)', 0.1, 4, 0.05],
+    ['aoSunlit', 'In sunlight', 0, 1, 0.01],
+  ]],
   ['Atmosphere', [
     ['background', 'Sky'],
     ['fogColor', 'Fog color'],
@@ -62,6 +67,13 @@ const SECTIONS = [
     ['aberration', 'Chromatic aberration', 0, 1, 0.01],
     ['aberrationScale', 'Aberration scale', 0, 2, 0.01],
     ['lensDirt', 'Dirt strength', 0, 4, 0.01],
+  ]],
+  // Focus height runs from 0 at the bottom of the screen to 1 at the top.
+  ['Tilt shift', [
+    ['tiltStrength', 'Blur (0 is off)', 0, 2, 0.01],
+    ['tiltFocus', 'Focus height', 0, 1, 0.01],
+    ['tiltBand', 'Sharp band', 0, 0.5, 0.01],
+    ['tiltFalloff', 'Falloff', 0.02, 1, 0.01],
   ]],
   ['Cars', [
     ['carBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],

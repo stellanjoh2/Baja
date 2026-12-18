@@ -44,6 +44,7 @@ import {
   mix,
   viewportDepthTexture,
 } from 'three/tsl'
+import { aoNoReceiveBlended } from './aoMarks.js'
 
 // Sin-free value noise (Memeworld's noiseGlsl): sin hashes break on ANGLE Metal.
 const hash21 = Fn(([q]) => {
@@ -171,6 +172,7 @@ export class WaterMesh extends Mesh {
     material.fog = options.fog === true
     // After the opaque land, before sprites. Depth writes stay off so the bank shows through.
     material.transparent = true
+    aoNoReceiveBlended(material)
     material.depthWrite = false
     this.renderOrder = -1
 

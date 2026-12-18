@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { LOTS, PATH_W, STREET } from './neighbourhood.js'
 import { pastReach, pointAtS, terrainHeight, TRACK_LENGTH } from './track.js'
+import { aoOff } from './aoMarks.js'
 
 // scripts/power_line_blender.py. Pole base at the origin, crossarm on local X,
 // one conductor mesh running local +Z with the sag in -Y.
@@ -250,6 +251,7 @@ export async function createPowerLine(scene) {
   const plain = gltf.scene.getObjectByName('Pole')
   const feed = gltf.scene.getObjectByName('PoleFeed')
   const wire = gltf.scene.getObjectByName('Wire')
+  wire.traverse((o) => { if (o.isMesh) aoOff(o.material) })
   dress(plain)
   dress(feed)
 

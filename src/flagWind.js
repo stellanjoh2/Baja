@@ -1,6 +1,7 @@
 // Shared hoist-to-fly wind. Cloth is a flat grid in local XY; the ripple grows away from the pole.
 import * as THREE from 'three/webgpu'
 import { Fn, positionLocal, normalLocal, uniform, vec3, float, sin, cos, cross } from 'three/tsl'
+import { aoOff } from './aoMarks.js'
 
 const phase = uniform(0)
 
@@ -40,7 +41,7 @@ export function flagClothMaterial(src, x0, width, zSign = 1) {
     normalLocal.assign(cross(dx, dy).normalize())
     return c
   })()
-  return material
+  return aoOff(material)
 }
 
 // One midpoint split. Feather sails ship with 7 verts across the fly, which kinks the ripple.

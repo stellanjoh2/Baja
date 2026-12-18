@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { pointAtS, pointAtT, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { RED, YELLOW } from './palette.js'
+import { aoOff } from './aoMarks.js'
 
 // People stand about 1.55–1.9 m (the character is 1.59 m, scaled by ~1.08).
 // A crowd-control barrier is 1.1 m to the top rail, so heads and shoulders stay above it.
@@ -113,19 +114,19 @@ export function barrierSpots() {
 }
 
 function steelMaterial() {
-  return new THREE.MeshStandardMaterial({
+  return aoOff(new THREE.MeshStandardMaterial({
     color: 0xb7bec6,
     metalness: 0.84,
     roughness: 0.4,
-  })
+  }))
 }
 
 function tapeMaterial(color) {
-  return new THREE.MeshStandardMaterial({
+  return aoOff(new THREE.MeshStandardMaterial({
     color,
     metalness: 0.04,
     roughness: 0.52,
-  })
+  }))
 }
 
 // The rail alone is a 12 cm knife edge, and the lip under the finish tips it
