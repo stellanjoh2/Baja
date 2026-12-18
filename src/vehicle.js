@@ -6,47 +6,56 @@ import RAPIER from '@dimforge/rapier3d-compat'
 const MASS = 2720
 const GRAVITY = 9.81
 const REST = 0.34
-// Ground articulation off the pedals. The fender itself is 0.32 m above the tire.
+// Travel either side of ride height that the HUD bars and shocks are scaled to.
 const TRAVEL = 0.18
+// How far a tire may reach down, and how far it may rise into the body.
+const DROOP = 0.3
+const SQUEEZE = 0.29
+// The same rise limit for a turned front tire, one entry per 0.05 rad of steer. A turned
+// tire meets the body behind the arch long before the fender. Measured on the truck mesh by
+// scripts/clearance.mjs with 1.5 cm to spare; vehicle.test.mjs checks it against the mesh.
+const STEER_STEP = 0.05
+const STEER_ROOM = [0.29, 0.29, 0.29, 0.29, 0.29, 0.28, 0.265, 0.245, 0.2, 0.15, 0.118, 0.096, 0.08, 0.07, 0.061, 0.054]
+function tireRoom(steer) {
+  const at = Math.min(Math.abs(steer) / STEER_STEP, STEER_ROOM.length - 1.001)
+  const i = Math.floor(at)
+  return STEER_ROOM[i] + (STEER_ROOM[i + 1] - STEER_ROOM[i]) * (at - i)
+}
 // In the air the wheel returns here, just off ride height, instead of hanging
 // at full travel. Accel and brake pitch stay on the ground.
 const AIR_HANG = 0.04
 const AIR_RETURN = 12
+// How fast (m/s) a front tire gets its full reach back once it lands from a boost lift.
+const DROOP_RETURN = 0.4
 const STATIC = (MASS * GRAVITY) / 4
 const SPRING = 32000
 // Extra spring on the average of all four wheels, so the nose can still pitch
 // while the body stays at ride height.
 const HEAVE = 30000
-// Share of the pitch spring given back, so throttle squat and brake dive
-// settle a little deeper. A hard stop already uses most of the travel, so this
-// stays small: on a hard stop the front tire stays about a centimetre and a half short of the fender.
+// Share of the pitch spring given back, so throttle squat and brake dive settle deeper.
 const PITCH_GIVE = 0.1
+// Share of the roll spring given back, so a held corner lays the body well over.
+const ROLL_GIVE = 0.6
 // Extra give while the driver is on the pedals, so a hard stop digs the nose in
 // and a launch lifts it. It eases in and out with the pedal, and bumps and
 // landings off the pedals keep the stiffer spring.
 const DIVE_GIVE = 0.65
-const SQUAT_GIVE = 0.6
+const SQUAT_GIVE = 0.82
 const GIVE_RATE = 8
-// Extra reach downward on the pedals, so the light end keeps its tires on the
-// ground. Down is away from the fender, so it cannot clip.
-const DROOP = 0.14
-// Extra squash on the pedals for the loaded end. Stops 5 cm short of the fender.
-const SQUEEZE = 0.09
-// Newtons per wheel under full braking. Lets the tail come up instead of the
-// whole body sinking onto the front stops, which is what limits the dive.
-const DIVE_LIFT = 5000
+// Speed (m/s) below which the brake dive eases off, so the nose is already coming up at the stop.
 const DIVE_EASE = 9
 const PRELOAD = STATIC
 const BUMP = 272000
-// Soft anti-roll. A held corner lays the whole body over about two and a half
-// degrees more than the stiff bars did. The front bar stays stiffer than the rear.
+// Soft anti-roll. The front bar stays stiffer than the rear.
 const ARB_FRONT = 2400
 const ARB_REAR = 1600
-// Past this compression, the deeper wheel on an axle firms up. A brake taken
-// while the body is already leaned stops short of the fender; a plain corner
-// never reaches it.
-const LEAN_KNEE = 0.15
-const LEAN_KNEE_RATE = 200000
+// The last stretch before the rise limit firms up, so a deep lean or dive eases onto the stop.
+const STOP_LEAD = 0.07
+const STOP_RATE = 110000
+const STOP_RETURN = 0.2
+// Springs push along the body, so a squat pushed the truck back and a lean pushed it out of
+// the corner. This share of that tilt is taken out again, so the sway costs no pace.
+const PUSH_UPRIGHT = 0.5
 const POWER = 224000
 const MAX_AXLE = 10240
 // Low gear while the truck is slow: more axle torque, and enough extra rear
@@ -61,7 +70,7 @@ const LOW_GRIP = 0.38
 const REVERSE = 0.85
 // Brake torque per wheel. The last of the pedal adds enough to stop all four
 // wheels dead at any load; lighter braking keeps them turning. The AI drives
-// with input.steady, which skips the lock-up and the extra dive and squat: its
+// with input.steady, which skips the lock-up and the extra dive, squat and roll: its
 // corner speeds are planned for rolling tires, and it ran off the road without it.
 const BRAKE_F = 4240
 const BRAKE_R = 2400
@@ -105,12 +114,12 @@ const DAMPER_RATE = 3
 // fast enough to be a landing or a whoop. The nose can rise on throttle and
 // dive on the brakes, then settle, without pogoing off bumps.
 const BUMP_LOW = 1050
-const BUMP_HIGH = 8000
+const BUMP_HIGH = 3500
 const REBOUND_LOW = 1500
-const REBOUND_HIGH = 11200
+const REBOUND_HIGH = 8000
 const DAMPER_KNEE = 0.55
-// A little extra pitch damping so a bump nods the truck instead of launching the tail.
-const PITCH_DAMP = 1600
+// Pitch damping. The springs are soft enough that without it a hard stop hits the stop and bounces.
+const PITCH_DAMP = 12000
 // Drift: handbrake or trail braking into a turn unloads the rear and lets it step out.
 // Throttle with steering holds the slide; past MAX_BETA the rear grips again.
 const DRIFT_REAR_GRIP = 0.55
@@ -128,24 +137,27 @@ const CARVE_HIGH = 22
 const PULL_RISE = 5
 const PULL_FALL = 18
 // Nitro pushes through the center of mass, so the surge itself does not pitch.
-// The rear tires still twist the chassis. That reaction grows for the whole burn
-// and fades once the nose is a few degrees up, so the front tires only just
-// clear the ground. It only works with the rear wheels down, so a jump cannot
-// be steered or wheelied in the air.
+// The rear tires twist the chassis instead: as the burn hits, the nose rears up, the
+// front tires clear the ground for about half a second, and the truck drops back
+// onto them while the burn goes on. It only works with the rear wheels down, so a
+// jump cannot be steered or wheelied in the air.
 const NITRO_FORCE = 10500
 const NITRO_POWER = 0.6
-const NITRO_RISE = 1.6
-const NITRO_FALL = 3.4
-// Extra moment is gone by about 10°. It stays on through bumps; only a fast
-// pop is trimmed, so a boost on the track still lifts the nose.
-const NITRO_NOSE = 0.18
-const NITRO_NOSE_FADE = 0.07
-const NITRO_LIFT_DAMP = 70000
+const LIFT_RISE = 0.1
+const LIFT_HOLD = 0.5
+const LIFT_FADE = 0.3
+// Seconds off the boost before the next burn kicks again, so tapping it cannot hold a wheelie.
+const LIFT_REARM = 0.7
+// Kick as a multiple of what holds the front axle up, and the nose angle where it lets go.
+const LIFT_KICK = 1.5
+const LIFT_NOSE = 0.206
+const LIFT_NOSE_FADE = 0.08
+const LIFT_DAMP = 9000
 // The front tires are the steering. With both of them off the ground, yaw
 // dies quickly and the burn holds a straight line.
 const NITRO_STRAIGHT = 42000
 
-export const SUSPENSION = { restLength: REST, maxTravel: TRAVEL, maxDroop: TRAVEL + DROOP, maxSqueeze: TRAVEL + SQUEEZE }
+export const SUSPENSION = { restLength: REST, maxTravel: TRAVEL, maxDroop: DROOP, maxSqueeze: SQUEEZE, tireRoom }
 
 // Both front wheels share one angle. A light truck's mechanical stop is about
 // 42°. It stays available at hairpin speeds, which is what tightens a slow
@@ -316,6 +328,7 @@ export function createVehicle(world, body, corners) {
   const wheels = spec.map((wheel) => ({
     ...wheel,
     length: REST,
+    droop: DROOP,
     rotation: 0,
     omega: 0,
     fx: 0,
@@ -341,9 +354,10 @@ export function createVehicle(world, body, corners) {
   let airTime = 0
   let plant = 0
   let massScale = 1
-  let nitroRise = 0
+  let burn = 0
+  let rest = LIFT_REARM
+  let lift = 0
   let pedalGive = 0
-  let diveLift = 0
 
   function setMassScale(scale) {
     if (scale === massScale) return
@@ -362,12 +376,14 @@ export function createVehicle(world, body, corners) {
     grounded = 0
     airTime = 0
     plant = 0
-    nitroRise = 0
+    burn = 0
+    rest = LIFT_REARM
+    lift = 0
     pedalGive = 0
-    diveLift = 0
     setMassScale(1)
     for (const wheel of wheels) {
       wheel.length = REST
+      wheel.droop = DROOP
       wheel.rotation = 0
       wheel.omega = 0
       wheel.fx = 0
@@ -431,11 +447,18 @@ export function createVehicle(world, body, corners) {
     const steerRate = 1.4 + 1.8 * crawl + drift * 1.8
     steerAngle += clamp(steerTarget - steerAngle, -steerRate * dt, steerRate * dt)
 
-    const reach = Math.min(1, pedalGive / Math.min(DIVE_GIVE, SQUAT_GIVE))
-    const droop = TRAVEL + DROOP * reach
-    const squeeze = TRAVEL + SQUEEZE * reach
-    const maxToi = REST + TRAVEL + wheels[0].radius + DROOP + 0.15
+    const rise = tireRoom(steerAngle)
+    const maxToi = REST + DROOP + wheels[0].radius + 0.15
     for (const wheel of wheels) {
+      const limit = wheel.front ? rise : SQUEEZE
+      // A boost lifts the front off the ground, so the tires must not chase it all the way down.
+      // It keeps that shorter reach until it touches down. Giving it back in the air tucked
+      // the tires up and then snapped them 20 cm to the ground in one frame.
+      const rearPlanted = wheels[2].grounded || wheels[3].grounded
+      if (wheel.front && lift > 0.05) wheel.droop = TRAVEL
+      else if (wheel.grounded) wheel.droop = Math.min(DROOP, wheel.droop + DROOP_RETURN * dt)
+      else if (!rearPlanted) wheel.droop = DROOP
+      const droop = wheel.droop
       const origin = add(pos, rotate(q, { x: wheel.x, y: wheel.y + REST, z: wheel.z }))
       const hit = world.castRayAndGetNormal(
         new RAPIER.Ray(origin, down),
@@ -446,7 +469,7 @@ export function createVehicle(world, body, corners) {
         undefined,
         body,
       )
-      const raw = hit ? hit.timeOfImpact - wheel.radius : REST + TRAVEL + 1
+      const raw = hit ? hit.timeOfImpact - wheel.radius : REST + DROOP + 1
       let ny = hit ? hit.normal.y : 0
       let nx = hit ? hit.normal.x : 0
       let nz = hit ? hit.normal.z : 0
@@ -460,10 +483,10 @@ export function createVehicle(world, body, corners) {
       if (!planted) {
         // A boost with the nose up leaves the front tires reached down, so the
         // gap stays a few centimetres. A real jump still tucks them up.
-        const rearPlanted = wheels[2].grounded || wheels[3].grounded
-        const reaching = wheel.front && nitroRise > 0.08 && rearPlanted
+        const reaching = wheel.front && droop < DROOP && rearPlanted
         const hang = REST + (reaching ? TRAVEL : AIR_HANG)
         wheel.length += (hang - wheel.length) * (1 - Math.exp(-dt * AIR_RETURN))
+        wheel.length = Math.max(wheel.length, REST - limit)
         wheel.susp = 0
         wheel.slip = 0
         wheel.fx = 0
@@ -471,15 +494,25 @@ export function createVehicle(world, body, corners) {
         continue
       }
       const hardpointVel = body.velocityAtPoint(origin)
-      const closing = hardpointVel.x * down.x + hardpointVel.y * down.y + hardpointVel.z * down.z
+      // Speed toward the ground, not along the strut. With the body pitched or leaned, the
+      // strut also sees the truck's own road speed, and the damper carried the body on it.
+      const closing = -(hardpointVel.x * nx + hardpointVel.y * ny + hardpointVel.z * nz) / Math.max(up.x * nx + up.y * ny + up.z * nz, 0.3)
       // Damper uses the hardpoint's current speed. A one-frame length difference
       // lags the spring and pumps energy into pitch.
       const rate = clamp(closing, -DAMPER_RATE, DAMPER_RATE)
-      wheel.length = clamp(raw, REST - squeeze, REST + droop)
+      wheel.length = clamp(raw, REST - limit, REST + droop)
       const compression = REST - Math.min(raw, REST + droop)
       let susp = PRELOAD + SPRING * compression
       susp += damperForce(rate)
-      if (raw < REST - squeeze) susp += (REST - squeeze - raw) * BUMP
+      const deep = REST - raw - (limit - STOP_LEAD)
+      if (deep > 0) {
+        // A turned front tire has little room. Its stop is softer, or a landing on full lock
+        // would throw the nose up.
+        const firm = 0.3 + 0.7 * (limit / SQUEEZE)
+        const stop = firm * ((Math.min(deep, STOP_LEAD) ** 2 / STOP_LEAD) * STOP_RATE + Math.max(deep - STOP_LEAD, 0) * BUMP)
+        // Rubber gives back less than it takes, so a hard hit does not throw the truck back up.
+        susp += rate < 0 ? stop * STOP_RETURN : stop
+      }
       wheel.susp = susp
       const nlen = Math.hypot(nx, ny, nz) || 1
       wheel.nx = wheel.nx * 0.35 + (nx / nlen) * 0.65
@@ -497,10 +530,10 @@ export function createVehicle(world, body, corners) {
 
     couple(wheels[0], wheels[1], ARB_FRONT)
     couple(wheels[2], wheels[3], ARB_REAR)
-    // The knee moves down with the extra pedal travel, or it would hold the nose up on a straight stop.
-    const knee = LEAN_KNEE + SQUEEZE * reach
-    leanStop(wheels[0], wheels[1], knee)
-    leanStop(wheels[2], wheels[3], knee)
+    if (!input.steady) {
+      giveRoll(wheels[0], wheels[1])
+      giveRoll(wheels[2], wheels[3])
+    }
     let heaveSum = 0
     let heaveN = 0
     let frontSum = 0
@@ -526,12 +559,10 @@ export function createVehicle(world, body, corners) {
     }
     // Eases off over the last few m/s, so the tail is already coming down at the stop.
     const onBrakes = speed > 1.35 && throttleIn < 0.2 ? brakeIn * clamp(speed / DIVE_EASE, 0, 1) : 0
-    const onPower = brakeIn < 0.05 && nitro === 0 ? throttleIn : 0
+    const onPower = brakeIn < 0.05 ? throttleIn : 0
     const calm = plant > 0 || input.steady
     const giveTarget = calm ? 0 : Math.max(DIVE_GIVE * onBrakes, SQUAT_GIVE * onPower)
     pedalGive += (giveTarget - pedalGive) * (1 - Math.exp(-dt * GIVE_RATE))
-    diveLift += ((calm ? 0 : DIVE_LIFT * onBrakes) - diveLift) * (1 - Math.exp(-dt * GIVE_RATE))
-    if (frontN > 0 && rearN > 0) for (const wheel of wheels) if (wheel.grounded) wheel.susp += diveLift
     // Bleed the front-to-rear split only. Heave and roll are unchanged, and the
     // tire still stops short of the body.
     if (frontN > 0 && rearN > 0) {
@@ -596,6 +627,11 @@ export function createVehicle(world, body, corners) {
       !crawlBrake
 
     const lockTorque = input.steady ? 0 : BRAKE_LOCK * clamp((brakeIn - LOCK_PEDAL) / (1 - LOCK_PEDAL), 0, 1)
+    let push = up
+    if (!input.steady && heaveN === 4) {
+      const flat = norm(wheels.reduce((sum, wheel) => add(sum, { x: wheel.nx, y: wheel.ny, z: wheel.nz }), { x: 0, y: 0, z: 0 }))
+      push = norm(add(scale(up, 1 - PUSH_UPRIGHT), scale(flat, PUSH_UPRIGHT)))
+    }
     grounded = 0
     for (let i = 0; i < wheels.length; i++) {
       const wheel = wheels[i]
@@ -721,9 +757,9 @@ export function createVehicle(world, body, corners) {
 
       body.addForceAtPoint(
         {
-          x: up.x * wheel.susp + wheelFwd.x * wheel.fx + wheelLeft.x * wheel.fy,
-          y: up.y * wheel.susp + wheelFwd.y * wheel.fx + wheelLeft.y * wheel.fy,
-          z: up.z * wheel.susp + wheelFwd.z * wheel.fx + wheelLeft.z * wheel.fy,
+          x: push.x * wheel.susp + wheelFwd.x * wheel.fx + wheelLeft.x * wheel.fy,
+          y: push.y * wheel.susp + wheelFwd.y * wheel.fx + wheelLeft.y * wheel.fy,
+          z: push.z * wheel.susp + wheelFwd.z * wheel.fx + wheelLeft.z * wheel.fy,
         },
         { x: wheel.cx, y: wheel.cy, z: wheel.cz },
         true,
@@ -754,17 +790,28 @@ export function createVehicle(world, body, corners) {
       const yawRate = av.x * up.x + av.y * up.y + av.z * up.z
       body.addTorque(scale(up, -yawRate * NITRO_STRAIGHT), true)
     }
-    if (nitro > 0 && rearDown > 0) nitroRise = Math.min(1, nitroRise + dt * NITRO_RISE * Math.min(nitro, 1))
-    else nitroRise = Math.max(0, nitroRise - dt * NITRO_FALL)
-    if (nitroRise > 0.001 && rearDown > 0) {
-      const nose = Math.max(0, fwd.y)
-      const room = clamp((NITRO_NOSE - nose) / NITRO_NOSE_FADE, 0, 1)
+    if (nitro > 0) {
+      if (rest >= LIFT_REARM && rearDown > 0) burn = 0
+      rest = 0
+    } else rest += dt
+    // Runs between taps too, so only holding the boost gets the full lift.
+    burn += dt
+    // Full lock halves the kick, since the front tires cannot steer while they are up.
+    const kick = nitro > 0
+      ? clamp(burn / LIFT_RISE, 0, 1) * clamp((LIFT_HOLD + LIFT_FADE - burn) / LIFT_FADE, 0, 1) * (1 - 0.5 * Math.abs(steerIn))
+      : 0
+    lift = Math.max(kick, lift - dt / LIFT_FADE)
+    if (lift > 0 && rearDown === 2) {
+      const nx = (wheels[2].nx + wheels[3].nx) / 2
+      const ny = (wheels[2].ny + wheels[3].ny) / 2
+      const nz = (wheels[2].nz + wheels[3].nz) / 2
+      // Nose angle against the ground under the truck, so it lifts the same on a climb.
+      const nose = fwd.x * nx + fwd.y * ny + fwd.z * nz
+      const room = clamp((LIFT_NOSE - nose) / LIFT_NOSE_FADE, 0, 1)
       const hold = MASS * GRAVITY * (COM.z - wheels[2].z)
       const av = body.angvel()
       const pitchRate = av.x * left.x + av.y * left.y + av.z * left.z
-      let moment = hold * nitroRise * room + pitchRate * NITRO_LIFT_DAMP
-      moment = clamp(moment, 0, hold * 1.15) * (rearDown / 2)
-      if (moment > 0) body.addTorque(scale(left, -moment), true)
+      body.addTorque(scale(left, -hold * LIFT_KICK * kick * room - pitchRate * LIFT_DAMP * lift), true)
     }
 
     // Weight only while the wheels are on the ground. A bounce mid-landing
@@ -868,15 +915,11 @@ function couple(left, right, rate) {
   right.susp -= rate * diff
 }
 
-function leanStop(left, right, knee) {
+function giveRoll(left, right) {
   if (!left.grounded || !right.grounded) return
-  const cl = REST - left.length
-  const cr = REST - right.length
-  const deep = Math.max(cl, cr)
-  if (deep <= knee || cl === cr) return
-  const extra = (deep - knee) * LEAN_KNEE_RATE
-  if (cl > cr) left.susp += extra
-  else right.susp += extra
+  const bleed = (ROLL_GIVE * SPRING * (right.length - left.length)) / 2
+  left.susp -= bleed
+  right.susp += bleed
 }
 
 // Steer angle for one front wheel so both roll around the same point.

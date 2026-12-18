@@ -1154,8 +1154,9 @@ export async function createCrowd(scene) {
   const clusters = []
   const grid = new Map()
   const flying = new Set()
-  // Thrown by the first truck (the player), until they land.
-  const thrown = new Set()
+  // Everyone thrown and not yet landed, with the index of the truck that threw them.
+  const thrown = new Map()
+  const struck = []
   const truckCenter = new THREE.Vector3()
   const truckInv = new THREE.Quaternion()
   const local = new THREE.Vector3()
@@ -1573,11 +1574,12 @@ export async function createCrowd(scene) {
       cheer.resume()
     },
     // Truck box against each bystander's box; anyone inside gets thrown.
-    // Returns how many the first truck threw this step.
+    // Returns how many each truck threw this step, in the order given.
     hit(trucks) {
       bodies = trucks
-      let struck = 0
-      for (const truck of trucks) {
+      for (let i = 0; i < trucks.length; i++) {
+        const truck = trucks[i]
+        struck[i] = 0
         const t = truck.translation()
         const r = truck.rotation()
         truckInv.set(r.x, r.y, r.z, r.w)
@@ -1601,21 +1603,20 @@ export async function createCrowd(scene) {
               launch(person, truckCenter, v, truck)
               cheer.ouch(person.x, person.z)
               cheer.thump(person.x, person.z)
-              if (truck === trucks[0]) {
-                thrown.add(person)
-                struck++
-              }
+              thrown.set(person, i)
+              struck[i]++
             }
           }
         }
       }
       return struck
     },
-    // Middle and spread of everyone the player has sent flying, for the crash camera.
-    thrownFocus(out) {
+    // Middle and spread of everyone one truck has sent flying, for the crash camera.
+    thrownFocus(out, who) {
       out.n = 0
       out.x = out.y = out.z = out.r = 0
-      for (const p of thrown) {
+      for (const [p, by] of thrown) {
+        if (by !== who) continue
         out.x += p.px
         out.y += p.py + HIP * p.scale
         out.z += p.pz
@@ -1625,7 +1626,7 @@ export async function createCrowd(scene) {
       out.x /= out.n
       out.y /= out.n
       out.z /= out.n
-      for (const p of thrown) out.r = Math.max(out.r, Math.hypot(p.px - out.x, p.pz - out.z))
+      for (const [p, by] of thrown) if (by === who) out.r = Math.max(out.r, Math.hypot(p.px - out.x, p.pz - out.z))
       return out
     },
     update(dt, x = 0, z = 0, silent = false) {

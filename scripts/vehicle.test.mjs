@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat'
+import { buildClearance, loadTruck, roomAt } from './clearance.mjs'
 import { SUSPENSION, configureChassis, createVehicle } from '../src/vehicle.js'
 
 const DT = 1 / 60
@@ -13,6 +14,24 @@ await RAPIER.init()
 
 const failures = []
 let lastRotation = []
+
+// The rise limits in vehicle.js against the real truck mesh, between table entries too.
+{
+  const clearance = buildClearance(await loadTruck())
+  const tight = []
+  const check = (corner, steer, allowed) => {
+    const room = roomAt(clearance, corner, steer, 0.005)
+    if (allowed > room) tight.push(`${corner} at steer ${steer.toFixed(3)} may rise ${allowed.toFixed(3)} but has ${room.toFixed(3)}`)
+  }
+  for (const corner of ['RL', 'RR']) check(corner, 0, SUSPENSION.maxSqueeze)
+  for (let steer = -0.75; steer <= 0.751; steer += 0.025) {
+    for (const corner of ['FL', 'FR']) check(corner, steer, SUSPENSION.tireRoom(steer))
+  }
+  if (tight.length) {
+    console.error(`body clears the tires FAILED: ${tight.join('; ')}`)
+    failures.push('body clears the tires')
+  } else console.log('body clears the tires: at every steer angle')
+}
 
 await scenario('settles', () => 0, (t) => input(), (s) => {
   expect(s.end.up > 0.98, `up ${s.end.up}`)
@@ -155,7 +174,7 @@ await scenario('hard stop locks all four and dips the nose', () => 0, (t) => inp
   expect(stopping.every((sample) => sample.spin.every((omega) => omega === 0)), 'a wheel kept turning')
   const settled = stopping.filter((sample) => sample.t > 3.4)
   const dip = settled.reduce((sum, sample) => sum - sample.nose, 0) / settled.length
-  expect(dip > 0.135 && dip < 0.18, `nose dip ${dip.toFixed(3)}`)
+  expect(dip > 0.135 && dip < 0.22, `nose dip ${dip.toFixed(3)}`)
 }, 4.6)
 
 await scenario('brakes straight', () => 0, (t) => input({
@@ -206,46 +225,41 @@ await scenario('tight turn at a crawl', () => 0, (t, body) => {
   expect(radius < 4.5, `radius ${radius.toFixed(2)}`)
 }, 5)
 
-await scenario('nitro walks the nose up', () => 0, (t) => input({
-  throttle: t > 0.35 && t < 3.6 ? 1 : 0,
-  nitro: t > 0.55 && t < 2.95 ? 1 : 0,
+await scenario('boost lifts the front briefly', () => 0, (t) => input({
+  throttle: t > 0.35 && t < 4.6 ? 1 : 0,
+  nitro: t > 1.5 && t < 3.9 ? 1 : 0,
 }), (s) => {
-  const between = (a, b) => s.samples.filter((sample) => sample.t > a && sample.t < b)
-  const mean = (rows, key) => rows.reduce((sum, sample) => sum + sample[key], 0) / rows.length
-  const early = between(0.7, 1.05)
-  const mid = between(1.45, 1.75)
-  const late = between(2.35, 2.85)
-  const earlyNose = mean(early, 'nose')
-  const midNose = mean(mid, 'nose')
-  const lateNose = mean(late, 'nose')
+  const up = s.samples.filter((sample) => sample.t > 0.5 && sample.frontDown === 0)
+  const lifted = up.length * DT
   const peak = Math.max(...s.samples.map((sample) => sample.nose))
-  const settled = between(3.65, 4.3)
-  const lateClear = late.filter((sample) => sample.frontDown === 0 && sample.rearDown === 2).length
-  expect(midNose > earlyNose + 0.01, `nose ${earlyNose.toFixed(3)} -> ${midNose.toFixed(3)}`)
-  expect(lateNose > earlyNose + 0.015, `nose ${earlyNose.toFixed(3)} -> ${lateNose.toFixed(3)}`)
-  expect(early.every((sample) => sample.frontDown === 2), 'front left at the start of the burn')
-  expect(lateClear > late.length * 0.7, `front stayed down ${lateClear}/${late.length}`)
-  expect(late.every((sample) => sample.rearDown === 2 && sample.y < 0.45), 'body floated')
-  expect(peak > 0.1 && peak < 0.22, `nose peaked at ${peak.toFixed(3)}`)
-  expect(settled.every((sample) => sample.frontDown === 2 && sample.nose < 0.04 && sample.nose > -0.05), 'did not settle')
-  expect(s.minUp > 0.92, `up ${s.minUp}`)
-}, 4.5)
+  const late = s.samples.filter((sample) => sample.t > 2.7 && sample.t < 3.9)
+  expect(lifted > 0.35 && lifted < 1, `front was up ${lifted.toFixed(2)} s`)
+  expect(up.every((sample) => sample.t > 1.5 && sample.rearDown === 2), 'rear left the ground or lift outside the boost')
+  expect(late.every((sample) => sample.grounded === 4), 'front came up again during the burn')
+  expect(up.every((sample) => sample.rearComp > -0.1), 'body floated on extended rear springs')
+  expect(peak < 0.26, `nose peaked at ${peak.toFixed(3)}`)
+  const snap = Math.max(...s.samples.map((sample, i, all) => (sample.t > 1.5 && i ? Math.abs(sample.frontComp - all[i - 1].frontComp) : 0)))
+  expect(snap < 0.06, `front tires jumped ${(snap * 100).toFixed(0)} cm in one frame`)
+  expect(s.minUp > 0.95, `up ${s.minUp}`)
+}, 5)
 
-await scenario('boost with the front up goes straight', () => 0, (t) => input({
-  throttle: t > 0.35 && t < 3.6 ? 1 : 0,
-  nitro: t > 0.55 && t < 2.95 ? 1 : 0,
-  steer: t > 0.7 ? 1 : 0,
+await scenario('tapping boost cannot hold a wheelie', () => 0, (t) => input({
+  throttle: 1,
+  nitro: t > 1.5 && (t - 1.5) % 0.4 < 0.3 ? 1 : 0,
 }), (s) => {
-  const turned = s.at(1.15).yaw - s.at(0.75).yaw
-  const held = s.at(2.5).yaw - s.at(1.7).yaw
-  const late = s.samples.filter((sample) => sample.t > 1.7 && sample.t < 2.5)
-  const yawRate = Math.max(...late.map((sample) => Math.abs(sample.yawRate)))
-  const frontUp = late.filter((sample) => sample.frontDown === 0 && sample.rearDown === 2).length
-  expect(Math.abs(turned) > 0.08, `steer did nothing before the front lifted ${turned.toFixed(3)}`)
-  expect(frontUp > late.length * 0.7, `front was down ${frontUp}/${late.length}`)
-  expect(Math.abs(held) < 0.03, `still turning ${held.toFixed(3)}`)
-  expect(yawRate < 0.12, `yaw rate ${yawRate.toFixed(3)}`)
-}, 3.4)
+  const lifted = s.samples.filter((sample) => sample.t > 0.5 && sample.frontDown === 0).length * DT
+  expect(lifted < 1, `front was up ${lifted.toFixed(2)} s`)
+}, 5)
+
+await scenario('boost in a turn keeps turning', () => 0, (t) => input({
+  throttle: 1,
+  nitro: t > 2.5 && t < 4.9 ? 1 : 0,
+  steer: t > 2 ? 0.6 : 0,
+}), (s) => {
+  const turned = Math.abs(s.at(4.9).yaw - s.at(2.5).yaw)
+  expect(turned > 0.6, `turned ${turned.toFixed(2)}`)
+  expect(s.minUp > 0.9, `up ${s.minUp}`)
+}, 5.2)
 
 await scenario('brake lamps then reverse', () => 0, (t) => input({
   throttle: t < 2 ? 1 : t >= 7 ? 1 : 0,

@@ -519,10 +519,13 @@ const SEA_ROCKS = [
   [778, 14, 4, 0.9, 0.54, 3.1], [784, 25, 8, 1.2, 3, 2.3],
 ]
 
+// Off until the sea floor's depth is settled: the bottom is too deep here, so they read as floating.
+const SHOW_SEA_ROCKS = false
+
 function seaRockSpots() {
   return SEA_ROCKS.map(([s, lateral, width, lift, base, ry]) => {
     const p = pointAtS(s)
-    return { x: p.x + p.fz * lateral, z: p.z - p.fx * lateral, width, lift, y: WATER_LEVEL - base, rx: 0.12, ry, rz: -0.1 }
+    return { x: p.x + p.fz * lateral, z: p.z - p.fx * lateral, width, lift, y: WATER_LEVEL - base, rx: 0.12, ry, rz: -0.1, hidden: !SHOW_SEA_ROCKS }
   })
 }
 
@@ -1441,7 +1444,7 @@ export async function createFlora(scene, crowdSpots = []) {
   // First-turn roadside rocks use the same Megascans mesh/texture as the open-country ones.
   const boulders = [...placeBoulders(rockRand, nearCrowd, [...palms, ...cacti]), ...firstTurnRockSpots(), ...seaRockSpots()]
   // Hidden rather than dropped: the rocks and plants placed after these keep their layout.
-  for (const b of boulders) b.hidden = Math.hypot(b.x - LIGHTHOUSE.x, b.z - LIGHTHOUSE.z) < LIGHTHOUSE_OPEN
+  for (const b of boulders) b.hidden ||= Math.hypot(b.x - LIGHTHOUSE.x, b.z - LIGHTHOUSE.z) < LIGHTHOUSE_OPEN
   const rockletRand = mulberry32(5150)
   const rocklets = placeRocklets(rockletRand, nearCrowd, [...palms, ...cacti], boulders)
   const [rock, rockletScene, palmKinds, plantNodes, tankuNodes, ...cactusKinds] = await Promise.all([

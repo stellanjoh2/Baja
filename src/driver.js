@@ -4,6 +4,7 @@ import { clone as cloneCharacter } from 'three/addons/utils/SkeletonUtils.js'
 import { float, fract, mix, texture, uv, vec3 } from 'three/tsl'
 import { COLOR_GAIN } from './truck.js'
 import { CREAM, YELLOW } from './palette.js'
+import { createHead } from './gaze.js'
 
 const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
 
@@ -55,6 +56,16 @@ function partOf(meshName) {
   return null
 }
 
+// The file leaves a trace of the cap's weight on the spine, which shears it when the head turns.
+function pinToHead(mesh) {
+  const head = mesh.skeleton.bones.findIndex((bone) => bone.name === 'Head_06')
+  const { skinIndex, skinWeight } = mesh.geometry.attributes
+  for (let i = 0; i < skinIndex.count; i++) {
+    skinIndex.setXYZW(i, head, 0, 0, 0)
+    skinWeight.setXYZW(i, 1, 0, 0, 0)
+  }
+}
+
 function labelParts(gltf) {
   const json = gltf.parser.json
   gltf.scene.traverse((object) => {
@@ -62,6 +73,7 @@ function labelParts(gltf) {
     const assoc = gltf.parser.associations.get(object)
     const meshName = assoc?.meshes !== undefined ? json.meshes[assoc.meshes].name : object.name
     object.userData.part = partOf(meshName)
+    if (meshName.toLowerCase().includes('cap')) pinToHead(object)
   })
 }
 
@@ -143,6 +155,10 @@ export async function addRider(parent, { color, lift = 1, skinSlot = 29, pose, x
   rider.position.set(x, y, z)
   rider.rotation.y = yaw
   rider.scale.setScalar(scale)
+  // The pose never changes, so the bounds three measures from it stay right. Nine draws each when in view.
+  rider.traverse((object) => {
+    object.frustumCulled = true
+  })
   parent.add(rider)
   return rider
 }
@@ -158,13 +174,14 @@ function loadTemplate() {
 }
 
 // One seated character per truck, parented to the chassis so they take the jumps with it.
+// Returns their heads, player first, then the rivals in order.
 export async function seatDrivers(playerModel, rivals) {
   const template = await loadTemplate()
   const trucks = [
     { model: playerModel, color: YELLOW, lift: PAINT_LIFT },
     ...rivals.map((rival) => ({ model: rival.model, color: rival.spec.color, lift: PAINT_LIFT })),
   ]
-  trucks.forEach((truck, i) => {
+  return trucks.map((truck, i) => {
     const driver = cloneCharacter(template)
     driver.name = 'Driver'
     poseDriver(driver)
@@ -172,5 +189,6 @@ export async function seatDrivers(playerModel, rivals) {
     driver.position.set(SEAT_X, SEAT_Y, SEAT_Z)
     driver.scale.setScalar(SEAT_SCALE)
     truck.model.getObjectByName('Chassis').add(driver)
+    return createHead(driver)
   })
 }

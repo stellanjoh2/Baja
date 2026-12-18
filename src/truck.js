@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { dot, float, texture, uniform, vec3 } from 'three/tsl'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { SUSPENSION } from './vehicle.js'
 
 export const CORNERS = ['FL', 'FR', 'RL', 'RR']
@@ -122,7 +122,89 @@ export function rigTruck(model) {
   }
   // Last: the flame, lamps and wheel radius above all look parts up by name first.
   mergeStaticParts(chassis, wheels, steeringWheel)
+  addShadowMeshes(chassis, wheels, steeringWheel)
   return rig
+}
+
+// Only the sun's shadow camera sees this layer (main.js enables it there).
+export const SHADOW_LAYER = 1
+// Per material side: which faces cast depends on it, and the repainted panels are single sided.
+const shadowMaterials = new Map()
+const shadowGeometries = new Map()
+
+// A shadow has no colors, so two meshes can cast it for the whole truck: every part merged, with
+// the hubs, wheels, shocks, arms and steering wheel as bones so it still follows poseWheels.
+// 2 draws in the shadow pass instead of 68. Runs at the rest pose, before the driver is seated.
+function addShadowMeshes(chassis, wheels, steeringWheel) {
+  const joints = [chassis]
+  for (const { hub, wheel, shock, arms } of Object.values(wheels)) {
+    joints.push(hub, wheel, shock, ...arms.map((arm) => arm.object))
+  }
+  joints.push(steeringWheel)
+  const bones = joints.filter(Boolean)
+
+  chassis.updateMatrixWorld(true)
+  const toChassis = chassis.matrixWorld.clone().invert()
+  const sides = new Map()
+  chassis.traverse((o) => {
+    if (!o.isMesh || !o.castShadow || Array.isArray(o.material)) return
+    if (!sides.has(o.material.side)) sides.set(o.material.side, [])
+    sides.get(o.material.side).push(o)
+  })
+
+  const inverses = bones.map((bone) => bone.matrixWorld.clone().invert().multiply(chassis.matrixWorld))
+  const skeleton = new THREE.Skeleton(bones, inverses)
+  for (const [side, parts] of sides) {
+    // Every truck is a clone of the same model, so they share the geometry.
+    if (!shadowGeometries.has(side)) {
+      const baked = parts.map((o) => shadowPart(o, bones, toChassis))
+      const geometry = mergeVertices(mergeGeometries(baked, false))
+      geometry.computeBoundingSphere()
+      shadowGeometries.set(side, geometry)
+      shadowMaterials.set(side, new THREE.MeshBasicNodeMaterial({ side }))
+    }
+    const geometry = shadowGeometries.get(side)
+    const mesh = new THREE.SkinnedMesh(geometry, shadowMaterials.get(side))
+    mesh.name = 'TruckShadow'
+    mesh.castShadow = true
+    mesh.layers.set(SHADOW_LAYER)
+    mesh.bind(skeleton, new THREE.Matrix4())
+    // Room for the wheels to droop and steer out of the rest pose.
+    mesh.boundingSphere = geometry.boundingSphere.clone()
+    mesh.boundingSphere.radius += 0.6
+    chassis.add(mesh)
+    for (const o of parts) o.castShadow = false
+  }
+}
+
+// One part in chassis space, positions only, following the nearest bone above it.
+function shadowPart(object, bones, toChassis) {
+  let parent = object
+  while (!bones.includes(parent)) parent = parent.parent
+  const bone = bones.indexOf(parent)
+  const { index, attributes } = object.geometry
+  const count = attributes.position.count
+  const positions = new Float32Array(count * 3)
+  const skinIndex = new Uint16Array(count * 4)
+  const skinWeight = new Float32Array(count * 4)
+  const matrix = toChassis.clone().multiply(object.matrixWorld)
+  const v = new THREE.Vector3()
+  for (let i = 0; i < count; i++) {
+    v.fromBufferAttribute(attributes.position, i).applyMatrix4(matrix).toArray(positions, i * 3)
+    skinIndex[i * 4] = bone
+    skinWeight[i * 4] = 1
+  }
+  const triangles = index ? Array.from(index.array) : Array.from({ length: count }, (_, i) => i)
+  // Mirrored parts come out inside out once baked: flip their winding back.
+  if (matrix.determinant() < 0) {
+    for (let i = 0; i < triangles.length; i += 3) [triangles[i + 1], triangles[i + 2]] = [triangles[i + 2], triangles[i + 1]]
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4))
+  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4))
+  geometry.setIndex(triangles)
+  return geometry
 }
 
 // The truck GLB is ~280 separate meshes, each its own draw in the main and shadow passes.

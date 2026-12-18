@@ -20,6 +20,7 @@ import {
   sin,
   smoothstep as smoothstepNode,
   sqrt,
+  storage,
   texture,
   uniform,
   uniformArray,
@@ -1746,11 +1747,11 @@ function groundCellSpan(x, z) {
   return 8
 }
 
+// Corners of the ground mesh, in world meters.
+const GROUND = { x0: -260, x1: 260, z0: -200, z1: 200 }
+
 export function groundGrid() {
-  const x0 = -260
-  const x1 = 260
-  const z0 = -200
-  const z1 = 200
+  const { x0, x1, z0, z1 } = GROUND
   const spacing = 2
   const cols = Math.round((x1 - x0) / spacing)
   const rows = Math.round((z1 - z0) / spacing)
@@ -2081,25 +2082,52 @@ export const GRASS_FADE = [0.46, 1.13]
 // One ellipse per foliage stand or yard. Empty slots stay at radius 0.
 // A negative along-radius is a yard: grass covers the sand pad, not only desert and dirt.
 const FOREST_PATCHES = 96
+let forestList = []
+
+// The patches never move, so the shader reads them from a 1 m grid instead of testing all of them
+// per pixel. Each cell holds the smallest squared radius over the stands (x) and over the yards (y).
+// The radius is stored rather than the cover: it is smooth, so it interpolates without softening
+// the edge. A storage buffer, because the ground already uses all 16 texture slots. WebGL2 has no
+// storage buffers, so there the shader still loops over the patches themselves.
+const LAWN_FAR = 4
+const LAWN_COLS = GROUND.x1 - GROUND.x0 + 1
+const LAWN_ROWS = GROUND.z1 - GROUND.z0 + 1
+const lawnGrid = new THREE.StorageBufferAttribute(new Float32Array(LAWN_COLS * LAWN_ROWS * 2).fill(LAWN_FAR), 2)
+const lawnNode = storage(lawnGrid, 'vec2', LAWN_COLS * LAWN_ROWS).toReadOnly()
 const forestSpots = Array.from({ length: FOREST_PATCHES }, () => new THREE.Vector4())
 const forestAxes = Array.from({ length: FOREST_PATCHES }, () => new THREE.Vector4())
 const forestSpotNodes = uniformArray(forestSpots, 'vec4')
 const forestAxisNodes = uniformArray(forestAxes, 'vec4')
-let forestList = []
+
+// Squared distance from a patch's center, 1 on its ellipse.
+function patchRadius(p, x, z) {
+  const dx = x - p.x
+  const dz = z - p.z
+  return ((dx * p.fx + dz * p.fz) / p.a) ** 2 + ((dx * p.lx + dz * p.lz) / p.b) ** 2
+}
 
 export function setForestPatches(patches) {
-  forestList = []
+  forestList = patches.slice(0, FOREST_PATCHES).filter((p) => Math.abs(p.a) > 0.5)
   for (let i = 0; i < FOREST_PATCHES; i++) {
-    const p = patches[i]
-    if (!p) {
-      forestSpots[i].set(0, 0, 0, 0)
-      forestAxes[i].set(0, 0, 0, 0)
-      continue
-    }
-    forestSpots[i].set(p.x, p.z, p.a, p.b)
-    forestAxes[i].set(p.fx, p.fz, p.lx, p.lz)
-    forestList.push(p)
+    const p = forestList[i]
+    forestSpots[i].set(p?.x ?? 0, p?.z ?? 0, p?.a ?? 0, p?.b ?? 0)
+    forestAxes[i].set(p?.fx ?? 0, p?.fz ?? 0, p?.lx ?? 0, p?.lz ?? 0)
   }
+  const cells = lawnGrid.array.fill(LAWN_FAR)
+  for (const p of forestList) {
+    const reach = Math.max(Math.abs(p.a), p.b) * Math.sqrt(LAWN_FAR)
+    const i0 = Math.max(0, Math.ceil(p.x - reach - GROUND.x0))
+    const i1 = Math.min(LAWN_COLS - 1, Math.floor(p.x + reach - GROUND.x0))
+    const j0 = Math.max(0, Math.ceil(p.z - reach - GROUND.z0))
+    const j1 = Math.min(LAWN_ROWS - 1, Math.floor(p.z + reach - GROUND.z0))
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const at = (j * LAWN_COLS + i) * 2 + (p.a < 0 ? 1 : 0)
+        cells[at] = Math.min(cells[at], patchRadius(p, GROUND.x0 + i, GROUND.z0 + j))
+      }
+    }
+  }
+  lawnGrid.needsUpdate = true
 }
 
 function worldGravelMask(x, z) {
@@ -2119,13 +2147,7 @@ function roadGravelMask(x, z) {
 function forestGrassMask(x, z, soil) {
   let cover = 0
   for (const p of forestList) {
-    const a = Math.abs(p.a)
-    if (a < 0.5) continue
-    const dx = x - p.x
-    const dz = z - p.z
-    const along = dx * p.fx + dz * p.fz
-    const across = dx * p.lx + dz * p.lz
-    const d = (along / a) ** 2 + (across / p.b) ** 2
+    const d = patchRadius(p, x, z)
     const m = (1 - smoothstep((d - GRASS_FADE[0]) / (GRASS_FADE[1] - GRASS_FADE[0]))) * (p.a < 0 ? 1 : soil)
     if (m > cover) cover = m
   }
@@ -2291,26 +2313,39 @@ function roadGravelPatch(world, lobes) {
   return smoothstepNode(ROAD_GRAVEL_EDGE[0], ROAD_GRAVEL_EDGE[1], sec.add(lobes.mul(0.12)))
 }
 
-// Same falloff as forestGrassMask. Radius 0 slots stay clear. A negative along-radius
-// is a yard, so the patch is not limited to the desert and dirt weights.
-const forestCover = Fn(([world, soil]) => {
-  const cover = float(0).toVar()
+// Same falloff as forestGrassMask. Stands only cover desert and dirt, yards cover sand too.
+const forestCover = Fn(([world, soil], builder) => {
+  const radius = builder.renderer.backend.isWebGPUBackend ? lawnFromGrid(world) : lawnFromPatches(world)
+  const cover = vec2(1).sub(smoothstepNode(GRASS_FADE[0], GRASS_FADE[1], radius))
+  return max(cover.x.mul(soil), cover.y)
+})
+
+// Smallest squared radius over the stands (x) and the yards (y), bilinear from setForestPatches' grid.
+function lawnFromGrid(world) {
+  const at = clampNode(world.sub(vec2(GROUND.x0, GROUND.z0)), vec2(0), vec2(LAWN_COLS - 1.001, LAWN_ROWS - 1.001))
+  const cell = at.floor()
+  const f = at.sub(cell)
+  const index = cell.y.mul(LAWN_COLS).add(cell.x).toInt().toVar()
+  const near = mix(lawnNode.element(index), lawnNode.element(index.add(1)), f.x)
+  const next = mix(lawnNode.element(index.add(LAWN_COLS)), lawnNode.element(index.add(LAWN_COLS + 1)), f.x)
+  return mix(near, next, f.y)
+}
+
+// The same, from every patch. Empty slots have radius 0 and are skipped.
+function lawnFromPatches(world) {
+  const radius = vec2(LAWN_FAR).toVar()
   Loop(FOREST_PATCHES, ({ i }) => {
     const spot = forestSpotNodes.element(i)
     const axis = forestAxisNodes.element(i)
-    const dx = world.x.sub(spot.x)
-    const dz = world.y.sub(spot.y)
-    const along = dx.mul(axis.x).add(dz.mul(axis.y))
-    const across = dx.mul(axis.z).add(dz.mul(axis.w))
-    const a = max(abs(spot.z), 1e-3)
-    const b = max(spot.w, 1e-3)
-    const d = along.div(a).mul(along.div(a)).add(across.div(b).mul(across.div(b)))
-    const falloff = float(1).sub(smoothstepNode(GRASS_FADE[0], GRASS_FADE[1], d))
-    const gain = spot.z.lessThan(0).select(float(1), soil)
-    cover.assign(max(cover, abs(spot.z).greaterThan(0.5).select(falloff.mul(gain), float(0))))
+    const d = world.sub(spot.xy)
+    const along = dot(d, axis.xy).div(max(abs(spot.z), 1e-3))
+    const across = dot(d, axis.zw).div(max(spot.w, 1e-3))
+    const r = along.mul(along).add(across.mul(across))
+    radius.x.assign(min(radius.x, spot.z.greaterThan(0.5).select(r, LAWN_FAR)))
+    radius.y.assign(min(radius.y, spot.z.lessThan(-0.5).select(r, LAWN_FAR)))
   })
-  return cover
-})
+  return radius
+}
 
 function groundMaterial() {
   const luma = vec3(0.2126, 0.7152, 0.0722)
