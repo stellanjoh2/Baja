@@ -13,7 +13,8 @@ are inside `prototype/`; run commands from there. Lessons are in
 
 ## You own
 
-- Interface: `src/hud.js`, `src/photoMode.js`, `src/game/loading.js`, `index.html`
+- Interface: `src/hud.js`, `src/hud.css`, `src/photoMode.js`, `src/game/loading.js`, `index.html`,
+  `ui.html`, `src/uiPreview.js`, `docs/ui-guide.md`
 - Controls: `src/game/input.js`
 - Cameras: `src/cameras/chase.js`, `src/cameras/crash.js`, `src/cameras/fps.js`, `src/cameras/intro.js`,
   `src/cameras/replay.js`, `src/cameras/views.js`, `src/cameras/spring.js`, `src/gaze.js`
@@ -23,6 +24,8 @@ Lessons: `helicopter-flyby` (driver's view and replay), `truck-speed-tuning` (ca
 
 ## What to know
 
+- **Read `docs/ui-guide.md` first.** It holds the design tokens, parts, layout and rules. Work on the
+  preview page (`/ui.html`), and update the guide in the same change.
 - **Order in `frame()` is behavior.** Each camera starts from where the one before left the lens.
 - **Kick the chase camera with `chase.kick()`.** Don't touch its springs from outside.
 - **Speed ranges** in `chase.js`, `fps.js` and `views.js` must follow the trucks' real top speed.

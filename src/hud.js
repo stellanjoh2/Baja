@@ -1,6 +1,9 @@
+import './hud.css'
 import { CREAM, YELLOW, css } from './palette.js'
 
 const START_KEY = 'madcup-debug-start'
+// The outline colour of the interface (--ink in index.html).
+const INK = '#141210'
 
 // startNames: debug start points offered in the menu, after the start line itself.
 export function createHud(startNames = []) {
@@ -15,12 +18,14 @@ export function createHud(startNames = []) {
   const root = add('div', 'hud is-off', document.body)
 
   const menu = add('div', 'menu', root)
-  add('h1', null, menu, 'BOUNCE CLUB™')
+  const logo = add('img', null, add('h1', null, menu))
+  logo.src = '/textures/logo.webp'
+  logo.alt = 'BOUNCE CLUB™'
   add('div', 'accent', menu)
   add('p', null, menu, 'Three laps. Three rivals. Shift for nitro.')
-  const playBtn = add('button', 'btn', menu, 'RACE')
+  const playBtn = add('button', 'btn btn-go', menu, 'RACE')
   playBtn.type = 'button'
-  const autoBtn = add('button', 'btn', menu, 'AUTO-RACE')
+  const autoBtn = add('button', 'btn btn-alt', menu, 'AUTO-RACE')
   autoBtn.type = 'button'
 
   // Index into startNames, or -1 for the start line. Kept through reloads of this tab.
@@ -44,9 +49,10 @@ export function createHud(startNames = []) {
   const countdown = add('div', 'countdown', root)
   const gantry = add('div', 'lights', countdown)
   const lamps = [0, 1, 2].map(() => add('span', 'lamp', gantry))
-  const countLabel = add('div', 'count-label', countdown)
   const race = add('div', 'race', root)
   const posEl = add('div', 'pos', race)
+  const posN = add('span', 'pos-n', posEl)
+  const posOf = add('span', 'pos-of', posEl)
   const lapEl = add('div', 'lap', race)
   const raceTimeEl = add('div', 'race-time', race)
   const lapTimeEl = add('div', 'lap-time', race)
@@ -57,40 +63,36 @@ export function createHud(startNames = []) {
   const finish = add('div', 'finish', root)
   const finishCard = add('div', 'finish-card', finish)
   add('div', 'accent', finishCard)
+  add('div', 'finish-kicker', finishCard, 'FINISH')
   const finishTitle = add('div', 'finish-title', finishCard)
   const finishSub = add('div', 'finish-sub', finishCard)
-  const againBtn = add('button', 'btn', finishCard, 'Drive again')
+  const againBtn = add('button', 'btn btn-go', finishCard, 'DRIVE AGAIN')
   againBtn.type = 'button'
 
   // Outside the HUD root so it still shows while the HUD is switched off.
   const pause = add('div', 'pause', document.body)
   const pauseCard = add('div', 'pause-card', pause)
-  add('div', 'pause-title', pauseCard, 'SETTINGS')
+  add('div', 'pause-title', pauseCard, 'PAUSED')
   add('div', 'accent', pauseCard)
-  const resumeBtn = add('button', 'btn', pauseCard, 'RESUME')
+  const resumeBtn = add('button', 'btn btn-go', pauseCard, 'RESUME')
   resumeBtn.type = 'button'
-  const muteBtn = add('button', 'btn', pauseCard, 'SOUND: ON')
+  const muteBtn = add('button', 'btn btn-alt', pauseCard, 'SOUND: ON')
   muteBtn.type = 'button'
-  const musicBtn = add('button', 'btn', pauseCard, 'MUSIC: ON')
+  const musicBtn = add('button', 'btn btn-alt', pauseCard, 'MUSIC: ON')
   musicBtn.type = 'button'
-  const resetBtn = add('button', 'btn', pauseCard, 'RESET CAR')
+  const resetBtn = add('button', 'btn btn-alt', pauseCard, 'RESET CAR')
   resetBtn.type = 'button'
-  const restartBtn = add('button', 'btn', pauseCard, 'RESTART RACE')
+  const restartBtn = add('button', 'btn btn-alt', pauseCard, 'RESTART RACE')
   restartBtn.type = 'button'
-  const menuBtn = add('button', 'btn', pauseCard, 'MAIN MENU')
+  const menuBtn = add('button', 'btn btn-alt', pauseCard, 'MAIN MENU')
   menuBtn.type = 'button'
   add('div', 'pause-hint', pauseCard, 'ESC\u00a0resume · R\u00a0reset\u00a0car · H\u00a0hud · F\u00a0fps · F3\u00a0hide · F4\u00a0wire')
 
+  // Bottom of the screen in three parts: minimap left, speed and nitro center, suspension right.
   const dock = add('div', 'dock is-hidden', root)
+  const dockLeft = add('div', 'dock-left', dock)
   const gauges = add('div', 'gauges', dock)
-  const bars = add('div', 'bars', gauges)
-  const fills = ['FL', 'FR', 'RL', 'RR'].map((name) => {
-    const col = add('div', 'bar-col', bars)
-    const bar = add('div', 'bar', col)
-    const fill = add('div', 'fill', bar)
-    add('span', 'bar-label', col, name)
-    return fill
-  })
+  const dockRight = add('div', 'dock-right', dock)
   const speed = add('div', 'speed', gauges)
   const speedNum = add('span', 'speed-num', speed, '0')
   add('span', 'speed-unit', speed, 'km/h')
@@ -99,8 +101,16 @@ export function createHud(startNames = []) {
   const nitroTrack = add('div', 'nitro-track', nitro)
   const nitroFill = add('div', 'nitro-fill', nitroTrack)
   add('span', 'nitro-key', nitro, 'SHIFT')
+  const bars = add('div', 'bars', dockRight)
+  const fills = ['FL', 'FR', 'RL', 'RR'].map((name) => {
+    const col = add('div', 'bar-col', bars)
+    const bar = add('div', 'bar', col)
+    const fill = add('div', 'fill', bar)
+    add('span', 'bar-label', col, name)
+    return fill
+  })
 
-  const map = add('canvas', 'minimap', dock)
+  const map = add('canvas', 'minimap', dockLeft)
   const MAP = 168
   const dpr = Math.min(window.devicePixelRatio || 1, 3)
   map.width = Math.round(MAP * dpr)
@@ -202,6 +212,7 @@ export function createHud(startNames = []) {
     setFinished(title, sub) {
       const show = title != null
       finish.classList.toggle('on', show)
+      root.classList.toggle('is-finished', show)
       if (!show) return
       finishTitle.textContent = title
       finishSub.textContent = sub ?? ''
@@ -225,11 +236,13 @@ export function createHud(startNames = []) {
       nitro.classList.toggle('is-on', !!active)
       nitro.classList.toggle('is-low', !active && amount < 0.2)
     },
-    setRace({ phase, countdownLabel, lights, lap, raceTime, lapTime, bestText, position }) {
-      posEl.textContent = position ?? ''
+    setRace({ phase, lights, lap, raceTime, lapTime, bestText, position }) {
+      // "2nd / 4": the place large, the field small.
+      const [place = '', field = ''] = (position ?? '').split(' / ')
+      posN.textContent = place
+      posOf.textContent = field ? `/ ${field}` : ''
       countdown.classList.toggle('on', !!lights)
       countdown.classList.toggle('is-go', !!lights?.go)
-      countLabel.textContent = lights ? countdownLabel ?? '' : ''
       lamps.forEach((lamp, i) => {
         lamp.classList.toggle('red', !!lights && !lights.go && i < lights.red)
         lamp.classList.toggle('green', !!lights?.go)
@@ -284,36 +297,40 @@ export function createHud(startNames = []) {
       // World +z is north. Canvas Y grows down, so +z plots upward. Yaw 0 points up.
       const X = (wx) => MAP / 2 + (wx - ox) * scale
       const Y = (wz) => MAP / 2 - (wz - oz) * scale
+      // The road as on the logo: cream with a thick ink outline.
       ctx.beginPath()
       ctx.moveTo(X(points[0].x), Y(points[0].z))
       for (let i = 1; i < n; i++) ctx.lineTo(X(points[i].x), Y(points[i].z))
-      ctx.strokeStyle = css(CREAM)
-      ctx.lineWidth = 2
       ctx.lineJoin = 'round'
       ctx.lineCap = 'round'
+      ctx.strokeStyle = INK
+      ctx.lineWidth = 7
+      ctx.stroke()
+      ctx.strokeStyle = css(CREAM)
+      ctx.lineWidth = 3
       ctx.stroke()
       for (const o of others) {
         ctx.beginPath()
-        ctx.arc(X(o.x), Y(o.z), 4, 0, Math.PI * 2)
+        ctx.arc(X(o.x), Y(o.z), 5, 0, Math.PI * 2)
         ctx.fillStyle = o.color
         ctx.fill()
-        ctx.lineWidth = 1.5
-        ctx.strokeStyle = '#1c1814'
+        ctx.lineWidth = 2.5
+        ctx.strokeStyle = INK
         ctx.stroke()
       }
       ctx.save()
       ctx.translate(X(x), Y(z))
       ctx.rotate(yaw)
       ctx.beginPath()
-      ctx.moveTo(0, -8)
-      ctx.lineTo(5, 6)
-      ctx.lineTo(-5, 6)
+      ctx.moveTo(0, -10)
+      ctx.lineTo(6.5, 7)
+      ctx.lineTo(-6.5, 7)
       ctx.closePath()
+      ctx.lineWidth = 5
+      ctx.strokeStyle = INK
+      ctx.stroke()
       ctx.fillStyle = css(YELLOW)
       ctx.fill()
-      ctx.lineWidth = 2
-      ctx.strokeStyle = '#1c1814'
-      ctx.stroke()
       ctx.restore()
     },
     flash() {

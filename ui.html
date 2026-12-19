@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BOUNCE CLUB™ interface preview</title>
+    <!-- Dev only: npx vite, then open /ui.html. Not part of the build. See docs/ui-guide.md. -->
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1c1814 url('/textures/loading.jpg') center / cover; }
+      .preview-bar {
+        position: fixed; left: 50%; bottom: 8px; z-index: 50; transform: translateX(-50%);
+        display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 6px;
+        border-radius: 12px; background: rgba(0, 0, 0, 0.7); font: 600 12px ui-sans-serif, system-ui;
+      }
+      .preview-bar button { padding: 6px 10px; border: 0; border-radius: 8px; background: #3a332c; color: #f6ecd2; cursor: pointer; font: inherit; }
+      .preview-bar button[aria-pressed='true'] { background: #ffd21f; color: #141210; }
+      .preview-bar.is-hidden { opacity: 0.15; }
+    </style>
+  </head>
+  <body>
+    <script type="module" src="/src/uiPreview.js"></script>
+  </body>
+</html>

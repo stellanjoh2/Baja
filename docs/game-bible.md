@@ -349,6 +349,8 @@ something else? And should the menu, the race and the finish each have their own
 
 ## 13. Interface [Built]
 
+The full interface reference (look, parts, layout, rules) is `docs/ui-guide.md`.
+
 - **Menu:** Play, Auto-race, start point (debug), sound and music toggles, over the live world.
 - **Race HUD:** speed (km/h), position (e.g. "2nd / 4"), lap (e.g. "LAP 2 / 3"), race time, lap time, best lap,
   nitro, minimap with rivals, start lights.
