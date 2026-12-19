@@ -509,10 +509,12 @@
   box-shadow: 0 3px 0 var(--ink);
   font: var(--bubble);
 }
+/* 24 px outside to outside (border-box), so it sits 3 px in from every edge of the 30 px inside of the pill. */
 .switch-knob {
   position: absolute;
   top: 3px;
   left: 3px;
+  box-sizing: border-box;
   width: 24px;
   height: 24px;
   border: 3px solid var(--ink);
@@ -731,7 +733,7 @@
 .switch-knob, .switch-word { z-index: 1; }
 .switch-knob { transition: transform 0.3s var(--ease-back), width 0.12s var(--ease-out); }
 .switch:active .switch-knob { width: 30px; }
-.switch[aria-pressed='true']:active .switch-knob { transform: translateX(48px); }
+.switch[aria-pressed='true']:active .switch-knob { transform: translateX(48px); } /* 54 − the 6 px stretch */
 .switch:active { transform: scale(0.96); }
 .set-range { transition: transform 0.12s; }
 .set-range:active { transform: scaleY(1.12); }
