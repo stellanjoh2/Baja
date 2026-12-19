@@ -49,14 +49,17 @@ export function createHud(startNames = []) {
   const countdown = add('div', 'countdown', root)
   const gantry = add('div', 'lights', countdown)
   const lamps = [0, 1, 2].map(() => add('span', 'lamp', gantry))
+  // Race readout, split as racing games do: place and lap top left, times top right.
   const race = add('div', 'race', root)
-  const posEl = add('div', 'pos', race)
+  const raceLeft = add('div', 'race-left', race)
+  const raceRight = add('div', 'race-right', race)
+  const posEl = add('div', 'pos', raceLeft)
   const posN = add('span', 'pos-n', posEl)
   const posOf = add('span', 'pos-of', posEl)
-  const lapEl = add('div', 'lap', race)
-  const raceTimeEl = add('div', 'race-time', race)
-  const lapTimeEl = add('div', 'lap-time', race)
-  const bestEl = add('div', 'best', race)
+  const lapEl = add('div', 'lap', raceLeft)
+  const raceTimeEl = add('div', 'race-time', raceRight)
+  const lapTimeEl = add('div', 'lap-time', raceRight)
+  const bestEl = add('div', 'best', raceRight)
   add('span', 'best-k', bestEl, 'BEST')
   const bestV = add('span', 'best-v', bestEl, '—')
 
@@ -88,20 +91,21 @@ export function createHud(startNames = []) {
   menuBtn.type = 'button'
   add('div', 'pause-hint', pauseCard, 'ESC\u00a0resume · R\u00a0reset\u00a0car · H\u00a0hud · F\u00a0fps · F3\u00a0hide · F4\u00a0wire')
 
-  // Bottom of the screen in three parts: minimap left, speed and nitro center, suspension right.
+  // Bottom of the screen: minimap left, speedometer and nitro right. The suspension gauges are a
+  // developer readout, shown beside the minimap in dev builds only.
   const dock = add('div', 'dock is-hidden', root)
   const dockLeft = add('div', 'dock-left', dock)
   const gauges = add('div', 'gauges', dock)
-  const dockRight = add('div', 'dock-right', dock)
   const speed = add('div', 'speed', gauges)
   const speedNum = add('span', 'speed-num', speed, '0')
   add('span', 'speed-unit', speed, 'km/h')
   const nitro = add('div', 'nitro', gauges)
-  add('span', 'nitro-label', nitro, 'NITRO')
+  add('span', 'nitro-key', nitro, 'SHIFT')
   const nitroTrack = add('div', 'nitro-track', nitro)
   const nitroFill = add('div', 'nitro-fill', nitroTrack)
-  add('span', 'nitro-key', nitro, 'SHIFT')
-  const bars = add('div', 'bars', dockRight)
+  add('span', 'nitro-label', nitro, 'NITRO')
+  const bars = add('div', 'bars', dockLeft)
+  bars.hidden = !import.meta.env.DEV
   const fills = ['FL', 'FR', 'RL', 'RR'].map((name) => {
     const col = add('div', 'bar-col', bars)
     const bar = add('div', 'bar', col)

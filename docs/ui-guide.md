@@ -105,32 +105,34 @@ panels' button, so a new game button must sit inside `.hud` or `.pause`.
 
 ### Where things sit during a race
 
+Standard racing-game placement, as in Forza Horizon, Dirt and GRID: the player looks for each thing where
+other racing games have taught them to.
+
 ```
 ┌──────────────────────────────────────────────────────────┐
-│ dev status (small)        ● ● ●              2nd / 4      │
-│                        start lights          LAP 2 / 3    │
-│                                              1:42.18      │
-│                                              0:38.04      │
-│                                              BEST 1:01.77 │
+│ 2nd / 4                    ● ● ●                 1:42.18  │
+│ LAP 2 / 3              start lights              0:38.04  │
+│                                             BEST 1:01.77  │
 │                                                           │
-│                         STUCK IT (callout)                │
+│                       STUCK IT (callout)                  │
 │                                                           │
-│ ┌──────┐                  87 km/h                  ▮▮▮▮   │
-│ │ map  │           NITRO ▰▰▰▰▱▱ SHIFT              FL..RR │
+│                                                           │
+│ ┌──────┐                                        87 km/h   │
+│ │ map  │ ▮▮▮▮ (dev)    dev status    SHIFT ▰▰▰▰▱▱ NITRO   │
 │ └──────┘                                                  │
 └──────────────────────────────────────────────────────────┘
 ```
 
-- **Top right, the race readout:** place (`2nd` large, `/ 4` small), a lap chip, race time, lap time, best lap.
+- **Top left, place and lap:** place (`2nd` large, `/ 4` small) with the lap chip under it.
+- **Top right, times:** race time, lap time, best lap.
 - **Top middle, the start lights:** three lamps that turn red one a second, then all green on GO, which
   pops and fades out. Lights only, no countdown number.
-- **Bottom left:** the minimap. Cream road with an ink outline, rivals as coloured dots, the player as a
+- **Upper middle, callouts** such as "STUCK IT", which pop in for about a second.
+- **Bottom left, the minimap:** cream road with an ink outline, rivals as coloured dots, the player as a
   yellow arrow.
-- **Bottom middle:** speed and the nitro bar.
-- **Bottom right:** the four suspension gauges (FL, FR, RL, RR).
-- **Above the speed:** callouts such as "STUCK IT", which pop in for about a second.
-- **Top left:** the developer status line (controller, wheels down, camera, graphics backend). It is not
-  meant for players (section 9).
+- **Bottom right, the speedometer and nitro bar.**
+- **Bottom middle:** the small developer status line (controller, wheels down, camera, graphics backend).
+- **Suspension gauges** (FL, FR, RL, RR): developer builds only, beside the minimap. Players don't see them.
 
 Every edge gap is `max(fixed px, a share of the window)`, so big screens get more room and small ones never
 get less than the fixed size. The loading screen uses 5% of the window.
@@ -161,7 +163,7 @@ the HUD's elements.
 |---|---|---|
 | `setMenuVisible(bool)` | `raceFlow.js` | Shows the menu and hides the gauges, or the reverse |
 | `setRace({ phase, lights, lap, raceTime, lapTime, bestText, position })` | `raceFlow.js`, each frame | Race readout and start lights. `position` is `"2nd / 4"`, split into its two sizes here |
-| `setSpeed(kmh)`, `setNitro(amount, active)`, `setBars([4])` | `truckVisuals.js`, each frame | Gauges |
+| `setSpeed(kmh)`, `setNitro(amount, active)`, `setBars([4])` | `truckVisuals.js`, each frame | Gauges. `setBars` only shows in dev builds |
 | `setMinimap(points, x, z, yaw, others)` | `raceFlow.js`, each frame | Redraws the minimap canvas |
 | `callout(text)` | `simulate.js` | Pops a callout for 1.1 s |
 | `setPaused(bool)`, `setFinished(title, sub)` | `state.js`, `raceFlow.js` | Cards |
@@ -211,7 +213,7 @@ the HUD's elements.
    Licence).
 2. **Touch controls** for phones: none yet. They need a layout before anything is built.
 3. **The developer status line** and the menu's debug start points: hide them in player builds?
-4. **Suspension gauges:** a player feature, or a developer one to hide?
+4. **Suspension gauges:** hidden from players since 19 Dec 2026. Bring them back as a player feature?
 5. **The final logo** replaces `logo.webp` at the same size and shape (about 2:1).
 6. **Sound for the interface:** button clicks, the start lights and the loading bar have no sound design of
    their own yet.

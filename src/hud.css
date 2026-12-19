@@ -232,20 +232,22 @@
 .finish-sub { margin-top: 14px; font-size: clamp(16px, 1.6vw, 22px); letter-spacing: 0.06em; text-transform: uppercase; color: var(--cream); -webkit-text-stroke: 5px var(--ink); paint-order: stroke fill; text-shadow: 0 3px 0 var(--ink); }
 .finish .btn { margin-top: 26px; min-width: 240px; pointer-events: auto; }
 
-/* Race readout, top right. */
+/* Race readout: place and lap top left, times top right. */
 .race {
   position: absolute;
   top: max(18px, 3vh);
+  left: max(20px, 2.5vw);
   right: max(20px, 2.5vw);
   z-index: 1;
   display: none;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
+  justify-content: space-between;
+  align-items: flex-start;
   font-variant-numeric: tabular-nums;
 }
+.race-left { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.race-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .race.on { display: flex; }
-.race > div:not(.lap):not(.best), .speed, .nitro-label, .bar-label, .callout {
+.pos, .race-time, .lap-time, .speed, .nitro-label, .bar-label, .callout {
   -webkit-text-stroke: 7px var(--ink);
   paint-order: stroke fill;
   text-shadow: 0 4px 0 var(--ink);
@@ -253,7 +255,7 @@
 .pos { color: var(--cream); white-space: nowrap; }
 .pos-n { font-size: clamp(44px, 4vw, 70px); letter-spacing: 0.01em; }
 .pos-of { margin-left: 6px; font-size: clamp(20px, 1.7vw, 30px); color: var(--gold); }
-.lap { margin: 2px 0 4px; font-size: 14px; }
+.lap { margin-top: 2px; font-size: 15px; }
 .race-time { font-size: clamp(34px, 3vw, 54px); color: var(--gold); }
 .lap-time { font-size: clamp(20px, 1.6vw, 28px); color: var(--cream); }
 .best {
@@ -268,23 +270,23 @@
 .best-k { margin-right: 8px; font-size: 12px; letter-spacing: 0.1em; color: rgba(246, 236, 210, 0.75); }
 .best-v { font-size: 16px; color: var(--gold); }
 
-/* Bottom of the screen: minimap left, speed and nitro center, suspension gauges right. */
+/* Bottom of the screen: minimap left, speedometer and nitro right. */
 .dock {
   position: absolute;
   left: max(20px, 2.5vw);
   right: max(20px, 2.5vw);
   bottom: max(18px, 3vh);
   z-index: 1;
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: end;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
 }
 .dock.is-hidden { display: none; }
-.dock-left { justify-self: start; }
-.dock-right { justify-self: end; }
-
-.gauges { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.bars { display: flex; gap: 8px; }
+.dock-left { display: flex; align-items: flex-end; gap: 16px; }
+.gauges { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.bars { display: flex; gap: 6px; }
+.bars[hidden] { display: none; }
+.dock-left .bars { order: 2; }
 .bar-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .bar {
   position: relative;
@@ -297,8 +299,8 @@
 }
 .bar .fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0%; border-radius: 999px; background: var(--gloss); }
 .bar-label { font-size: 11px; letter-spacing: 0.04em; color: var(--cream); -webkit-text-stroke-width: 4px; text-shadow: 0 2px 0 var(--ink); }
-.speed { display: flex; align-items: baseline; justify-content: center; gap: 8px; color: var(--gold); font-variant-numeric: tabular-nums; white-space: nowrap; -webkit-text-stroke-width: 10px; text-shadow: 0 6px 0 var(--ink); }
-.speed-num { font-size: clamp(64px, 5vw, 96px); line-height: 0.85; letter-spacing: 0.01em; }
+.speed { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; color: var(--gold); font-variant-numeric: tabular-nums; white-space: nowrap; -webkit-text-stroke-width: 10px; text-shadow: 0 6px 0 var(--ink); }
+.speed-num { font-size: clamp(72px, 6vw, 112px); line-height: 0.85; letter-spacing: 0.01em; }
 .speed-unit { font-size: 18px; letter-spacing: 0.06em; color: var(--cream); }
 .nitro { display: flex; align-items: center; gap: 10px; }
 .nitro-label { font-size: 14px; letter-spacing: 0.1em; color: var(--cream); -webkit-text-stroke-width: 5px; text-shadow: 0 3px 0 var(--ink); }
@@ -340,7 +342,7 @@
 .callout {
   position: absolute;
   left: 50%;
-  bottom: max(26%, 170px);
+  top: 30%;
   z-index: 2;
   font-size: clamp(30px, 3vw, 46px);
   letter-spacing: 0.06em;
@@ -355,12 +357,13 @@
 .callout.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
 .status {
   position: absolute;
-  left: max(20px, 2.5vw);
-  top: max(18px, 3vh);
+  left: 50%;
+  bottom: max(18px, 3vh);
+  transform: translateX(-50%);
   z-index: 1;
-  max-width: 280px;
+  max-width: min(360px, 40vw);
   font: 600 12px/1.35 ui-sans-serif, system-ui, sans-serif;
-  text-align: left;
+  text-align: center;
   color: rgba(246, 236, 210, 0.75);
   text-shadow: 0 1px 2px #000;
   white-space: pre-line;
@@ -377,7 +380,6 @@
   .menu p { margin-bottom: 14px; font-size: 14px; }
   .accent { margin: 10px 0 8px; }
   .starts-label { margin-top: 16px; }
-  .speed-num { font-size: 52px; }
   .minimap { width: 120px; height: 120px; border-radius: 20px; }
   .pos-n { font-size: 38px; }
   .race-time { font-size: 28px; }
@@ -387,6 +389,7 @@
   .finish-title { font-size: 56px; }
   .lamp { width: 34px; }
   .countdown { padding-top: 18px; }
+  .speed-num { font-size: 56px; }
 }
 
 .flash {
