@@ -178,11 +178,14 @@ function markStem(parts, lean) {
   }
 }
 
-// Green leaves reflect this much of what the pack's glossy materials would. Same for the palms' fronds
-// and the low plants: `gloss` scales each roughness map to the low plants' average (palms 0.42, plants
+// Dev-menu gloss and metallic for all green leaves, palms and low plants alike. Gloss is how much they reflect
+// of what the pack's materials would; it also sharpens or spreads the highlight, and at LEAF_SHINE the
+// roughness is left as authored. `gloss` below scales each roughness map to the low plants' average (palms 0.42, plants
 // 0.33). Trunks, dry sprigs and cacti keep their own finish.
 const LEAF_SHINE = 0.5
 const LEAVES = { PalmLeaves: { gloss: 0.33 / 0.42 }, Vegetation: { gloss: 1 } }
+let leafGloss = LEAF_SHINE
+let leafMetallic = 0
 const leafCopies = new Map()
 
 // The standard material has no reflection strength, so leaves move to the physical one.
@@ -194,12 +197,26 @@ function dimLeaves(parts) {
     if (!leafCopies.has(source)) {
       const material = new THREE.MeshPhysicalMaterial()
       THREE.MeshStandardMaterial.prototype.copy.call(material, source)
-      material.specularIntensity = LEAF_SHINE
-      material.roughness = source.roughness * leaf.gloss
+      // The pack's map would scale the metallic slider down to nothing.
+      material.metalnessMap = null
+      material.userData.baseRoughness = source.roughness * leaf.gloss
       leafCopies.set(source, material)
+      paintFinish(material)
     }
     part.material = leafCopies.get(source)
   }
+}
+
+function paintFinish(material) {
+  material.specularIntensity = leafGloss
+  material.roughness = material.userData.baseRoughness * 2 ** ((LEAF_SHINE - leafGloss) * 2)
+  material.metalness = leafMetallic
+}
+
+export function setLeafFinish(gloss, metallic) {
+  leafGloss = gloss
+  leafMetallic = metallic
+  for (const material of leafCopies.values()) paintFinish(material)
 }
 
 function applyWind(material) {

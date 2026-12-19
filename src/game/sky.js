@@ -13,7 +13,7 @@ import {
   uniform,
   vec2,
 } from 'three/tsl'
-import { setFoliageHue, setPalmBrightness, setWind } from '../flora.js'
+import { setFoliageHue, setLeafFinish, setPalmBrightness, setWind } from '../flora.js'
 import { LOOK } from '../look.js'
 import { setAsphaltSun, terrainHeight } from '../track.js'
 import { setTruckBrightness, SHADOW_LAYER } from '../truck.js'
@@ -106,6 +106,7 @@ export async function createSky({ renderer, scene, debug }) {
     if (made.truckModel) setTruckBrightness(made.truckModel, s.carBrightness)
     setPalmBrightness(s.palmBrightness)
     setFoliageHue(s.foliageHue)
+    setLeafFinish(s.foliageGloss, s.foliageMetallic)
     setWind(s.wind)
     renderer.toneMappingExposure = s.exposure
     sun.color.set(s.sunColor)
