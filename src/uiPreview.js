@@ -106,4 +106,6 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyB' && !hud.settingsOpen()) bar.classList.toggle('is-hidden')
   if (event.code === 'Escape') hud.closeSettings()
 })
+// For scripted recordings (scripts/record_ui_video.cjs): the HUD and the helpers above.
+globalThis.__preview = { hud, show, racing, lap, rivals }
 show(decodeURIComponent(location.hash.slice(1)) in STATES ? decodeURIComponent(location.hash.slice(1)) : 'Menu')
