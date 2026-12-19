@@ -54,6 +54,12 @@ def srgb(r, g, b):
     return (c(r), c(g), c(b))
 
 
+def wood_tone(rgb):
+    """Final grade on both wood textures: 10% less saturated, 10% lighter."""
+    luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+    return tuple(min(1.0, (luma + (c - luma) * 0.9) * 1.1) for c in rgb)
+
+
 def cleanup():
     for obj in list(bpy.data.objects):
         if obj.name == "Icosphere" or obj.name.startswith("Sketchfab_model"):
@@ -122,9 +128,10 @@ def wood_plank_image():
                 light[2] + (dark[2] - light[2]) * t,
             )
             i = (y * w + x) * 4
-            px[i] = srgb(*col)[0]
-            px[i + 1] = srgb(*col)[1]
-            px[i + 2] = srgb(*col)[2]
+            lin = wood_tone(srgb(*col))
+            px[i] = lin[0]
+            px[i + 1] = lin[1]
+            px[i + 2] = lin[2]
             px[i + 3] = 1.0
     img.pixels.foreach_set(px)
     img.pack()
@@ -151,7 +158,7 @@ def wood_post_image():
                 light[2] + (dark[2] - light[2]) * t,
             )
             i = (y * w + x) * 4
-            lin = srgb(*col)
+            lin = wood_tone(srgb(*col))
             px[i] = lin[0]
             px[i + 1] = lin[1]
             px[i + 2] = lin[2]
