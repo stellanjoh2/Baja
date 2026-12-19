@@ -56,7 +56,7 @@ const STOP_RETURN = 0.2
 // Springs push along the body, so a squat pushed the truck back and a lean pushed it out of
 // the corner. This share of that tilt is taken out again, so the sway costs no pace.
 const PUSH_UPRIGHT = 0.5
-const POWER = 224000
+const POWER = 280000
 const MAX_AXLE = 10240
 // Low gear while the truck is slow: more axle torque, and enough extra rear
 // grip to put it down. Full below LOW_FULL m/s, gone by LOW_END, so a crawl
@@ -65,6 +65,11 @@ const LOW_FULL = 4
 const LOW_END = 8
 const LOW_TORQUE = 0.7
 const LOW_GRIP = 0.38
+// Extra rear grip for putting power down, forward drive only, so braking and cornering grip stay
+// as they were. Nothing below DRIVE_FROM m/s (it lifted the front wheels at launch), full from DRIVE_FULL.
+const DRIVE_GRIP = 0.1
+const DRIVE_FROM = 8
+const DRIVE_FULL = 16
 // Low-range reverse. The front axle takes the share the rear cannot hold,
 // which is what climbs a grade with the nose pointing downhill.
 const REVERSE = 0.85
@@ -85,8 +90,9 @@ const LOW_PEDAL = 0.4
 const CORNER_F = 7.2
 const CORNER_R = 8.6
 // Normal driving. The fronts were already at the limit, so more lock only
-// scrubbed. A fifth more lateral bite, given back as a slide builds.
-const TURN = 0.2
+// scrubbed. Two fifths more lateral bite, given back as a slide builds.
+// The AI's corner speeds (TUNE.lateral in ai.js) are planned for this grip.
+const TURN = 0.4
 const LONG_STIFF = 10.5
 const MU_LAT = 1.12
 const MU_LONG = 1.05
@@ -186,8 +192,8 @@ export function airControl(body, pitch, roll, dt) {
   body.applyTorqueImpulse(scale(torque, dt), true)
 }
 
-// Burn and refill rates are per second of a full tank.
-export const NITRO = { burn: 1 / 2.4, refill: 1 / 10, minStart: 0.2, refillDelay: 0.8 }
+// Burn and refill rates are per second of a full tank, so a full one lasts 3 s.
+export const NITRO = { burn: 1 / 3, refill: 1 / 10, minStart: 0.2, refillDelay: 0.8 }
 
 export function createNitro(amount = 1) {
   return { amount, active: false, cooldown: 0 }
@@ -289,7 +295,7 @@ export function applyDrag(body, dt) {
   const v = body.linvel()
   const horiz = Math.hypot(v.x, v.z)
   if (horiz <= 0.4) return
-  const drag = 4.16 * horiz * horiz * dt
+  const drag = 3.4 * horiz * horiz * dt
   body.applyImpulse({ x: (-v.x / horiz) * drag, y: 0, z: (-v.z / horiz) * drag }, true)
 }
 
@@ -609,7 +615,8 @@ export function createVehicle(world, body, corners) {
     }
     drive += (driveTarget - drive) * (1 - Math.exp(-dt * (DRIVE_RISE + (LOW_DRIVE_RISE - DRIVE_RISE) * low)))
     const frontDriven = fourByFour && drive < 0
-    const grip = 1 + LOW_GRIP * low * (1 - drift)
+    const pulling = clamp(drive / 2000, 0, 1) * clamp((speed - DRIVE_FROM) / (DRIVE_FULL - DRIVE_FROM), 0, 1)
+    const grip = 1 + (LOW_GRIP * low + DRIVE_GRIP * pulling) * (1 - drift)
     const [torqueFL, torqueFR, torqueL, torqueR] = driveAxles(drive, wheels, grip, frontDriven)
     // The pedal lights the brake lamps, the handbrake does not. Backing up on the pedal is reverse, not braking.
     brakePedal = clamp(input.brake ?? 0, 0, 1)
@@ -672,7 +679,7 @@ export function createVehicle(world, body, corners) {
       const sens = Math.pow(clamp(load / STATIC, 0.25, 3.5), -0.12)
       let muLat = MU_LAT * sens
       let muLong = MU_LONG * sens
-      if (!wheel.front || frontDriven) muLong *= 1 + LOW_GRIP * low * (1 - drift)
+      if (!wheel.front || frontDriven) muLong *= grip
       const turn = 1 + TURN * (1 - drift)
       muLat *= turn
       let corner = (wheel.front ? CORNER_F : CORNER_R) * load * turn

@@ -1927,7 +1927,7 @@ async function main() {
       }
       rig.pace += (kmh - rig.pace) * (1 - Math.exp(-4.2 * dt))
       rig.kmh = kmh
-      const speed01 = clamp(rig.pace / 108, 0, 1)
+      const speed01 = clamp(rig.pace / 119, 0, 1)
       if (!autoRace) cameraHigh = PLAY_CAMS[playCam] !== 'close'
       const high = cameraHigh
       const gas = paused ? 0 : latestInput.throttle
@@ -2239,7 +2239,7 @@ async function main() {
     }
     {
       // Road rumble: small, faster with speed, gone in the air.
-      const pace = grounded > 0 ? clamp(kmh / 110, 0, 1) : 0
+      const pace = grounded > 0 ? clamp(kmh / 121, 0, 1) : 0
       // Phases advance by frequency × time step, so a change of speed bends the wave instead of
       // jumping it. Uneven frequencies keep it from repeating; the fast one is only a trace.
       const step = Math.max(0, fpsHead.t - fpsHead.lastT) * FPS_RUMBLE_RATE
@@ -2352,7 +2352,7 @@ async function main() {
     } else if (playView === 'top') {
       spec.on = false
       const yaw = Math.atan2(forward.x, forward.z)
-      const pace = clamp(kmh / 120, 0, 1)
+      const pace = clamp(kmh / 132, 0, 1)
       const height = 18 + pace * 8
       const back = 2
       const ahead = 5 + pace * 6

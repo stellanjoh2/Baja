@@ -50,12 +50,13 @@ const line = new Float64Array(N)
 const vmax = new Float64Array(N)
 const crestCap = new Float64Array(N)
 
-// lateral: the truck holds about 6.3 m/s² at full lock on flat dirt; plan just under that
-// so there is a little steering left to correct with.
+// lateral: what the truck can hold in a bend, less a little steering to correct with. It goes
+// with TURN in vehicle.js. brake: planned gentler than the truck can stop, so the drivers
+// arrive at a bend settled instead of running wide. Retune both when the truck gets faster.
 const TUNE = {
-  lateral: 6.15,
-  brake: 6.8,
-  crest: 1.22,
+  lateral: 7.2,
+  brake: 5.8,
+  crest: 1.3,
   jump: 23,
   top: 86,
 }

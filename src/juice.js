@@ -1115,7 +1115,7 @@ export function createJuice(scene) {
     const tau = rising ? 0.09 : 0.28
     voice.load += (gas - voice.load) * (1 - Math.exp(-step / tau))
     const load = voice.load
-    const drive = clamp(Math.abs(car.speed) / 36, 0, 1)
+    const drive = clamp(Math.abs(car.speed) / 40, 0, 1)
     const gasBoost = !muted && !car.paused && car.gainScale > 0.04 && car.nitro > 0.45 && car.throttle > 0.25
     const rate = clamp((0.76 + load * 0.34 + drive * 0.52) * voice.detune, 0.72, 1.68)
     const cutoff = 680 + load * 4600 + drive * 1800
