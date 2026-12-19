@@ -296,6 +296,8 @@ every control in one place, by its kind. They follow Sound, Master volume, Effec
 3. `npx vite build` still passes.
 4. Keyboard: Tab reaches every button and the focus ring shows.
 5. Update this guide, and the preview page if a screen or state was added.
+6. For anything bigger than a tweak, the producer has `ui-reviewer` (`docs/studio/agents/ui-reviewer.md`)
+   check it: alignment at 2×, every size, the rules here, readability and motion. It reports; the maker fixes.
 
 ---
 

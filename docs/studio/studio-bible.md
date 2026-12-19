@@ -37,7 +37,7 @@ If the first two pull against each other, or speed would cost visible quality, s
 - **The main session is producer.** It does small tweaks itself. For bigger work it briefs one agent.
 - **Makers** edit: `vehicle-engineer`, `race-designer`, `world-artist`, `asset-artist`,
   `graphics-engineer`, `ui-camera-designer`, `audio-designer`.
-- **Checkers** only report: `placement-auditor`, `qa-tester`, `performance-auditor`.
+- **Checkers** only report: `placement-auditor`, `qa-tester`, `performance-auditor`, `ui-reviewer`.
 
 ## Producer rules
 
@@ -51,6 +51,7 @@ If the first two pull against each other, or speed would cost visible quality, s
   - Truck or rivals: `qa-tester`
   - Anything placed or moved, or the track's shape: `placement-auditor`
   - Shaders, effects, or many new objects: `performance-auditor`
+  - Menus, HUD, loading screen, interface motion, or 2D art in the world (signs, logos, decals): `ui-reviewer`
 - Give findings back to the maker who owns the file. Checkers never fix what they find.
 - `performance-auditor` runs alone. Other agents' tests or page reloads spoil its timings.
 
