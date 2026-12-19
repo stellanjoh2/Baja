@@ -77,7 +77,8 @@ The loading screen in `index.html` repeats a few of these values as plain colour
   ```
 
   The stroke grows with the text: about 5 px at 14–17 px, 7 px at 30–70 px, 9–10 px above that.
-- **Sizes** use `clamp()`, so they follow the window and stop at a smallest and largest size.
+- **Sizes** are fixed values at the 1600×900 baseline. The interface scale makes them follow the window
+  (section 5, Screen sizes).
 
 ---
 
@@ -134,8 +135,35 @@ other racing games have taught them to.
 - **Bottom middle:** the small developer status line (controller, wheels down, camera, graphics backend).
 - **Suspension gauges** (FL, FR, RL, RR): developer builds only, beside the minimap. Players don't see them.
 
-Every edge gap is `max(fixed px, a share of the window)`, so big screens get more room and small ones never
-get less than the fixed size. The loading screen uses 5% of the window.
+Edge gaps are `--edge-x` and `--edge-y` (40 and 28 px at the baseline). The loading screen keeps 5% of the
+window.
+
+### Screen sizes
+
+The whole interface is designed at **1600×900** and scaled as one piece, so it keeps the same proportions on
+every screen:
+
+| Window | Scale |
+|---|---|
+| 1280×720 (small laptop) | 0.8, the smallest |
+| 1600×900 | 1 |
+| 1920×1080 | 1.2 |
+| 2560×1440, 3440×1440 (ultrawide) | 1.6 |
+| 3840×2160 (4K) | 2.4 (up to 3) |
+| 500 px high or less (phones on their side) | 1, with the phone sizes below |
+
+How: `fitUi()` in `hud.js` sets `--ui` to the smaller of height ÷ 900 and width ÷ 1600, on load and on every
+resize, and `hud.css` puts `zoom: var(--ui)` on `.hud` and `.pause`. On an ultrawide screen the height
+decides, so the HUD keeps its size and the extra width stays open. The minimap canvas draws at the screen's
+density times the scale, so it stays sharp.
+
+**Rule:** no `vw` or `vh` in `hud.css` outside the phone media query. Zoom would scale them a second time.
+Write a fixed size for 1600×900, and let the scale do the rest.
+
+The loading screen runs before `hud.js`, so its sizes in `index.html` follow the window directly with
+`min(…vw, …vh)`.
+
+Check a change at 1280×720, 1600×900, 3840×2160 and 814×380.
 
 ### The other screens
 
@@ -197,7 +225,7 @@ the HUD's elements.
 
 ## 8. Checking a change
 
-1. On `ui.html`: every screen your change touches, at 1600×900 and at 814×380.
+1. On `ui.html`: every screen your change touches, at 1600×900, 3840×2160 and 814×380.
 2. In the game: drive a lap, pause, finish a race, and try auto-race. Watch for text over bright sand and
    anything that flickers.
 3. `npx vite build` still passes.

@@ -116,10 +116,24 @@ export function createHud(startNames = []) {
 
   const map = add('canvas', 'minimap', dockLeft)
   const MAP = 168
-  const dpr = Math.min(window.devicePixelRatio || 1, 3)
-  map.width = Math.round(MAP * dpr)
-  map.height = Math.round(MAP * dpr)
   const ctx = map.getContext('2d')
+  // Canvas pixels per CSS pixel: the screen's density times the interface scale, so the map stays sharp.
+  let mapPx = 1
+
+  // One scale for the whole interface (--ui in hud.css): 1 at 1600×900, growing with the window up to 4K
+  // and down to 0.8 on small laptops. Phones held sideways (500 px high or less) keep 1: hud.css has
+  // their own sizes.
+  function fitUi() {
+    const w = window.innerWidth
+    const h = window.innerHeight
+    const ui = h <= 500 ? 1 : Math.min(3, Math.max(0.8, Math.min(h / 900, w / 1600)))
+    document.documentElement.style.setProperty('--ui', ui.toFixed(3))
+    mapPx = Math.min((window.devicePixelRatio || 1) * ui, 4)
+    map.width = Math.round(MAP * mapPx)
+    map.height = Math.round(MAP * mapPx)
+  }
+  fitUi()
+  window.addEventListener('resize', fitUi)
 
   const status = add('div', 'status', root)
   const calloutEl = add('div', 'callout', root)
@@ -272,7 +286,7 @@ export function createHud(startNames = []) {
       }, 1100)
     },
     setMinimap(points, x, z, yaw, others = []) {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.setTransform(mapPx, 0, 0, mapPx, 0, 0)
       ctx.clearRect(0, 0, MAP, MAP)
       const n = points.length
       if (!n) return

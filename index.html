@@ -39,10 +39,11 @@
         letter-spacing: 0.04em;
         font-variant-numeric: tabular-nums;
       }
-      /* The logo in the bottom-right corner. A pseudo-element, so loading.js never touches it. */
+      /* The logo in the bottom-right corner. A pseudo-element, so loading.js never touches it.
+         Sizes here follow the window directly (min of vw and vh), since hud.js and its scale aren't loaded yet. */
       #loading::before {
         content: '';
-        width: clamp(253px, 36.8vw, 598px);
+        width: clamp(253px, min(36.8vw, 65vh), 1500px);
         aspect-ratio: 960 / 488;
         margin-right: -6px;
         background: url('/textures/logo.webp') right bottom / contain no-repeat;
@@ -54,7 +55,7 @@
         position: absolute;
         left: max(36px, 5vw);
         top: max(32px, 5vh);
-        width: clamp(220px, 30vw, 460px);
+        width: clamp(220px, min(30vw, 53vh), 1200px);
       }
       .load-label {
         display: flex;
@@ -62,19 +63,19 @@
         align-items: baseline;
         gap: 12px;
         margin: 0 6px 8px;
-        font: italic 900 clamp(14px, 1.5vw, 20px) / 1 ui-sans-serif, system-ui, sans-serif;
+        font: italic 900 clamp(14px, min(1.25vw, 2.2vh), 48px) / 1 ui-sans-serif, system-ui, sans-serif;
         letter-spacing: 0.06em;
         text-transform: uppercase;
         color: #f6ecd2;
-        -webkit-text-stroke: 5px #141210;
+        -webkit-text-stroke: clamp(5px, 0.55vh, 12px) #141210;
         paint-order: stroke fill;
-        text-shadow: 0 3px 0 #141210;
+        text-shadow: 0 clamp(3px, 0.35vh, 8px) 0 #141210;
       }
       .load-pct { color: #ffd21f; font-size: 1.3em; }
       .load-bar {
         position: relative;
-        height: clamp(22px, 2.4vw, 32px);
-        border: 5px solid #141210;
+        height: clamp(22px, min(2vw, 3.6vh), 80px);
+        border: clamp(5px, 0.55vh, 12px) solid #141210;
         border-radius: 999px;
         overflow: hidden;
         /* A faint chequer in the empty part, the finish still to come. */
