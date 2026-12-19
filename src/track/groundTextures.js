@@ -1,13 +1,14 @@
 // Loading and unpacking the ground textures.
 import * as THREE from 'three/webgpu'
 import { dot, float, max, sqrt, vec3 } from 'three/tsl'
+import { loadTexture } from '../loaders.js'
 
 const groundTexCache = new Map()
 export function loadGroundTexture(file, srgb) {
   const key = `${file}:${srgb ? 1 : 0}`
   let tex = groundTexCache.get(key)
   if (tex) return tex
-  tex = new THREE.TextureLoader().load(`/textures/ground/${file}.jpg`)
+  tex = loadTexture(`/textures/ground/${file}.ktx2`)
   tex.wrapS = THREE.RepeatWrapping
   tex.wrapT = THREE.RepeatWrapping
   tex.anisotropy = 8

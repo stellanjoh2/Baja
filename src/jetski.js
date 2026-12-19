@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu'
 import { float, smoothstep, uv, vec3 } from 'three/tsl'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { addRider } from './driver.js'
 import { BRIDGE_S, WATER_LEVEL, pointAtS } from './track.js'
+import { markAfloat } from './seaLight.js'
 import { SPOT, YAW } from './yacht.js'
 import { BLUE, CREAM, GREEN, MAGENTA, ORANGE, RED } from './palette.js'
 import { recolor } from './recolor.js'
@@ -315,6 +316,7 @@ export async function createJetskis(scene) {
         yaw: SEAT.yaw,
         scale: SEAT.scale,
       })
+      markAfloat(root)
 
       skis.push({ root, wake, path: patrol.path, phase: spec.phase, bank: 0 })
     }

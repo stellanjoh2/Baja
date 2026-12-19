@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { nearestOnTrack, terrainHeight } from './track.js'
 
 // From scripts/lighthouse_blender.py: ~12.9k tris, base centered on the origin at y = 0.

@@ -1,34 +1,19 @@
 import * as THREE from 'three/webgpu'
-import { attribute, clamp, distance, float, floor, mix, mod, select, texture, uv, vec3 } from 'three/tsl'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { attribute, clamp, float, floor, fwidth, instanceIndex, select, texture, uv, varying, vec2 } from 'three/tsl'
+import { GLTFLoader } from './loaders.js'
 import { pointAtT, terrainHeight } from './track.js'
-import { BLUE, BLUE_DEEP, CREAM, MAGENTA, TEAL, YELLOW } from './palette.js'
+import { COLS, ROWS, printAtlas } from './balloonPrints.js'
 
 const MODEL_URL = '/models/hot_air_balloon_low_poly.glb'
 // Real sport balloons stand ~25–30 m crown to basket floor (envelope ~17 m wide).
-const HEIGHT = 28
+// 10% over that, so the prints read from the road.
+const HEIGHT = 30.8
 // Helicopter cruises ~36 m up. Cruise height is 20% under the old 52 m band, then 10 m lower.
 const BASE_ALT = 52
 const ALT_SCALE = 0.8
 const ALT_DROP = 10
-// Blue gore in the source texture. White stripes and the basket are the other texels.
-const ENVELOPE = new THREE.Color(0x18a3f9)
-// Checker rows up the envelope. The lower bulb is one long face, so those cuts
-// are closer together and the squares stay square instead of turning into stripes.
-const RING_V = [0.12, 0.16, 0.2, 0.24, 0.28, 0.325, 0.417, 0.5, 0.583, 0.667, 0.75, 0.828, 0.917]
-// Cool pairs sit far enough apart in lightness for the checker to read. Odd count: five Baja flag balloons, four cool.
-const FLAG = [MAGENTA, YELLOW]
-const PAIRS = [
-  [TEAL, BLUE_DEEP],
-  [TEAL, CREAM],
-  [BLUE, CREAM],
-  FLAG,
-  FLAG,
-  FLAG,
-  FLAG,
-  FLAG,
-  [BLUE_DEEP, BLUE],
-]
+// The envelope's UVs start above this. Basket and ropes sit below it.
+const ENVELOPE_V = 0.07
 
 // Spread along the lap, pushed off to alternating sides of the road.
 const SPOTS = [
@@ -46,25 +31,46 @@ const SPOTS = [
   { x: 160.9, z: 109.4, alt: -2, radius: 12, speed: -0.008, phase: 4.2 },
 ]
 
-// Checker on the envelope, two flat hues per balloon. Basket and ropes stay as authored.
-function goreMaterial(src) {
+// How far up the fabric each vertex sits, in print rows. The UVs squash the long lower bulb,
+// so this follows the real length of the envelope's outline instead.
+function addPrintRows(geometry) {
+  const { position, uv: coord } = geometry.attributes
+  const rings = new Map()
+  for (let i = 0; i < position.count; i++) {
+    const v = coord.getY(i)
+    if (v < ENVELOPE_V) continue
+    const key = v.toFixed(2)
+    const ring = rings.get(key) ?? { v, y: position.getY(i), radius: 0, length: 0 }
+    ring.radius = Math.max(ring.radius, Math.hypot(position.getX(i), position.getZ(i)))
+    rings.set(key, ring)
+  }
+  const sorted = [...rings.values()].sort((a, b) => a.v - b.v)
+  for (let i = 1; i < sorted.length; i++) {
+    const [a, b] = [sorted[i - 1], sorted[i]]
+    b.length = a.length + Math.hypot(b.y - a.y, b.radius - a.radius)
+  }
+  const total = sorted[sorted.length - 1].length
+  const rows = new Float32Array(position.count)
+  for (let i = 0; i < position.count; i++) {
+    const ring = rings.get(coord.getY(i).toFixed(2))
+    if (ring) rows[i] = (ring.length / total) * ROWS
+  }
+  geometry.setAttribute('printRow', new THREE.BufferAttribute(rows, 1))
+}
+
+// A different print per balloon on the envelope. Basket and ropes stay as authored.
+function envelopeMaterial(src, count) {
   const material = new THREE.MeshStandardNodeMaterial({
     roughness: src.roughness,
     metalness: src.metalness,
   })
-  const sampled = texture(src.map)
-  const blue = vec3(ENVELOPE.r, ENVELOPE.g, ENVELOPE.b)
-  const white = vec3(1, 1, 1)
-  const t = clamp(sampled.r.sub(blue.r).div(white.r.sub(blue.r)), 0, 1)
-  const envelope = distance(sampled.rgb, mix(blue, white, t)).lessThan(0.2)
-
-  const coord = uv()
-  const col = floor(coord.x.mul(16))
-  let row = float(0)
-  for (const cut of RING_V) row = row.add(select(coord.y.greaterThan(cut), float(1), float(0)))
-  const odd = mod(col.add(row), 2).greaterThan(0.5)
-  const check = select(odd, attribute('goreB', 'vec3'), attribute('goreA', 'vec3'))
-  material.colorNode = select(envelope, check, sampled.rgb)
+  const panel = vec2(uv().x.mul(COLS), attribute('printRow', 'float'))
+  // Flat panels, with each edge blended over one screen pixel so far balloons don't shimmer.
+  const edge = floor(panel.add(0.5))
+  const texel = edge.add(clamp(panel.sub(edge).div(fwidth(panel).max(0.0001)), -0.5, 0.5))
+  const row = clamp(texel.y, 0.5, ROWS - 0.5).add(floor(varying(float(instanceIndex)).add(0.5)).mul(ROWS))
+  const print = texture(printAtlas(count), vec2(texel.x.div(COLS), row.div(ROWS * count)))
+  material.colorNode = select(uv().y.greaterThan(ENVELOPE_V), print.rgb, texture(src.map).rgb)
   return material
 }
 
@@ -86,25 +92,9 @@ export async function createBalloons(scene) {
   const geometry = srcMesh.geometry.clone()
   geometry.applyMatrix4(srcMesh.matrixWorld)
 
-  const colorA = new THREE.Color()
-  const colorB = new THREE.Color()
-  const dataA = new Float32Array(SPOTS.length * 3)
-  const dataB = new Float32Array(SPOTS.length * 3)
-  SPOTS.forEach((_, i) => {
-    const [hexA, hexB] = PAIRS[i % PAIRS.length]
-    colorA.set(hexA)
-    colorB.set(hexB)
-    dataA[i * 3] = colorA.r
-    dataA[i * 3 + 1] = colorA.g
-    dataA[i * 3 + 2] = colorA.b
-    dataB[i * 3] = colorB.r
-    dataB[i * 3 + 1] = colorB.g
-    dataB[i * 3 + 2] = colorB.b
-  })
-  geometry.setAttribute('goreA', new THREE.InstancedBufferAttribute(dataA, 3))
-  geometry.setAttribute('goreB', new THREE.InstancedBufferAttribute(dataB, 3))
+  addPrintRows(geometry)
 
-  const mesh = new THREE.InstancedMesh(geometry, goreMaterial(srcMesh.material), SPOTS.length)
+  const mesh = new THREE.InstancedMesh(geometry, envelopeMaterial(srcMesh.material, SPOTS.length), SPOTS.length)
   mesh.name = 'Balloons'
   mesh.castShadow = false
   mesh.receiveShadow = false

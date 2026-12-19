@@ -1,5 +1,6 @@
 // The renderer, its size, and the three.js Inspector.
 import * as THREE from 'three/webgpu'
+import { startTextures } from '../loaders.js'
 import { actions } from './input.js'
 import { game } from './state.js'
 
@@ -19,6 +20,7 @@ export async function createRenderer() {
   renderer.shadowMap.enabled = true
   document.body.prepend(renderer.domElement)
   await renderer.init()
+  startTextures(renderer)
   const backend = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2'
 
   // F5, dev only: the three.js Inspector (live fps, CPU and GPU time per pass, draw calls,

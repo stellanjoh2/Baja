@@ -1,9 +1,28 @@
 // The chase camera, high and close: a rig of springs behind the truck, the thump of landings and
 // hits, and looking around with the mouse.
 import * as THREE from 'three/webgpu'
+import { groundFace, terrainHeight } from '../track.js'
 import { game, PLAY_CAMS } from '../game/state.js'
 import { clamp } from '../track/math.js'
 import { damp, dampFollow, smooth01 } from './spring.js'
+
+// Meters the lens keeps above the ground. Downhill the road behind the truck is higher than the
+// truck, and the close camera's low boom would run into it. It eases up to CLEAR and never goes
+// under CLEAR_MIN, however sudden the bump.
+const CLEAR = 0.8
+const CLEAR_MIN = 0.45
+// How far from the lens to the truck the ground is checked too, and the room the sight line keeps
+// over it. The lens is about to pass there, so this also lifts it ahead of a crest.
+const SIGHT = [0.25, 0.5]
+const SIGHT_CLEAR = 0.35
+// Spring rates: quick up, slow down, so it does not bob over every bump.
+const CLEAR_UP = 18
+const CLEAR_DOWN = 4
+
+// The drawn ground is flat between its corners, so it can stand a little over the smooth height.
+function groundAt(x, z) {
+  return Math.max(terrainHeight(x, z), groundFace(x, z)?.y ?? -Infinity)
+}
 
 export function createChase({ race, car, camera, canvas, freeCam }) {
   const { model, body, velocity, forward } = car
@@ -45,6 +64,9 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     ax: 0,
     ay: 5,
     az: -12,
+    // Meters the ground check has raised the lens.
+    clear: 0,
+    clearV: 0,
     avx: 0,
     avy: 0,
     avz: 0,
@@ -102,6 +124,30 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
       rig.orbitYaw = clamp(rig.orbitYaw - event.movementX * 0.0022, -2.4, 2.4)
       rig.orbitPitch = clamp(rig.orbitPitch - event.movementY * 0.0014, -0.32, 0.4)
     })
+  }
+
+  // Raises the lens off the ground behind the truck.
+  function clearGround(dt, snap) {
+    const at = camera.position
+    const ground = groundAt(at.x, at.z)
+    let need = Math.max(0, ground + CLEAR - at.y)
+    const truckY = model.position.y + 1.1
+    for (const f of SIGHT) {
+      const g = groundAt(at.x + (model.position.x - at.x) * f, at.z + (model.position.z - at.z) * f)
+      need = Math.max(need, (g + SIGHT_CLEAR - truckY * f) / (1 - f) - at.y)
+    }
+    if (snap) {
+      rig.clear = need
+      rig.clearV = 0
+    } else {
+      ;[rig.clear, rig.clearV] = damp(rig.clear, rig.clearV, need, need > rig.clear ? CLEAR_UP : CLEAR_DOWN, 1, dt)
+    }
+    const least = Math.max(0, ground + CLEAR_MIN - at.y)
+    if (rig.clear < least) {
+      rig.clear = least
+      rig.clearV = Math.max(0, rig.clearV)
+    }
+    at.y += rig.clear
   }
 
   function update(dt, { counting, cineShot }, targetYaw) {
@@ -167,7 +213,8 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     const swayT = tiltT * swayPerTilt
     const anchorGap = Math.hypot(rig.ax - model.position.x, rig.az - model.position.z)
 
-    if (game.cameraSnap || anchorGap > 8) {
+    const snap = game.cameraSnap || anchorGap > 8
+    if (snap) {
       rig.dist = distT
       rig.distV = 0
       rig.pitch = pitchT
@@ -247,6 +294,7 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     // Same angle on both cameras: the rig drops, nods down a little, then springs back up.
     const thump = landCam.y * rig.dist
     camera.position.y += thump
+    clearGround(dt, snap)
 
     const lookAhead = rig.ahead * (1 - orbit)
     const viewRoll = rig.roll + landCam.roll + rig.tilt * (1 - orbit)

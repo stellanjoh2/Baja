@@ -117,6 +117,11 @@ export function createReplay({ race, car, crowd, heli, drone, camera }) {
         game.replayCam = (game.replayCam + 1) % REPLAY_CAMS.length
       }
     }
+    // Off on a flyby he is far from the truck, with hills in between. Skip his shot.
+    if (replayLive && !crashOn && REPLAY_CAMS[game.replayCam] === 'heli' && heli.flyby) {
+      game.replayCamT = 0
+      game.replayCam = (game.replayCam + 1) % REPLAY_CAMS.length
+    }
     return replayLive
   }
 

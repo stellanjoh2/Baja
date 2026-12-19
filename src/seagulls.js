@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { attribute, float, floor, fract, int, ivec2, mix, mod, referenceAttribute, textureLoad, transformNormal, transformNormalToView, uniform, varying, vec4 } from 'three/tsl'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { foodTruckSpots } from './foodTruck.js'
 import { HEIGHT as TOWER_HEIGHT, SPOT as TOWER } from './lighthouse.js'
 import { outputFor } from './slowmoAudio.js'
@@ -20,8 +20,8 @@ const GULL_LEVEL = 0.5
 const CRY_REST = 3
 // The baked flock is ~10 m tall. Drawn smaller so the birds read at a distance.
 const FLOCK_SCALE = 0.75
-// Clear air between the lamp and the bottom of the flock.
-const ABOVE_LAMP = 12
+// From the tower top to the middle of the flock, which leaves about 4 m of air under the birds.
+const ABOVE_LAMP = 8
 // Beside the hull, about level with the superstructure. The mast tops out near 23 m.
 const BESIDE_YACHT = 18
 // Starboard, the side that faces the beach. The beam is ~14 m, so this clears the hull.

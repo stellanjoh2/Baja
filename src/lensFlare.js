@@ -65,7 +65,8 @@ async function loadMaps() {
   return maps
 }
 
-function buildElements(root, look, maps, uVisibility, uIntensity) {
+// Elements on the sun (offset 0) and the ghosts strung along the axis each have their own intensity.
+function buildElements(root, look, maps, uVisibility, uIntensity, uGhostIntensity) {
   const items = []
   for (const el of expandLook(look)) {
     const map = maps[el.shape]
@@ -74,7 +75,7 @@ function buildElements(root, look, maps, uVisibility, uIntensity) {
     const uTint = uniform(new THREE.Color(el.color[0], el.color[1], el.color[2]))
     const uElIntensity = uniform(el.intensity)
     const sample = texture(map)
-    const gain = uElIntensity.mul(uIntensity).mul(uVisibility)
+    const gain = uElIntensity.mul(el.offset === 0 ? uIntensity : uGhostIntensity).mul(uVisibility)
     const tinted = sample.rgb.mul(vec3(uTint.r, uTint.g, uTint.b))
 
     const mat = new THREE.MeshBasicNodeMaterial({
@@ -141,9 +142,10 @@ function edgeFactor(nx, ny, edgeFade, allowOffScreen) {
  * @param {THREE.PerspectiveCamera} opts.camera
  * @param {*} opts.RAPIER
  * @param {import('@dimforge/rapier3d-compat').World} opts.world
- * @param {THREE.Vector3} opts.sunDir  unit direction toward the sun (mutated by the caller)
+ * @param {THREE.Vector3} opts.sunDir  unit direction toward the sun in the sky picture (mutated by the caller)
+ * @param {object|null} opts.meter  sunMeter.js; without one a physics ray stands in, which misses the mountains
  */
-export async function createSunLensFlare({ camera, RAPIER, world, sunDir }) {
+export async function createSunLensFlare({ camera, RAPIER, world, sunDir, meter }) {
   const maps = await loadMaps()
 
   const root = new THREE.Group()
@@ -153,8 +155,9 @@ export async function createSunLensFlare({ camera, RAPIER, world, sunDir }) {
 
   const uVisibility = uniform(0)
   const uIntensity = uniform(1.74)
+  const uGhostIntensity = uniform(1.74)
   const uScale = uniform(1.5)
-  const items = buildElements(root, SUN_LOOK, maps, uVisibility, uIntensity)
+  const items = buildElements(root, SUN_LOOK, maps, uVisibility, uIntensity, uGhostIntensity)
 
   let enabled = true
   let edgeFade = 0.2
@@ -163,7 +166,20 @@ export async function createSunLensFlare({ camera, RAPIER, world, sunDir }) {
   let visibility = 0
 
   const _sunNdc = new THREE.Vector3()
+  // Where the last frame had the sun, for the meter. Null until one is drawn with it in view.
+  let drawn = null
   const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 })
+
+  function rayOpen() {
+    ray.origin.x = camera.position.x
+    ray.origin.y = camera.position.y
+    ray.origin.z = camera.position.z
+    ray.dir.x = sunDir.x
+    ray.dir.y = sunDir.y
+    ray.dir.z = sunDir.z
+    // Statics only — a passing truck shouldn't snuff the sun flare.
+    return world.castRay(ray, 400, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC) ? 0 : 1
+  }
 
   function update(dt) {
     if (!enabled) {
@@ -173,22 +189,17 @@ export async function createSunLensFlare({ camera, RAPIER, world, sunDir }) {
       return
     }
 
+    // Or the flare trails a turning camera by a frame.
+    camera.updateMatrixWorld()
     _sunNdc.copy(camera.position).addScaledVector(sunDir, 500)
     _sunNdc.project(camera)
     const behind = _sunNdc.z > 1
     const edge = behind ? 0 : edgeFactor(_sunNdc.x, _sunNdc.y, edgeFade, allowOffScreen)
 
-    ray.origin.x = camera.position.x
-    ray.origin.y = camera.position.y
-    ray.origin.z = camera.position.z
-    ray.dir.x = sunDir.x
-    ray.dir.y = sunDir.y
-    ray.dir.z = sunDir.z
-    // Statics only — a passing truck shouldn't snuff the sun flare.
-    const hit = world.castRay(ray, 400, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC)
-    const occ = hit ? 0 : 1
+    if (meter && drawn) meter.measure(drawn.x, drawn.y, camera.aspect)
+    drawn = edge > 0 ? { x: _sunNdc.x, y: _sunNdc.y } : null
 
-    const target = edge * occ
+    const target = edge * (edge > 0 ? meter?.open ?? rayOpen() : 0)
     const fade = Math.max(1e-4, occlusionFade)
     visibility += (target - visibility) * (1 - Math.exp(-dt / fade))
     if (visibility < 0.001) visibility = 0
@@ -207,6 +218,8 @@ export async function createSunLensFlare({ camera, RAPIER, world, sunDir }) {
     set enabled(v) { enabled = !!v },
     get intensity() { return uIntensity.value },
     set intensity(v) { uIntensity.value = +v },
+    get ghostIntensity() { return uGhostIntensity.value },
+    set ghostIntensity(v) { uGhostIntensity.value = +v },
     get scale() { return uScale.value },
     set scale(v) { uScale.value = +v },
     get edgeFade() { return edgeFade },

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { framePoint, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 

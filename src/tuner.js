@@ -3,14 +3,8 @@ import { LOOK } from './look.js'
 
 const STORAGE_KEY = 'mad-cup-look-v4'
 
-const SECTIONS = [
-  ['HDRI', [
-    ['hdriBrightness', 'Brightness', 0, 8, 0.01],
-    ['hdriRotation', 'Rotation', -180, 180, 1],
-  ]],
-  ['Mountain vista', [
-    ['vistaRotation', 'Rotation', -180, 180, 1],
-  ]],
+// What happens to the finished picture.
+const POST = [
   ['Exposure', [
     ['exposure', 'Exposure', 0.2, 3, 0.01],
     ['toneMapping', 'Tone mapping', Object.keys(TONE_MAPPINGS)],
@@ -21,36 +15,10 @@ const SECTIONS = [
     ['bloomThreshold', 'Threshold', 0, 2, 0.01],
     ['bloomTint', 'Tint'],
   ]],
-  ['Sun', [
-    ['sunColor', 'Color'],
-    ['sunIntensity', 'Intensity', 0, 8, 0.05],
-    ['sunElevation', 'Elevation', 5, 89, 0.5],
-    ['sunAzimuth', 'Azimuth', -180, 180, 1],
-    ['sunShadowOpacity', 'Shadow opacity', 0, 1, 0.01],
-  ]],
-  ['Sun flare', [
-    ['flareIntensity', 'Intensity', 0, 3, 0.01],
-    ['flareScale', 'Scale', 0, 3, 0.01],
-  ]],
-  ['Ambient', [
-    ['skyColor', 'Sky color'],
-    ['groundColor', 'Ground color'],
-    ['hemiIntensity', 'Intensity', 0, 4, 0.05],
-  ]],
   ['Ambient occlusion', [
     ['aoStrength', 'Strength (0 is off)', 0, 4, 0.05],
     ['aoRadius', 'Radius (m)', 0.1, 4, 0.05],
     ['aoSunlit', 'In sunlight', 0, 1, 0.01],
-  ]],
-  ['Atmosphere', [
-    ['background', 'Sky'],
-    ['fogColor', 'Fog color'],
-    ['fogOpacity', 'Opacity', 0, 1, 0.01],
-    ['fogNear', 'Fog start', 0, 400, 1],
-    ['fogFar', 'Fog end', 10, 600, 1],
-  ]],
-  ['Water', [
-    ['waterColor', 'Color'],
   ]],
   ['Grade', [
     ['contrast', 'Contrast', 0.5, 2, 0.01],
@@ -67,6 +35,16 @@ const SECTIONS = [
     ['aberration', 'Chromatic aberration', 0, 1, 0.01],
     ['aberrationScale', 'Aberration scale', 0, 2, 0.01],
     ['lensDirt', 'Dirt strength', 0, 4, 0.01],
+    ['lensDirtTint', 'Dirt tint'],
+    ['lensDirtThreshold', 'Dirt threshold', 0.1, 12, 0.1],
+  ]],
+  ['Sun flare', [
+    ['flareIntensity', 'Sun intensity', 0, 3, 0.01],
+    ['flareGhostIntensity', 'Ghost intensity', 0, 8, 0.01],
+    ['flareScale', 'Scale', 0, 3, 0.01],
+    // On the HDRI, so a match holds when the sky turns. The sunlight has its own pair.
+    ['flareSkyElevation', 'Elevation', -5, 89, 0.1],
+    ['flareSkyAzimuth', 'Azimuth', -180, 180, 0.1],
   ]],
   // Focus height runs from 0 at the bottom of the screen to 1 at the top.
   ['Tilt shift', [
@@ -75,8 +53,39 @@ const SECTIONS = [
     ['tiltBand', 'Sharp band', 0, 0.5, 0.01],
     ['tiltFalloff', 'Falloff', 0.02, 1, 0.01],
   ]],
-  ['Cars', [
-    ['carBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
+]
+
+// The world and its light.
+const ENV = [
+  ['HDRI', [
+    ['hdriBrightness', 'Brightness', 0, 8, 0.01],
+    ['hdriRotation', 'Rotation', -180, 180, 1],
+  ]],
+  ['Mountain vista', [
+    ['vistaRotation', 'Rotation', -180, 180, 1],
+  ]],
+  ['Sun', [
+    ['sunColor', 'Color'],
+    ['sunIntensity', 'Intensity', 0, 8, 0.05],
+    ['sunElevation', 'Elevation', 5, 89, 0.5],
+    ['sunAzimuth', 'Azimuth', -180, 180, 1],
+    ['sunShadowOpacity', 'Shadow opacity', 0, 1, 0.01],
+  ]],
+  ['Ambient', [
+    ['skyColor', 'Sky color'],
+    ['groundColor', 'Ground color'],
+    ['seaGroundColor', 'Ground color at sea'],
+    ['hemiIntensity', 'Intensity', 0, 4, 0.05],
+  ]],
+  ['Atmosphere', [
+    ['background', 'Sky'],
+    ['fogColor', 'Fog color'],
+    ['fogOpacity', 'Opacity', 0, 1, 0.01],
+    ['fogNear', 'Fog start', 0, 400, 1],
+    ['fogFar', 'Fog end', 10, 600, 1],
+  ]],
+  ['Water', [
+    ['waterColor', 'Color'],
   ]],
   ['Foliage', [
     ['palmBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
@@ -84,6 +93,13 @@ const SECTIONS = [
     ['foliageGloss', 'Glossiness', 0, 1, 0.01],
     ['foliageMetallic', 'Metallic', 0, 1, 0.01],
     ['wind', 'Wind sway', 0, 3, 0.05],
+  ]],
+  ['Wood', [
+    ['woodBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
+    ['woodSaturation', 'Saturation', 0, 2.5, 0.01],
+  ]],
+  ['Cars', [
+    ['carBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
   ]],
 ]
 
@@ -170,57 +186,61 @@ export function createTuner(onChange, { onClose, keepOpen, onStow } = {}) {
   root.className = 'tuner'
   root.hidden = true
   root.innerHTML = '<div class="tuner-head"><div class="tuner-tabs"></div><span class="tuner-key">P to close</span></div>'
-  const page = document.createElement('div')
-  page.className = 'tuner-page'
-  root.append(page)
-  const body = document.createElement('div')
-  body.className = 'tuner-body'
-  page.append(body)
-
   const changed = () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
     onChange(settings)
   }
 
-  for (const [title, fields] of SECTIONS) {
-    const section = document.createElement('details')
-    section.open = true
-    section.innerHTML = `<summary>${title}</summary>`
-    for (const [key, label, ...range] of fields) {
-      const made = makeRow(settings, key, label, range, changed)
-      section.append(made.row)
-      syncs.push(made.sync)
-    }
-    body.append(section)
-  }
-
   const sync = () => { for (const update of syncs) update() }
 
-  const actions = document.createElement('div')
-  actions.className = 'tuner-actions'
-  const copy = document.createElement('button')
-  copy.className = 'btn'
-  copy.textContent = 'COPY SETTINGS'
-  copy.addEventListener('click', async () => {
-    await copyText(`export const LOOK = ${JSON.stringify(settings, null, 2)}\n`)
-    copy.textContent = 'COPIED'
-    setTimeout(() => { copy.textContent = 'COPY SETTINGS' }, 1200)
-  })
-  const reset = document.createElement('button')
-  reset.className = 'btn'
-  reset.textContent = 'RESET'
-  reset.addEventListener('click', () => {
-    Object.assign(settings, LOOK)
-    localStorage.removeItem(STORAGE_KEY)
-    sync()
-    onChange(settings)
-  })
-  actions.append(copy, reset)
-  page.append(actions)
-  // A focused slider would also eat the arrow keys used for steering.
-  page.addEventListener('change', (event) => event.target.blur())
+  // Copy and reset cover every setting, whichever tab they are pressed on.
+  function makeActions() {
+    const actions = document.createElement('div')
+    actions.className = 'tuner-actions'
+    const copy = document.createElement('button')
+    copy.className = 'btn'
+    copy.textContent = 'COPY SETTINGS'
+    copy.addEventListener('click', async () => {
+      await copyText(`export const LOOK = ${JSON.stringify(settings, null, 2)}\n`)
+      copy.textContent = 'COPIED'
+      setTimeout(() => { copy.textContent = 'COPY SETTINGS' }, 1200)
+    })
+    const reset = document.createElement('button')
+    reset.className = 'btn'
+    reset.textContent = 'RESET ALL'
+    reset.addEventListener('click', () => {
+      Object.assign(settings, LOOK)
+      localStorage.removeItem(STORAGE_KEY)
+      sync()
+      onChange(settings)
+    })
+    actions.append(copy, reset)
+    return actions
+  }
+
+  function makePage(sections) {
+    const page = document.createElement('div')
+    page.className = 'tuner-page'
+    const body = document.createElement('div')
+    body.className = 'tuner-body'
+    for (const [title, fields] of sections) {
+      const section = document.createElement('details')
+      section.open = true
+      section.innerHTML = `<summary>${title}</summary>`
+      for (const [key, label, ...range] of fields) {
+        const made = makeRow(settings, key, label, range, changed)
+        section.append(made.row)
+        syncs.push(made.sync)
+      }
+      body.append(section)
+    }
+    page.append(body, makeActions())
+    // A focused slider would also eat the arrow keys used for steering.
+    page.addEventListener('change', (event) => event.target.blur())
+    return page
+  }
+
   document.body.append(root)
-  sync()
 
   const tabs = []
   const select = (tab) => {
@@ -245,12 +265,13 @@ export function createTuner(onChange, { onClose, keepOpen, onStow } = {}) {
     button.classList.toggle('is-on', tabs.length === 0)
     tabs.push(tab)
   }
-  addTab('LOOK', page)
+  addTab('POST', makePage(POST))
+  addTab('ENV', makePage(ENV))
 
   function setOpen(open) {
     root.hidden = !open
     root.classList.remove('is-stowed')
-    // Opens on the last tab added: Photo, which freezes the race at once. Look is one click away.
+    // Opens on the last tab added: Photomode, which freezes the race at once. The others are one click away.
     select(open ? tabs.at(-1) : tabs[0])
     if (!open) onClose?.()
     else if (document.pointerLockElement) document.exitPointerLock()

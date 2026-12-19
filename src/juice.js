@@ -6,7 +6,7 @@ import { aoVeil } from './aoMarks.js'
 import { createGravelSpray } from './gravelSpray.js'
 
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
-const POOL = 3000
+const POOL = 2250
 const WIND = { x: 0.7, z: 0.35 }
 const WIND_URL = '/sounds/desert-wind.opus'
 const NITRO_URL = '/sounds/nitro.opus'
@@ -39,11 +39,18 @@ const START_LEVEL = 0.55
 // First 20s of the long idle take. Hold plus fade has to stay inside that.
 const START_HOLD = 10
 const START_FADE = 3
-// Loud parts of the song land about 6 dB under one car on the gas.
-const MUSIC_LEVEL = 0.42 * 10 ** (9 / 20)
+// Loud parts of the song land level with one car on the gas.
+// The file itself has its quiet verses lifted, so they hold up against the engines too.
+const MUSIC_LEVEL = 0.42 * 10 ** (15.5 / 20)
 // Per axle. Front and rear each play their own hit, the rear a little deeper.
-const LAND_LEVEL = 1.5
+// It has to come out over the truck's own engine, which peaks far above the other sounds.
+const LAND_LEVEL = 3.6
 const LAND_REAR_RATE = 0.88
+// The take is nearly all bass. Pushing it into soft clipping adds the overtones small speakers can play.
+const LAND_DRIVE = 4
+// The truck's engine drops to this share for a moment under the hit, less for a soft one.
+const LAND_DUCK = 0.4
+const LAND_DUCK_TIME = 0.22
 const BUMP_LEVEL = 1.9
 // Bumps between two rivals: full volume nearby, silent past HEAR.
 const BUMP_NEAR = 12
@@ -151,6 +158,10 @@ export function createJuice(scene) {
   const listener = { x: 0, z: 0, fx: 0, fz: 1 }
   // One-shot samples: { raw, buffer, decoding } per file.
   const landSample = { raw: null, buffer: null, decoding: null }
+  const landCurve = new Float32Array(1025).map((_, i) => Math.tanh(LAND_DRIVE * (i / 512 - 1)) / Math.tanh(LAND_DRIVE))
+  const landDuck = { until: 0, level: 1 }
+  // How well the live camera hears the player's truck, 0..1.
+  let playerHear = 1
   const bumpSamples = BUMP_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
   const engineSample = { raw: null, buffer: null, decoding: null }
   const gravelSample = { raw: null, buffer: null, decoding: null }
@@ -363,11 +374,12 @@ export function createJuice(scene) {
       const slip = Math.min(w.slip, 20)
       // Squared so a crawl leaves a wisp and only real speed raises a cloud.
       const pace = clamp((ground - 1.5) / 25, 0, 1)
-      // Trimmed ~35% from 214 / 5.6 / 236: stacked clouds behind rivals cost too much fill rate.
-      let rate = pace * pace * 140 + slip * 3.6 * pace
+      // Trimmed about half from 214 / 5.6 / 236: stacked clouds behind rivals cost too much fill rate.
+      // POOL was cut to match, since a full pack at speed fills it.
+      let rate = pace * pace * 105 + slip * 2.7 * pace
       if (!w.front) rate *= 1.35
       rate *= sample.rate ?? 1
-      emit[i] += Math.min(rate, 154) * step
+      emit[i] += Math.min(rate, 115) * step
       // Rear tires spinning faster than the ground throw a rooster tail backwards.
       const throwBack = w.front ? 0.4 : 1 + slip * 0.35
       while (emit[i] >= 1) {
@@ -571,19 +583,25 @@ export function createJuice(scene) {
       .finally(() => { sample.decoding = null })
   }
 
-  function playSample(buffer, level, rate) {
+  function playSample(buffer, level, rate, curve = null) {
     const now = ctx.currentTime
     const source = ctx.createBufferSource()
     source.buffer = buffer
     source.playbackRate.value = rate
     const gain = ctx.createGain()
     gain.gain.value = level
-    source.connect(gain)
+    let shaper = null
+    if (curve) {
+      shaper = ctx.createWaveShaper()
+      shaper.curve = curve
+      source.connect(shaper)
+      shaper.connect(gain)
+    } else source.connect(gain)
     gain.connect(nodes.master)
     source.start(now)
     bursts.push(gain)
     source.onended = () => {
-      try { source.disconnect(); gain.disconnect() } catch (err) {}
+      try { source.disconnect(); shaper?.disconnect(); gain.disconnect() } catch (err) {}
       const index = bursts.indexOf(gain)
       if (index >= 0) bursts.splice(index, 1)
     }
@@ -600,7 +618,10 @@ export function createJuice(scene) {
       const hard = clamp((impact - 1.5) / 11, 0, 1)
       // Big drops play a little lower so they sound heavier.
       const rate = (1.06 - hard * 0.12) * (rear ? LAND_REAR_RATE : 1) * rand(0.98, 1.02)
-      playSample(landSample.buffer, LAND_LEVEL * (0.2 + 0.8 * hard), rate)
+      playSample(landSample.buffer, LAND_LEVEL * (0.25 + 0.75 * hard) * playerHear, rate, landCurve)
+      const under = 1 - (1 - LAND_DUCK) * clamp(0.4 + hard, 0, 1)
+      landDuck.level = ctx.currentTime < landDuck.until ? Math.min(landDuck.level, under) : under
+      landDuck.until = ctx.currentTime + LAND_DUCK_TIME
     } catch (err) {}
   }
 
@@ -1122,6 +1143,7 @@ export function createJuice(scene) {
     let level = (2.2 + load * 4.05 + drive * 0.9) * car.gainScale
     if (car.airborne) level *= 0.75
     if (gasBoost) level *= 0.32
+    if (voice === playerEngine && now < landDuck.until) level *= landDuck.level
     if (muted) level = 0
     voice.source?.playbackRate.setTargetAtTime(rate, now, 0.04)
     voice.filter?.frequency.setTargetAtTime(cutoff, now, rising ? 0.06 : 0.16)
@@ -1212,6 +1234,7 @@ export function createJuice(scene) {
       const fx = sample.spatial ? (sample.listen?.fx ?? 0) : (sample.heading?.x ?? 0)
       const fz = sample.spatial ? (sample.listen?.fz ?? 1) : (sample.heading?.z ?? 1)
       const self = sample.spatial ? enginePlace(px, pz, ox, oz, fx, fz) : { hear: 1, pan: 0 }
+      playerHear = self.hear
       updateEngine(playerEngine, {
         speed: sample.speed,
         throttle: sample.throttle,

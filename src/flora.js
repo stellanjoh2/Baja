@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { attribute, dot, hue, length, materialColor, max, positionGeometry, positionLocal, sin, uniform, vec2, vec3, vec4 } from 'three/tsl'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import {
   BAY_END,
   BAY_START,
@@ -40,6 +40,7 @@ import { nearBillboard } from './billboards.js'
 import { BEACH_PALMS, LOTS } from './neighbourhood.js'
 import { nearVillas } from './villas.js'
 import { nearPowerLine } from './powerline.js'
+import { MISSION_BOULDERS, MISSION_PEARS, MISSION_SAGUAROS, onMission, onMissionPaving } from './missionSite.js'
 import { nearFence } from './fences.js'
 import { nearYacht } from './yacht.js'
 import { barrierSpots } from './barriers.js'
@@ -776,6 +777,7 @@ function addRocklets(scene, parts, spots, rand) {
     dummy.rotation.set(tx, rand() * Math.PI * 2, tz)
     dummy.scale.set(p.width, p.width * lift, p.width)
     dummy.updateMatrix()
+    if (p.hidden) dummy.matrix.makeScale(0, 0, 0).setPosition(dummy.position)
     for (const mesh of meshes) mesh.setMatrixAt(j, dummy.matrix)
   })
   for (const mesh of meshes) {
@@ -1686,6 +1688,7 @@ function addInstances(scene, parts, spots, range, tilt, rand, stretch = 0, castS
       const crown = palmCrown({ ...p, size: scale }, lean)
       PALM_TOPS.push({ x: crown.x, z: crown.z, top: dummy.position.y + palmHeight * dummy.scale.y })
     }
+    if (p.hidden) dummy.matrix.makeScale(0, 0, 0).setPosition(dummy.position)
     for (const mesh of meshes) mesh.setMatrixAt(j, dummy.matrix)
   })
   for (const mesh of meshes) {
@@ -1782,6 +1785,21 @@ function addBoulders(scene, parts, spots, rand) {
   }
 }
 
+// Bare strip along the church's slab and the parking lot, for a plant's leaves or half a rock.
+const PAVING_GAP = 1.4
+// The scatter was rolled before the mission church stood in the hairpin. What it put on the site moves
+// to the next of `homes`, or is hidden when they run out. Use it only for drawing: the spots
+// themselves stay in the scatter's books, so everything rolled after them keeps its place.
+// `reach` is how near the site something has to be to give way.
+function offMission(spots, homes = [], reach = 0) {
+  let next = 0
+  return spots.map((p) => {
+    if (!onMission(p.x, p.z, reach)) return onMissionPaving(p.x, p.z, PAVING_GAP) ? { ...p, hidden: true } : p
+    const home = homes[next++]
+    return home ? { ...p, ...home } : { ...p, hidden: true }
+  })
+}
+
 export async function createFlora(scene, crowdSpots = []) {
   const rand = mulberry32(4242)
   const nearCrowd = crowdGrid(crowdSpots)
@@ -1807,7 +1825,7 @@ export async function createFlora(scene, crowdSpots = []) {
     ...CACTI.map((k) => loadPlant(k.url)),
   ])
   const bayRocks = bayRockSpots()
-  addBoulders(scene, rock, [...boulders, ...bayRocks], rockRand)
+  addBoulders(scene, rock, [...offMission(boulders, MISSION_BOULDERS, 10), ...bayRocks], rockRand)
 
   const rockletKinds = rockletScene.children.map((o) => ({ parts: bakeParts(o), weight: ROCKLET_WEIGHT[o.name] ?? 1, spots: [] }))
   const totalWeight = rockletKinds.reduce((n, k) => n + k.weight, 0)
@@ -1816,7 +1834,7 @@ export async function createFlora(scene, crowdSpots = []) {
     const kind = rockletKinds.find((k) => (pick -= k.weight) < 0) ?? rockletKinds.at(-1)
     kind.spots.push(p)
   }
-  for (const kind of rockletKinds) addRocklets(scene, kind.parts, kind.spots, rockletRand)
+  for (const kind of rockletKinds) addRocklets(scene, kind.parts, offMission(kind.spots), rockletRand)
 
   const palmHeights = palmKinds.map((parts) => partBounds(parts).height)
   // The green groves draw from their own stream, so the original palms keep their turn.
@@ -1854,7 +1872,7 @@ export async function createFlora(scene, crowdSpots = []) {
   let next = 0
   CACTI.forEach((kind, i) => {
     for (const { material } of cactusKinds[i]) material.color.multiplyScalar(CACTUS_BRIGHTNESS)
-    addInstances(scene, cactusKinds[i], cacti.slice(next, next + kind.count), kind.scale, 0, rand, CACTUS_STRETCH, true, true)
+    addInstances(scene, cactusKinds[i], offMission(cacti.slice(next, next + kind.count), i ? MISSION_PEARS : MISSION_SAGUAROS, 4), kind.scale, 0, rand, CACTUS_STRETCH, true, true)
     next += kind.count
   })
 
@@ -1867,7 +1885,7 @@ export async function createFlora(scene, crowdSpots = []) {
   const tankuShade = mulberry32(2099)
   for (const kind of tankuNodes) {
     const spots = tankuRocks.filter((p) => p.kind === kind)
-    const meshes = addInstances(scene, kind.parts, spots, TANKU_ROCKS.scale, TANKU_ROCKS.tilt, tankuRand)
+    const meshes = addInstances(scene, kind.parts, offMission(spots), TANKU_ROCKS.scale, TANKU_ROCKS.tilt, tankuRand)
     spots.forEach((p, j) => {
       groundColorAt(p.x, p.z, tankuSoil)
       const shade = ROCKLET_SHADE * (0.9 + tankuShade() * 0.2)
@@ -1953,9 +1971,9 @@ export async function createFlora(scene, crowdSpots = []) {
   const onGrass = (p) => p.kind.name.startsWith('Dry_') || onLawn(p.x, p.z)
   // Shrubs are under a shadow texel. Palms, cacti and the larger rocks still cast.
   for (const kind of plantNodes) {
-    addInstances(scene, kind.parts, roadside.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, plantRand, PLANT_STRETCH, false, true)
-    addInstances(scene, kind.parts, gardenPlants.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, gardenPlantRand, GARDEN_PLANT_STRETCH, false, true)
-    addInstances(scene, kind.parts, island.placed.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, islandRand, PLANT_STRETCH, false, true)
+    addInstances(scene, kind.parts, offMission(roadside.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, plantRand, PLANT_STRETCH, false, true)
+    addInstances(scene, kind.parts, offMission(gardenPlants.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, gardenPlantRand, GARDEN_PLANT_STRETCH, false, true)
+    addInstances(scene, kind.parts, offMission(island.placed.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, islandRand, PLANT_STRETCH, false, true)
     addInstances(scene, kind.parts, bayPlants.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, bayRand, PLANT_STRETCH, false, true)
   }
 }

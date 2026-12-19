@@ -33,6 +33,7 @@ import {
 import { CREAM, ORANGE_FADED, STUCCO, TEAL_FADED } from './palette.js'
 import { GRASS, GRAVEL, GROUND_LAYERS, WATER_LEVEL, decodePackedNormal, loadGroundTexture } from './track.js'
 import { villaMassing } from './villas.js'
+import { WOOD_FLAT } from './wood.js'
 
 // The land across the water: a sierra to the north and its twin over the south strait, a
 // headland behind the yacht and a low islet east of it. The west horizon stays open water.
@@ -556,7 +557,6 @@ function masonry(island, place) {
 
 // The villas' own coats, mostly the pale ones. No yellow: that stays with the player's truck.
 const COATS = [STUCCO, CREAM, STUCCO, CREAM, ORANGE_FADED, STUCCO, TEAL_FADED, CREAM, STUCCO]
-const WOOD = 0x6e4a30
 // Room for one villa and its garden: along the shore, and inland.
 const PLOT = { w: 27, d: 19 }
 
@@ -573,7 +573,7 @@ function buildTowns(island, place, material, houses) {
   }
 
   const villa = (frame, coat, seed) => {
-    const tiled = rand() < 0.35
+    const tiled = rand() < 0.8
     for (const block of pick(villas)) {
       const opts = { seed, footing: FOOTING }
       if (tiled) {
@@ -635,10 +635,10 @@ function buildTowns(island, place, material, houses) {
     // A pier out from the middle of the beach.
     const pier = { x: town.x + 6, y: 1.5, z: town.shoreZ, c: 1, s: 0 }
     const long = town.city ? 46 : 30
-    build.box(pier, WOOD, { x: 0, y: 0, z: 8 - long / 2, w: 3.4, h: 0.4, d: long }, { windows: false })
-    build.box(pier, WOOD, { x: 0, y: 0, z: 8 - long, w: 12, h: 0.4, d: 4 }, { windows: false })
+    build.box(pier, WOOD_FLAT, { x: 0, y: 0, z: 8 - long / 2, w: 3.4, h: 0.4, d: long }, { windows: false })
+    build.box(pier, WOOD_FLAT, { x: 0, y: 0, z: 8 - long, w: 12, h: 0.4, d: 4 }, { windows: false })
     for (let k = 0; k < long; k += 7) {
-      for (const side of [-1.5, 1.5]) build.box(pier, WOOD, { x: side, y: -5, z: 8 - k - 2, w: 0.5, h: 6.2, d: 0.5 }, { windows: false })
+      for (const side of [-1.5, 1.5]) build.box(pier, WOOD_FLAT, { x: side, y: -5, z: 8 - k - 2, w: 0.5, h: 6.2, d: 0.5 }, { windows: false })
     }
   }
   return build.mesh(material)

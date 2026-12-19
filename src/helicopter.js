@@ -1,8 +1,10 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { BILLBOARD_SPOTS } from './billboards.js'
 import { PALM_TOPS } from './flora.js'
 import { poleTops } from './powerline.js'
+import { villaTops } from './villas.js'
+import { MISSION_TOPS } from './missionSite.js'
 import { outputFor } from './slowmoAudio.js'
 import { nearStartArch, onPavement, pointAtS, roadDistance, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
 
@@ -37,6 +39,11 @@ const LOW_END = 21
 // Skids hang 3.66 m under the root. This leaves them about 3.9 m off the dirt:
 // clear of heads, barriers and flag poles, close enough to throw rotor wash.
 const SKIM_ALT = 7.6
+// On station he stays this far above any ground under him, and climbs when a hill cuts off
+// his view of the truck, by at most SIGHT_MAX over the truck.
+const GROUND_CLEAR = 6
+const SIGHT_CLEAR = 2
+const SIGHT_MAX = 55
 // Root height that keeps the skids about 1.2 m above the arch crown.
 const ARCH_CLEAR = 14
 // Attitude. A helicopter moves by tilting its rotor, so the body leans into whatever
@@ -112,6 +119,7 @@ const BILLBOARD_TOP = 15
 const BILLBOARD_REACH = 15
 // Crown plus his rotor.
 const PALM_REACH = 11
+const VILLA_REACH = 9
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
@@ -293,6 +301,7 @@ export async function createHelicopter(scene) {
   const audio = createHeliAudio()
   const tallSigns = BILLBOARD_SPOTS.map((b) => ({ x: b.x, z: b.z, top: terrainHeight(b.x, b.z) + BILLBOARD_TOP }))
   const tallPoles = poleTops()
+  const tallHouses = [...villaTops(), ...MISSION_TOPS]
   let s = 0
   let clock = 0
   let lowBlend = 0
@@ -503,6 +512,8 @@ export async function createHelicopter(scene) {
       // No low pass just before: he leaves from up high.
       if (eta > FLYBY_NOTICE && eta < FLYBY_NOTICE + 14) stayHigh = true
       if (eta > FLYBY_NOTICE || eta < FLYBY_NOTICE - 5) continue
+      // The replay is filming from him: he leaves when the shot is over.
+      if (sample.filming) continue
       flybyLap = lap
       return { part: 'gather', t: 0, spot, line: passLine(spot), meet, u: 0, speed: 0, x: 0, z: 0 }
     }
@@ -592,10 +603,11 @@ export async function createHelicopter(scene) {
     for (const t of [0, 0.3, 0.6, 0.9, 1.2, 1.5]) {
       const x = px + pvx * t
       const z = pz + pvz * t
-      // Billboard tops, power poles with their wires, then palm crowns.
+      // Billboard tops, power poles with their wires, palm crowns, then the villas' roofs and the church.
       for (const b of tallSigns) top = Math.max(top, hop(x, z, b, BILLBOARD_REACH, 10) - alt)
       for (const p of tallPoles) top = Math.max(top, hop(x, z, p, POLE_REACH, 10) - alt)
       for (const p of PALM_TOPS) top = Math.max(top, hop(x, z, p, PALM_REACH, 8) - alt)
+      for (const p of tallHouses) top = Math.max(top, hop(x, z, p, VILLA_REACH, 8) - alt)
       // Plain ground only matters close by; further out he would start climbing too soon.
       if (t > 1) continue
       const lift = OFF_ROAD_LIFT * smooth01((roadDistance(x, z) - 10) / 12)
@@ -706,6 +718,18 @@ export async function createHelicopter(scene) {
     if (Number.isFinite(sample.s)) s = sample.s
   }
 
+  // Lowest height at (x, z) that sees the truck over the ground between them.
+  function sightHeight(x, z, carX, carY, carZ) {
+    const eye = carY + 1
+    let need = -Infinity
+    // Ground right beside the truck is left out: a small bank there would send him sky high.
+    for (let k = 0.25; k < 1; k += 0.125) {
+      const ground = terrainHeight(carX + (x - carX) * k, carZ + (z - carZ) * k)
+      need = Math.max(need, eye + (ground + SIGHT_CLEAR - eye) / k)
+    }
+    return Math.min(need, carY + SIGHT_MAX)
+  }
+
   function followCar(sample, dt) {
     const yaw = sample.yaw || 0
     const fx = Math.sin(yaw)
@@ -753,6 +777,9 @@ export async function createHelicopter(scene) {
     const skimY = Math.max(surface + SKIM_ALT, carY + 6)
     let ty = normalY + (Math.min(skimY, normalY) - normalY) * skim
     if (arch) ty = Math.max(ty, surface + ARCH_CLEAR)
+    ty = Math.max(ty, sightHeight(px, pz, carX, carY, carZ))
+    // The church stands inside a hairpin, so cutting the corner low would take him into its tower.
+    for (const p of MISSION_TOPS) ty = Math.max(ty, hop(px, pz, p, VILLA_REACH, 12), hop(tx, tz, p, VILLA_REACH, 12))
 
     // Stay with the truck sideways. On the way down, cap the sink so a drop
     // builds and flares instead of getting reeled onto the target.
@@ -771,6 +798,12 @@ export async function createHelicopter(scene) {
     px += pvx * dt
     pz += pvz * dt
     ;[py, pvy] = damp(py, pvy, ty, yOmega, yZeta, dt, -8, descending ? 9 : 16)
+    // He lags his target, so the ground under him can be higher than the ground he aims for.
+    const floorY = terrainHeight(px, pz) + GROUND_CLEAR
+    if (py < floorY) {
+      py = floorY
+      if (pvy < 0) pvy = 0
+    }
     // Safety net if a fast arrival still has him low inside the arch.
     if (nearStartArch(px, pz)) {
       const safe = Math.max(terrainHeight(px, pz) + ARCH_CLEAR, carY + LOW_ALT)

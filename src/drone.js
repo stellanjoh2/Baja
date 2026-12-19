@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { nearStartArch, terrainHeight } from './track.js'
 
 const MODEL_URL = '/models/low_poly_drone.glb'

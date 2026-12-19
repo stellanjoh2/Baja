@@ -1,7 +1,7 @@
 // Loads the truck and puts the player and the rivals on the road. `car` is the player's truck
 // and everything the rest of the game asks about it.
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from '../loaders.js'
 import { createProgress, createRacer } from '../ai.js'
 import { seatDrivers } from '../driver.js'
 import { YELLOW } from '../palette.js'

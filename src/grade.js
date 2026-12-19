@@ -5,6 +5,7 @@ import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js'
 import { motionBlur } from 'three/addons/tsl/display/MotionBlur.js'
 import { convertToTexture, dot, float, int, luminance, mix, pass, renderOutput, rtt, screenSize, screenUV, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { createAO } from './ao.js'
+import { createSunMeter } from './sunMeter.js'
 
 export const TONE_MAPPINGS = {
   ACES: ACESFilmicToneMapping,
@@ -14,7 +15,7 @@ export const TONE_MAPPINGS = {
   Linear: LinearToneMapping,
 }
 
-// Bloom tint is a raw multiplier, so its hex is read without the sRGB-to-linear conversion THREE.Color does.
+// Bloom and lens dirt tints are raw multipliers, so their hex is read without the sRGB-to-linear conversion THREE.Color does.
 function rawHex(hex) {
   const n = parseInt(hex.slice(1), 16)
   return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]
@@ -25,6 +26,8 @@ export function createLook(renderer, scene, camera, settings) {
   const color = scenePass.getTextureNode('output')
   // Reads the multisampled depth directly, which only the WebGPU backend can do.
   const ao = renderer.backend.isWebGPUBackend ? createAO(renderer, camera, scenePass.getTextureNode('depth'), color) : null
+
+  const sunMeter = ao && createSunMeter(renderer, scenePass.renderTarget.depthTexture)
 
   const u = {
     contrast: uniform(1),
@@ -42,6 +45,8 @@ export function createLook(renderer, scene, camera, settings) {
     tiltBand: uniform(0.14),
     tiltFalloff: uniform(0.35),
     lensDirt: uniform(settings.lensDirt ?? 1.6),
+    lensDirtTint: uniform(new Vector3(1, 1, 1)),
+    lensDirtThreshold: uniform(4),
     lensDirtView: uniform(0),
   }
 
@@ -55,8 +60,8 @@ export function createLook(renderer, scene, camera, settings) {
   const glow = bloom(color, settings.bloomStrength, settings.bloomRadius, settings.bloomThreshold)
 
   // Dirt lights from the sun in frame, and from bloom hot enough to flare the glass.
-  const dirt = dirtTex.sample(screenUV).rgb
-  const hot = smoothstep(float(4), float(12), luminance(glow.rgb))
+  const dirt = dirtTex.sample(screenUV).rgb.mul(u.lensDirtTint)
+  const hot = smoothstep(u.lensDirtThreshold, u.lensDirtThreshold.mul(3), luminance(glow.rgb))
   const dirtAmount = u.lensDirtView.max(hot).mul(u.lensDirt)
 
   // Tilt shift: blur by distance from a horizontal focus band, no depth involved. The blur widens
@@ -148,6 +153,8 @@ export function createLook(renderer, scene, camera, settings) {
     u.aberration.value = s.aberration
     u.aberrationScale.value = s.aberrationScale
     u.lensDirt.value = s.lensDirt
+    u.lensDirtThreshold.value = s.lensDirtThreshold
+    u.lensDirtTint.value.set(...rawHex(s.lensDirtTint))
     u.tiltStrength.value = s.tiltStrength
     u.tiltFocus.value = s.tiltFocus
     u.tiltBand.value = s.tiltBand
@@ -158,6 +165,8 @@ export function createLook(renderer, scene, camera, settings) {
 
   return {
     apply,
+    // For the sun flare. Null on WebGL2.
+    sunMeter,
     setNitro(amount) {
       u.nitro.value = amount
     },

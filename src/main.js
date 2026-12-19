@@ -51,7 +51,7 @@ async function main() {
   })
   showLoading('Loading sky')
   const sky = await createSky({ renderer, scene, debug })
-  const { camera, sunDir, skyAt, applyLook } = sky
+  const { camera, flareDir, skyAt, applyLook } = sky
 
   const juice = createJuice(scene)
   sky.made.juice = juice
@@ -81,7 +81,7 @@ async function main() {
   const fpsCam = createFpsCam({ car, racers, camera })
   const replay = createReplay({ race, car, crowd: props.crowd, heli: props.heli, drone: props.drone, camera })
   const crashCam = createCrashCam({ race, car, rivals, truckBodies, crowd: props.crowd, heli: props.heli, camera })
-  const contacts = createContacts({ world, car, truckBodies, juice, chase })
+  const contacts = createContacts({ world, car, truckBodies, juice, chase, fpsCam })
   const visuals = createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props })
   const sim = createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals })
   const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, backend })
@@ -126,7 +126,7 @@ async function main() {
       }
     },
   })
-  tuner.addTab('PHOTO', game.photo.page, game.photo.enter)
+  tuner.addTab('PHOTOMODE', game.photo.page, game.photo.enter)
   actions.closePanel = tuner.close
   actions.stowPanel = tuner.toggleStowed
   chase.listen()
@@ -233,7 +233,7 @@ async function main() {
     const playerCam = !game.placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2 && !crashView
     grade.setNitro(game.paused || !playerCam ? 0 : car.nitroVisual)
     try {
-      grade.setSun(sunDir)
+      grade.setSun(flareDir)
       grade.render()
       game.photo.afterRender()
     } catch (error) {

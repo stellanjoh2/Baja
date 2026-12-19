@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { BOAT_BERTHS } from './beachfront.js'
+import { markAfloat } from './seaLight.js'
 import { WATER_LEVEL } from './track.js'
 import { RED_FADED, TEAL, YELLOW_FADED } from './palette.js'
 import { recolor } from './recolor.js'
@@ -53,6 +54,7 @@ export async function createFishingBoats(scene) {
   })
 
   mergeProp(root)
+  markAfloat(root)
   root.scale.setScalar(scale)
   root.position.set(-center.x * scale, -WATERLINE * scale, -center.z * scale)
 

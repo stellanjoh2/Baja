@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
+import { markAfloat } from './seaLight.js'
 import { WATER_LEVEL } from './track.js'
 
 const MODEL_URL = '/models/yacht.glb'
@@ -88,6 +89,7 @@ export async function createYacht(scene) {
     }
   })
 
+  markAfloat(root)
   root.scale.setScalar(scale)
   root.position.set(-center.x * scale, -WATERLINE * scale, -center.z * scale)
 

@@ -69,8 +69,8 @@ function button(label, onClick) {
   return node
 }
 
-// Photo tab of the P panel. The race is frozen while it is on, and stays frozen on the Look tab
-// so the grade can be tuned on the composed shot.
+// Photomode tab of the P panel. The race is frozen while it is on, and stays frozen on the Post and Env
+// tabs so the grade can be tuned on the composed shot.
 // trucks: [{ name, model }], the player first. fit() resizes the renderer to frame().
 // onActive(on) freezes and releases the game. showPanel() brings a hidden panel back.
 export function createPhotoMode({ camera, canvas, trucks, fit, showPanel, onActive }) {

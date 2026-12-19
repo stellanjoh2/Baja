@@ -2,7 +2,7 @@
 import { forEachShellContact } from '../vehicle.js'
 import { clamp } from '../track/math.js'
 
-export function createContacts({ world, car, truckBodies, juice, chase }) {
+export function createContacts({ world, car, truckBodies, juice, chase, fpsCam }) {
   const { body } = car
   const kickCam = chase.kick
   // Truck-on-truck bumps: velocities from before the step give the closing speed the contact removed.
@@ -42,6 +42,13 @@ export function createContacts({ world, car, truckBodies, juice, chase }) {
         const right = bodyRight()
         const side = (pb.x - pa.x) * right.x + (pb.z - pa.z) * right.z
         kickCam(clamp((closing - 1) / 8, 0, 1.25), Math.sign(side) || 1)
+        // For the driver's head, how hard they drove into each other counts in full.
+        // Speed that only slid past is a scrape and counts for a third.
+        const dx = pb.x - pa.x
+        const dz = pb.z - pa.z
+        const gap = Math.hypot(dx, dz) || 1
+        const square = ((a.x - b.x) * dx + (a.z - b.z) * dz) / gap
+        fpsCam.ram(Math.max(square, closing / 3), dx / gap, dz / gap)
       }
     })
     touchingPairs = touchingNow

@@ -5,6 +5,7 @@ Saves bridge.blend or tall_bridge.blend in originals/. From a terminal:
     BRIDGE=gorge Blender --background --python prototype/scripts/bridge_blender.py
 or inside Blender (replaces the open file with an empty one):
     exec(open('/path/to/prototype/scripts/bridge_blender.py').read())
+Then run scripts/bridge_share_textures.py, which leaves the textures in stone_bridge.glb only.
 Stone maps are Poly Haven's castle_wall_varriation (CC0), in textures/bridge in originals/;
 the deck is ambientCG's Road008A (CC0), in textures/road.
 

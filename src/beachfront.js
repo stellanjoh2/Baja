@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DOCK_SCALE, DECK_Y, prepareDock } from './dock.js'
 import { prepBeachKit, TINTS } from './beach.js'
@@ -7,6 +7,8 @@ import { BEACHFRONT, BEACH_PATHS, TERRACE } from './neighbourhood.js'
 import { groundFace, terrainHeight, WATER_LEVEL } from './track.js'
 import { BLUE, CHARCOAL, CREAM, MAGENTA, ORANGE, STUCCO, TEAL, YELLOW } from './palette.js'
 import { mergeProp } from './mergeProp.js'
+import { roof, tileMaterial } from './roofs.js'
+import { grainUV, roundGrainUV, woodMaterial } from './wood.js'
 
 // The neighbourhood's beach club. The boardwalk runs along the water parallel to the
 // villas, and everything hangs off it, mirrored about casa azul like the plots above:
@@ -42,16 +44,13 @@ const JETTY_PIECES = 2
 const FIRE = { x: MID, z: -173.4 }
 const HOUSE = { x: MID + 56, z: -171.5, w: 13, d: 7, h: 3.6 }
 
-// Joinery bins that take the dock kit's materials instead of a flat colour.
-const WOOD = 'DockWood'
-const LOG = 'DockPostWood'
+// The joinery bin that takes the game's wood instead of a flat colour.
+const WOOD = 'Wood'
 // Eleven boards to an 8 m deck piece.
 const BOARDS = 11
 const BOARD_PITCH = RUN / BOARDS
 const BOARD_W = 0.333 * DOCK_SCALE
 const BOARD_T = 0.12 * DOCK_SCALE
-// Texture along the grain, per metre, as dock_blender.py lays it on the deck.
-const GRAIN = 0.92 / DOCK_SCALE
 
 // Berths read by fishingBoat.js. yaw 0 points the bow at the villas.
 const SLIP_Z = WALK_Z - HALF - 8.2
@@ -98,29 +97,16 @@ function tables() {
   return [-1, 1].map((side) => ({ x: MID + side * 7.6, z: WALK_Z - HALF - 3.4 }))
 }
 
-// Deck-style UVs on an untransformed part: grain along its longest side, one board's worth
-// of texture per board width across it. The tint varies per part like the kit's boards do.
+// Wood for an untransformed part, with a shade of its own like the kit's boards have.
 let woodCount = 0
-function grain(geometry, w, h, d) {
-  const { position, normal } = geometry.attributes
-  const size = [w, h, d]
-  const long = size.indexOf(Math.max(...size))
-  const phase = (woodCount * 0.37) % 1
-  const tint = 0.74 + ((woodCount * 0.618) % 1) * 0.2
+function grain(geometry, around = false) {
+  const g = around ? roundGrainUV(geometry) : grainUV(geometry)
+  const { uv } = g.attributes
+  const shift = (woodCount * 0.37) % 1
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) + shift, uv.getY(i) + shift)
+  tintPart(g, 0.82 + ((woodCount * 0.618) % 1) * 0.18)
   woodCount++
-  const uv = new Float32Array(position.count * 2)
-  for (let i = 0; i < position.count; i++) {
-    const p = [position.getX(i), position.getY(i), position.getZ(i)]
-    const n = [normal.getX(i), normal.getY(i), normal.getZ(i)].map(Math.abs)
-    const face = n.indexOf(Math.max(...n))
-    const along = face === long ? (long + 1) % 3 : long
-    const across = 3 - face - along
-    uv[i * 2] = p[along] * GRAIN + phase
-    uv[i * 2 + 1] = p[across] / BOARD_W + 0.5
-  }
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  tintPart(geometry, tint)
-  return geometry
+  return g
 }
 
 function tintPart(geometry, tint) {
@@ -182,20 +168,16 @@ function joinery(kit) {
   }
   const box = (color, w, h, d, x, y, z, rx, ry, rz) => {
     const g = new THREE.BoxGeometry(w, h, d)
-    add(color, color === WOOD ? grain(g, w, h, d) : g, x, y, z, rx, ry, rz)
+    add(color, color === WOOD ? grain(g) : g, x, y, z, rx, ry, rz)
   }
   const round = (color, r0, r1, h, sides, x, y, z, rx, ry, rz) => {
     const g = new THREE.CylinderGeometry(r0, r1, h, sides)
-    if (color === WOOD) grain(g, r0 * 2, h, r0 * 2)
-    else tintPart(g, 0.85)
-    add(color, g, x, y, z, rx, ry, rz)
+    add(color, color === WOOD ? grain(g, true) : g, x, y, z, rx, ry, rz)
   }
   const boards = deckBoards(kit.getObjectByName('Dock_Straight'))
   let laid = 0
   // One deck board, top face at y, lying across X.
   const board = (x, y, z, rx = 0) => add(WOOD, boards[laid++ % BOARDS], x, y, z, rx)
-  const materials = {}
-  kit.traverse((o) => { if (o.isMesh) materials[o.material.name] ??= o.material })
   // A bar of square section from a to b.
   const beam = (color, a, b, t) => {
     const dx = b[0] - a[0]
@@ -209,7 +191,7 @@ function joinery(kit) {
     for (const [color, list] of bins) {
       const mesh = new THREE.Mesh(
         mergeGeometries(list),
-        materials[color] ?? new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0 }),
+        color === WOOD ? woodMaterial() : new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0 }),
       )
       mesh.name = name
       mesh.castShadow = true
@@ -217,7 +199,7 @@ function joinery(kit) {
       parent.add(mesh)
     }
   }
-  return { add, box, round, beam, board, flush, wood: materials[WOOD] }
+  return { add, box, round, beam, board, flush, wood: woodMaterial() }
 }
 
 // One InstancedMesh per mesh in the source, so a run of pieces is a single draw.
@@ -326,7 +308,7 @@ function addFirePit(parent, j) {
   for (const a of [0.1, Math.PI / 2, Math.PI - 0.1]) {
     const x = FIRE.x + Math.cos(a) * 4
     const z = FIRE.z + Math.sin(a) * 4
-    j.round(LOG, 0.3, 0.3, 3, 10, x, ground(x, z) + 0.28, z, Math.PI / 2, -a, 0)
+    j.round(WOOD, 0.3, 0.3, 3, 10, x, ground(x, z) + 0.28, z, Math.PI / 2, -a, 0)
   }
   const flames = []
   for (const [h, r, color] of [[1.15, 0.42, 0xff5a14], [0.75, 0.26, 0xffc53a]]) {
@@ -449,12 +431,11 @@ function addVolleyball(parent, j) {
   j.add(CREAM, new THREE.SphereGeometry(0.2, 12, 8), bx, ground(bx, bz) + 0.2, bz)
 }
 
-// Where the jetskis live: villa stucco and terracotta, shut plank doors, a slip into the water.
-function addBoathouse(j) {
+// Where the jetskis live: villa stucco and a tile roof, shut plank doors, a slip into the water.
+function addBoathouse(parent, j) {
   const { x, z, w, d, h } = HOUSE
   const floor = houseFloor()
   const white = STUCCO
-  const roof = 0x8d5c34
   const base = 2.4
   j.box(0x827d72, w, base, d, x, floor - base / 2, z)
   j.box(white, w, h, 0.4, x, floor + h / 2, z + d / 2 - 0.2)
@@ -471,7 +452,17 @@ function addBoathouse(j) {
     for (const y of [0.6, h - 1.1]) j.box(WOOD, opening / 2 - 0.2, 0.22, 0.08, x + (side * opening) / 4, floor + y, front - 0.1)
   }
   j.box(CHARCOAL, opening, h - 0.5, 0.04, x, floor + (h - 0.5) / 2, front + 0.1)
-  j.box(roof, w + 0.8, 0.4, d + 1, x, floor + h + 0.2, z - 0.1)
+  const paints = { soffit: white, gutter: 0x2c241c, rafter: WOOD }
+  for (const p of roof({ x, y: floor + h, z, w, d })) {
+    if (p.kind !== 'tiles') {
+      j.box(paints[p.kind], p.w, p.h, p.d, p.x, p.y + p.h / 2, p.z)
+      continue
+    }
+    const tiles = new THREE.Mesh(p.geo(), tileMaterial())
+    tiles.name = 'BoathouseTiles'
+    tiles.castShadow = tiles.receiveShadow = true
+    parent.add(tiles)
+  }
   const z0 = z - d / 2
   const z1 = z0 - 15
   const y1 = WATER_LEVEL - 0.9
@@ -526,7 +517,7 @@ export async function createBeachfront(scene) {
   addStringLights(group, j)
   addBoards(j)
   addVolleyball(group, j)
-  addBoathouse(j)
+  addBoathouse(group, j)
   const flames = addFirePit(group, j)
   j.flush(group, 'BeachJoinery')
 
@@ -539,7 +530,7 @@ export async function createBeachfront(scene) {
   bar.geometry.computeBoundingBox()
   const size = bar.geometry.boundingBox.getSize(new THREE.Vector3())
   const middle = bar.geometry.boundingBox.getCenter(new THREE.Vector3())
-  const counter = grain(new THREE.BoxGeometry(size.x * barScale, size.y * barScale, size.z * barScale), 1, 0, 0)
+  const counter = grain(new THREE.BoxGeometry(size.x * barScale, size.y * barScale, size.z * barScale))
   bar.geometry = counter.scale(1 / barScale, 1 / barScale, 1 / barScale).translate(middle.x, middle.y, middle.z)
   bar.material = j.wood
   group.add(mergeProp(bar))

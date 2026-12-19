@@ -2,6 +2,7 @@
 // tents, arch, barriers, cones. Faded shades are for the world behind them: villas, parked
 // cars, boats. The player's truck is YELLOW, so spend yellow sparingly elsewhere.
 // The grade in look.js cuts green and lifts saturation, so judge changes on screen.
+// scripts/plane_blender.py reads its shades from here: run it again if one of them changes.
 // scripts/tv_van_texture.py repeats the shades it paints on the broadcast van.
 // index.html repeats YELLOW and MAGENTA as CSS variables.
 export const YELLOW = 0xf2ba16 // also painted into start_arch.glb

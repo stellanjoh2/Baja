@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { attribute, clamp, cos, float, floor, fract, instancedDynamicBufferAttribute, int, ivec2, mix, mod, select, sin, smoothstep, step, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
 import { CROWD_BEHIND } from './barriers.js'
 import { beachfrontGuests } from './beachfront.js'

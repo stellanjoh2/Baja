@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { addRider } from './driver.js'
+import { markAfloat } from './seaLight.js'
 import { WATER_LEVEL } from './track.js'
 import { BLUE, MAGENTA, ORANGE, RED, TEAL } from './palette.js'
 
@@ -99,6 +100,7 @@ export async function createRings(scene) {
     mesh.castShadow = true
     mesh.receiveShadow = true
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    markAfloat(mesh)
     scene.add(mesh)
     meshes.push({ mesh, spots })
 
@@ -114,6 +116,7 @@ export async function createRings(scene) {
         y: -WAIST * NPC_SCALE,
         scale: NPC_SCALE,
       })
+      markAfloat(pivot)
       spot.pivot = pivot
     }
   }

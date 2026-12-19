@@ -16,6 +16,8 @@ const paints = new Map()
 function isPlain(mat) {
   return mat.type === 'MeshStandardMaterial'
     && !PLAIN_SKIP.some((key) => mat[key])
+    // An output node is an ambient occlusion mark (aoMarks.js), which the shared paint doesn't carry.
+    && !mat.outputNode
     && !mat.vertexColors && !mat.transparent && !mat.wireframe && !mat.flatShading && mat.alphaTest === 0
     && mat.depthWrite && mat.depthTest && mat.fog && mat.envMapIntensity === 1
     && (mat.emissiveIntensity === 0 || mat.emissive.getHex() === 0)

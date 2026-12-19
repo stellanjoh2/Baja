@@ -18,6 +18,7 @@ import { createHelicopter } from '../helicopter.js'
 import { createJetskis } from '../jetski.js'
 import { createSunLensFlare } from '../lensFlare.js'
 import { createLighthouse } from '../lighthouse.js'
+import { addMission } from '../mission.js'
 import { addPaddock } from '../paddock.js'
 import { createParkedCars } from '../parkedCars.js'
 import { createPlane } from '../plane.js'
@@ -33,15 +34,16 @@ import { createVistas } from '../vistas.js'
 import { createYacht } from '../yacht.js'
 import { showLoading } from './loading.js'
 import { clamp } from '../track/math.js'
-import { game } from './state.js'
+import { game, REPLAY_CAMS } from './state.js'
 import { cineClock, poleSubject } from '../cameras/intro.js'
 
 export async function buildProps({ world, scene, camera, sky, juice, refreshLook }) {
-  const { skyAt, sunDir, water } = sky
+  const { skyAt, flareDir, water } = sky
   showLoading('Building track')
   buildWorld(world, scene, RAPIER)
   addPaddock(world, scene, RAPIER)
   addVillas(world, scene, RAPIER)
+  addMission(world, scene, RAPIER)
   const startBarriers = addStartBarriers(world, scene, RAPIER)
   addRoadBarriers(world, scene, RAPIER)
   const fences = addFences(world, scene, RAPIER)
@@ -61,7 +63,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   await createBeach(scene)
   const rings = await createRings(scene)
   await createPowerLine(scene)
-  sky.made.lensFlare = await createSunLensFlare({ camera, RAPIER, world, sunDir })
+  sky.made.lensFlare = await createSunLensFlare({ camera, RAPIER, world, sunDir: flareDir, meter: sky.made.grade.sunMeter })
   sky.made.vistas = createVistas(scene, skyAt)
   refreshLook()
   createYacht(scene)
@@ -124,6 +126,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
       silent: game.hud.isMuted(),
       follow: race.phase === 'racing' || race.phase === 'countdown' || race.phase === 'finished',
       racing: race.phase === 'racing',
+      filming: game.autoRace && REPLAY_CAMS[game.replayCam] === 'heli',
       progress: car.progress.value,
       racers,
       speed: Math.hypot(velocity.x, velocity.z),

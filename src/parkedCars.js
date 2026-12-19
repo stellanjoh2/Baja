@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { framePoint, pointAtS, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { MISSION_CAR } from './missionSite.js'
 import { ORANGE_FADED, STUCCO, TEAL_FADED } from './palette.js'
 import { recolor } from './recolor.js'
 
@@ -25,6 +26,8 @@ const SPOTS = [
   { kind: 1, s: -74.65, side: 1, lateral: 9.8 },
   { kind: 0, s: -67.45, side: 1, lateral: 9.8 },
   { kind: 3, s: -59.15, side: 1, lateral: 9.8 },
+  // In the lot at the mission church, which clears its own ground (missionSite.js).
+  { kind: 0, at: { ...MISSION_CAR, yaw: Math.PI }, lift: 0.1 },
 ]
 const CLEAR = 5.3
 const SINK = 0.04
@@ -42,6 +45,7 @@ function poseOf(spot) {
 }
 
 function computePose(spot) {
+  if (spot.at) return spot.at
   if (spot.pit) {
     const at = framePoint(spot.fwd, spot.lat)
     return { x: at.x, z: at.z, yaw: at.yaw }
@@ -57,6 +61,7 @@ function computePose(spot) {
 
 export function nearParkedCar(x, z, pad = 0) {
   for (const spot of SPOTS) {
+    if (spot.at) continue
     const s = poseCache.get(spot) ?? poseOf(spot)
     if (Math.hypot(x - s.x, z - s.z) < CLEAR + pad) return true
   }
@@ -119,7 +124,7 @@ function plant(obj, spot, length, width) {
   const rz = -Math.sin(ry)
   const rightY = terrainHeight(s.x + rx * halfW, s.z + rz * halfW)
   const leftY = terrainHeight(s.x - rx * halfW, s.z - rz * halfW)
-  obj.position.set(s.x, (noseY + tailY) / 2 - SINK, s.z)
+  obj.position.set(s.x, (noseY + tailY) / 2 - SINK + (spot.lift ?? 0), s.z)
   obj.quaternion.setFromEuler(new THREE.Euler(0, ry, 0))
   obj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.atan2(tailY - noseY, length)))
   obj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.atan2(rightY - leftY, width)))

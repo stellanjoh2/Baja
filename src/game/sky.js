@@ -1,6 +1,6 @@
 // Sky, fog, sun and shadows, and applyLook, which puts the tuner's settings into all of them.
 import * as THREE from 'three/webgpu'
-import { EXRLoader } from 'three/addons/loaders/EXRLoader.js'
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import {
   equirectUV,
   float,
@@ -15,10 +15,20 @@ import {
 } from 'three/tsl'
 import { setFoliageHue, setLeafFinish, setPalmBrightness, setWind } from '../flora.js'
 import { LOOK } from '../look.js'
+import { SeaHemisphereLight } from '../seaLight.js'
 import { setAsphaltSun, terrainHeight } from '../track.js'
 import { setTruckBrightness, SHADOW_LAYER } from '../truck.js'
 import { createWater } from '../water.js'
+import { setWoodLook } from '../wood.js'
 import { game } from './state.js'
+
+// The gain and turn fit this file to the look settings, which were tuned on an earlier sky:
+// the same light on the ground at the same Brightness, the sun in the same place at the same Rotation.
+// Measure both again when the file changes, and flareSkyElevation and flareSkyAzimuth in the look.
+const HDRI_URL = '/textures/hdri/kloppenheim_06_puresky_2k.hdr'
+const SKY_GAIN = 0.18 * 0.21
+const ENV_GAIN = 0.28 * 0.21
+const HDRI_TURN = -39
 
 // Cosine-weighted mean radiance of the upper hemisphere of an equirect HDRI.
 // Times environmentIntensity, this is what an upward-facing Lambert surface gets per unit albedo.
@@ -43,7 +53,7 @@ function upwardDiffuse(hdri, step = 4) {
 }
 
 export async function createSky({ renderer, scene, debug }) {
-  const hdri = await new EXRLoader().loadAsync('/textures/hdri/tanku_env.exr')
+  const hdri = await new HDRLoader().loadAsync(HDRI_URL)
   hdri.mapping = THREE.EquirectangularReflectionMapping
   // scene.background skips fog — blend the HDRI into fog color toward the horizon.
   // Opacity scales that blend and the mesh fog, so 0 is clear and 1 is the full haze.
@@ -52,8 +62,8 @@ export async function createSky({ renderer, scene, debug }) {
   const fogFar = uniform(LOOK.fogFar)
   const fogOpacity = uniform(LOOK.fogOpacity)
   scene.fogNode = fog(fogSky, rangeFogFactor(fogNear, fogFar).mul(fogOpacity))
-  // Brightness multiplies the old sky (0.18) and lighting (0.28) gains together.
-  const skyIntensity = uniform(LOOK.hdriBrightness * 0.18)
+  // Brightness multiplies the sky and lighting gains together.
+  const skyIntensity = uniform(LOOK.hdriBrightness * SKY_GAIN)
   const hdriTurn = uniform(0)
   const skyUV = equirectUV()
   const skySample = texture(hdri, vec2(skyUV.x.sub(hdriTurn).fract(), skyUV.y)).rgb.mul(skyIntensity)
@@ -69,7 +79,7 @@ export async function createSky({ renderer, scene, debug }) {
   scene.backgroundNode = mix(mix(fogSky, skySample, mix(float(1), skyClear, fogOpacity)), wireBg, wireMix)
   scene.backgroundIntensity = 1
   scene.environment = hdri
-  scene.environmentIntensity = LOOK.hdriBrightness * 0.28
+  scene.environmentIntensity = LOOK.hdriBrightness * ENV_GAIN
   const skyDiffuse = upwardDiffuse(hdri)
 
   // The ranges sit past the old clip, still short of where the fog hides them.
@@ -77,7 +87,7 @@ export async function createSky({ renderer, scene, debug }) {
   camera.position.set(0, 5, -12)
   // Camera children (the sun flare) only draw when the camera is in the scene.
   scene.add(camera)
-  const hemi = new THREE.HemisphereLight()
+  const hemi = new SeaHemisphereLight()
   scene.add(hemi)
   const sun = new THREE.DirectionalLight()
   sun.castShadow = true
@@ -95,7 +105,8 @@ export async function createSky({ renderer, scene, debug }) {
   const water = createWater(scene, sun, skyAt)
   const SUN_DISTANCE = 65
   const SUN_OFFSET = new THREE.Vector3()
-  const sunDir = new THREE.Vector3()
+  // Toward the sun in the sky picture, for the lens effects. The sunlight comes from SUN_OFFSET.
+  const flareDir = new THREE.Vector3()
   const SHADOW_TEXEL = (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x
   const sunViewInverse = new THREE.Matrix4()
   const sunView = new THREE.Matrix4()
@@ -108,12 +119,14 @@ export async function createSky({ renderer, scene, debug }) {
     setFoliageHue(s.foliageHue)
     setLeafFinish(s.foliageGloss, s.foliageMetallic)
     setWind(s.wind)
+    setWoodLook(s.woodBrightness, s.woodSaturation)
     renderer.toneMappingExposure = s.exposure
     sun.color.set(s.sunColor)
     sun.intensity = s.sunIntensity
     sun.shadow.intensity = s.sunShadowOpacity
     if (made.lensFlare) {
       made.lensFlare.intensity = s.flareIntensity
+      made.lensFlare.ghostIntensity = s.flareGhostIntensity
       made.lensFlare.scale = s.flareScale
     }
     SUN_OFFSET.setFromSphericalCoords(
@@ -121,7 +134,11 @@ export async function createSky({ renderer, scene, debug }) {
       THREE.MathUtils.degToRad(90 - s.sunElevation),
       THREE.MathUtils.degToRad(s.sunAzimuth),
     )
-    sunDir.copy(SUN_OFFSET).normalize()
+    flareDir.setFromSphericalCoords(
+      1,
+      THREE.MathUtils.degToRad(90 - s.flareSkyElevation),
+      THREE.MathUtils.degToRad(s.flareSkyAzimuth - s.hdriRotation),
+    )
     sunViewInverse.lookAt(SUN_OFFSET, new THREE.Vector3(), new THREE.Vector3(0, 1, 0))
     sunView.copy(sunViewInverse).invert()
     water.setSun(SUN_OFFSET, s.sunColor)
@@ -129,6 +146,7 @@ export async function createSky({ renderer, scene, debug }) {
     setAsphaltSun(SUN_OFFSET)
     hemi.color.set(s.skyColor)
     hemi.groundColor.set(s.groundColor)
+    hemi.seaColor.set(s.seaGroundColor)
     hemi.intensity = s.hemiIntensity
     scene.fog.color.set(s.fogColor)
     fogSky.value.set(s.fogColor)
@@ -138,10 +156,10 @@ export async function createSky({ renderer, scene, debug }) {
     fogFar.value = scene.fog.far
     fogOpacity.value = debug.wireframe ? 0 : s.fogOpacity
     wireMix.value = debug.wireframe ? 1 : 0
-    skyIntensity.value = s.hdriBrightness * 0.18
-    hdriTurn.value = THREE.MathUtils.degToRad(s.hdriRotation) / (Math.PI * 2)
-    scene.environmentRotation.y = THREE.MathUtils.degToRad(s.hdriRotation)
-    scene.environmentIntensity = s.hdriBrightness * 0.28
+    skyIntensity.value = s.hdriBrightness * SKY_GAIN
+    hdriTurn.value = THREE.MathUtils.degToRad(s.hdriRotation + HDRI_TURN) / (Math.PI * 2)
+    scene.environmentRotation.y = THREE.MathUtils.degToRad(s.hdriRotation + HDRI_TURN)
+    scene.environmentIntensity = s.hdriBrightness * ENV_GAIN
     if (made.vistas) made.vistas.rotation.y = THREE.MathUtils.degToRad(s.vistaRotation)
     made.grade?.apply(debug.wireframe ? { ...s, bloomStrength: 0, aoStrength: 0 } : s)
     // Diffuse light on flat sunlit ground, matching three's Lambert (albedo / π per light).
@@ -172,5 +190,5 @@ export async function createSky({ renderer, scene, debug }) {
     sun.position.copy(tmpA).add(SUN_OFFSET)
   }
 
-  return { camera, sun, sunDir, water, skyAt, made, applyLook, followShadows }
+  return { camera, sun, flareDir, water, skyAt, made, applyLook, followShadows }
 }

@@ -8,8 +8,40 @@ Work by others used in this game.
 - **Author:** [ideehochzwei](https://sketchfab.com/ideehochzwei)
 - **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
 - **File:** `public/models/plane.glb`
-- **Changes:** recolored, resized and animated in the game
+- **Changes:** recolored, unwrapped, textured with baked light, resized and animated in the game
 
 "Plane" (https://sketchfab.com/3d-models/plane-aa001f5a88f64b16b98356c042f2d5f3) by ideehochzwei
 (https://sketchfab.com/ideehochzwei) is licensed under CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/).
+
+## Wood texture
+
+- **Title:** [Wood019](https://ambientcg.com/view?id=Wood019)
+- **Author:** [ambientCG](https://ambientcg.com)
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **File:** `public/textures/wood_color.jpg`
+- **Changes:** resized to 512 px, lightened, grain lines softened
+
+## Roof tile texture
+
+- **Title:** [RoofingTiles014A](https://ambientcg.com/view?id=RoofingTiles014A)
+- **Author:** [ambientCG](https://ambientcg.com)
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **Files:** `public/textures/roof/tiles_color.jpg`, `public/textures/roof/tiles_normal.jpg`
+- **Changes:** recolored, with the occlusion map baked into the color
+
+## Mission church wall texture
+
+- **Title:** [Bricks008](https://ambientcg.com/view?id=Bricks008)
+- **Author:** [ambientCG](https://ambientcg.com)
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **Files:** `public/textures/mission/walls_color.jpg`, `public/textures/mission/walls_normal.jpg`
+- **Changes:** brightened to a neutral average, with the occlusion map baked into the color
+
+## Concrete texture (mission church slab, villa walls)
+
+- **Title:** [Concrete047A](https://ambientcg.com/view?id=Concrete047A)
+- **Author:** [ambientCG](https://ambientcg.com)
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **Files:** `public/textures/mission/concrete_color.jpg`, `public/textures/mission/concrete_normal.jpg`
+- **Changes:** resized to 512 px

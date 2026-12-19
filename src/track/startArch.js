@@ -1,6 +1,6 @@
 // The start arch and its flags.
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from '../loaders.js'
 import { WORLD_GROUPS } from '../vehicle.js'
 import { dressSail } from '../flagWind.js'
 import { placeYaw } from './math.js'

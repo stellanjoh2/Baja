@@ -1,6 +1,6 @@
 // Puts the ground, the bridges, the arch and the first-turn rocks into the scene and the physics world.
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from '../loaders.js'
 import { PROP_GROUPS, WORLD_GROUPS } from '../vehicle.js'
 import { placeYaw } from './math.js'
 import { pointAtS, pointAtT } from './centerline.js'
@@ -76,6 +76,33 @@ const BUMPER_HALF_H = 1.3
 // without waiting on the model (the headless AI test never loads it).
 export function addBridgeCollider(world, RAPIER) {
   for (const bridge of BRIDGES) addDeckCollider(world, RAPIER, bridge)
+}
+
+// Only the first model carries textures (scripts/bridge_share_textures.py). Both bridges wear its
+// materials, so each map is downloaded and held in memory once.
+async function addBridges(scene) {
+  const roots = await Promise.all(BRIDGES.map(async ({ url }) => (await new GLTFLoader().loadAsync(url)).scene))
+  const materials = {}
+  roots[0].traverse((o) => {
+    if (!o.isMesh) return
+    materials[o.material.name] = o.material
+    if (o.material.map) o.material.map.anisotropy = 8
+  })
+  BRIDGES.forEach((bridge, i) => {
+    const root = roots[i]
+    root.traverse((o) => {
+      if (!o.isMesh) return
+      o.castShadow = true
+      o.receiveShadow = true
+      const material = materials[o.material.name]
+      o.material = material.name === 'BridgeDeck' ? bridgeDeckMaterial(material, bridge) : material
+    })
+    root.name = bridge.name
+    root.userData.placeable = true
+    placeYaw(root, bridge.pt.x, bridge.pt.z, bridge.pt.yaw, bridge.h, 0)
+    if (bridge.mirror) root.scale.x = -1
+    scene.add(root)
+  })
 }
 
 function addDeckCollider(world, RAPIER, bridge) {
@@ -163,23 +190,7 @@ export function buildWorld(world, scene, RAPIER) {
   buildStartArch(world, scene, RAPIER)
 
   addBridgeCollider(world, RAPIER)
-  for (const bridge of BRIDGES) {
-    new GLTFLoader().loadAsync(bridge.url).then((gltf) => {
-      const root = gltf.scene
-      root.traverse((o) => {
-        if (!o.isMesh) return
-        o.castShadow = true
-        o.receiveShadow = true
-        if (o.material.map) o.material.map.anisotropy = 8
-        if (o.material.name === 'BridgeDeck') o.material = bridgeDeckMaterial(o.material, bridge)
-      })
-      root.name = bridge.name
-      root.userData.placeable = true
-      placeYaw(root, bridge.pt.x, bridge.pt.z, bridge.pt.yaw, bridge.h, 0)
-      if (bridge.mirror) root.scale.x = -1
-      scene.add(root)
-    })
-  }
+  addBridges(scene)
 
   // Colliders only — meshes are Megascans instances in flora.js so they share one texture.
   for (const p of firstTurnRockSpots()) {

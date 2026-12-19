@@ -1,11 +1,12 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { pointAtS, terrainHeight } from './track.js'
 import { PROP_GROUPS } from './vehicle.js'
 import { aoOff } from './aoMarks.js'
+import { dressWood } from './wood.js'
 
 // Wooden farm fences around the center chicane's mesa (the farm zone) and the park
-// inside the beach loop, from fence_kit.glb (scripts/fence_blender.py). Same wood as the harbor docks.
+// inside the beach loop, from fence_kit.glb (scripts/fence_blender.py). The wood is wood.js.
 //
 // Every section is SEG long along its local +X with the ground at y = 0 and
 // carries no posts; a shared post stands on every joint so the rails butt on
@@ -312,8 +313,6 @@ function instance(group, src, items, toMatrix) {
   mesh.name = `${src.name}_x${items.length}`
   mesh.castShadow = true
   mesh.receiveShadow = true
-  if (src.geometry.getAttribute('color')) src.material.vertexColors = true
-  if (src.material.map) src.material.map.anisotropy = 8
   items.forEach((item, i) => mesh.setMatrixAt(i, toMatrix(item, _m)))
   mesh.instanceMatrix.needsUpdate = true
   mesh.computeBoundingSphere()
@@ -704,6 +703,8 @@ export function addFences(world, scene, RAPIER) {
   }
 
   new GLTFLoader().loadAsync(URL).then((gltf) => {
+    // A variant of its own: aoOff below must not reach the rest of the wood.
+    dressWood(gltf.scene, { scale: SCALE, variant: 'Fence' })
     const byName = {}
     gltf.scene.traverse((o) => {
       if (!o.isMesh) return

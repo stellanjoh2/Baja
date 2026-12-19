@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { loadTexture } from './loaders.js'
 import {
   cameraFar,
   cameraNear,
@@ -75,7 +76,7 @@ function shoreFade(meters, start, span) {
 // One quad, past the camera far plane from anywhere on the island. Drawn only in pixels the
 // ground mesh left empty, so the shore and the canyon keep their own surface.
 function createSeabed(scene) {
-  const desert = new THREE.TextureLoader().load('/textures/ground/desert_color.jpg')
+  const desert = loadTexture('/textures/ground/desert_color.ktx2')
   desert.wrapS = THREE.RepeatWrapping
   desert.wrapT = THREE.RepeatWrapping
   desert.colorSpace = THREE.SRGBColorSpace
@@ -103,7 +104,7 @@ function createSeabed(scene) {
 export function createWater(scene, sun, skyAt) {
   createSeabed(scene)
 
-  const normals = new THREE.TextureLoader().load('/textures/water/waternormals.jpg')
+  const normals = loadTexture('/textures/water/waternormals.ktx2')
   normals.wrapS = THREE.RepeatWrapping
   normals.wrapT = THREE.RepeatWrapping
 

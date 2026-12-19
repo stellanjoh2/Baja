@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { texture } from 'three/tsl'
 import { terrainHeight } from './track.js'
 import { CREAM, ORANGE, TEAL, YELLOW } from './palette.js'
 import { mergeProp } from './mergeProp.js'
+import { dressWood } from './wood.js'
 
 // From scripts/beach_blender.py. Lounge chairs, umbrellas, a small bar, and the
 // toon crowd in shorts. The kit's wader is unused, and its two swimmers are only
@@ -71,6 +72,7 @@ function kitPaint(mat) {
 }
 
 export function prepBeachKit(root) {
+  dressWood(root, { scale: SCALE })
   let npc = null
   root.traverse((o) => {
     if (!o.isMesh) return

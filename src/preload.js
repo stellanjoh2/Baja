@@ -44,7 +44,7 @@ const MODELS = [
 ]
 
 // The sky map is the first thing main() waits on, so it leads.
-const FILES = ['/textures/hdri/tanku_env.exr', ...MODELS]
+const FILES = ['/textures/hdri/kloppenheim_06_puresky_2k.hdr', ...MODELS]
 
 export function preloadAssets(onProgress) {
   THREE.Cache.enabled = true

@@ -1,6 +1,6 @@
 // Finish flag from TankU (scripts/flag_from_tanku_blender.py). Cloth is a flat grid in local XY.
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { GATES, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { advanceFlagWind, flagClothMaterial } from './flagWind.js'

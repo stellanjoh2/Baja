@@ -1,11 +1,11 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { HEIGHT as TOWER_HEIGHT, SPOT as TOWER } from './lighthouse.js'
-import { mergeProp } from './mergeProp.js'
-import { BLUE_DEEP, CHARCOAL, CREAM, GREEN, RED } from './palette.js'
+import { markAfloat } from './seaLight.js'
 import { terrainHeight } from './track.js'
 
 // "Plane" by ideehochzwei, CC-BY-4.0, https://sketchfab.com/3d-models/plane-aa001f5a88f64b16b98356c042f2d5f3
+// scripts/plane_blender.py paints it in palette colors with soft baked light in the same texture.
 const MODEL_URL = '/models/plane.glb'
 const PROP_DISC_URL = '/textures/vfx/Spinning%20Helicopter%20Rotor%20Disc.png'
 // A real Cessna spans 11 m. Oversized on purpose, so he reads from the road.
@@ -25,8 +25,6 @@ const SPEED = 37.5 // m/s, a lap in about 39 s
 // The steady lean that balances the turn, about 31°.
 const BANK = Math.atan2(SPEED * SPEED, RADIUS * 9.81)
 
-const PAINTS = { White: CREAM, material: RED, Green_Gras: GREEN, Black: CHARCOAL, 'ND-SOB': BLUE_DEEP }
-
 export async function createPlane(scene) {
   const gltf = await new GLTFLoader().loadAsync(MODEL_URL)
   // The file parks the plane at an angle. Its body node holds it square: nose -X, right wing -Z.
@@ -35,7 +33,7 @@ export async function createPlane(scene) {
   const visual = new THREE.Group()
   visual.add(body, prop)
   visual.traverse((object) => {
-    if (object.isMesh) object.material.color.set(PAINTS[object.material.name] ?? CREAM)
+    if (object.isMesh && object.material.map) object.material.map.anisotropy = 8
   })
   visual.updateMatrixWorld(true)
   const box = new THREE.Box3().setFromObject(body)
@@ -59,11 +57,12 @@ export async function createPlane(scene) {
   disc.rotation.y = Math.PI / 2
   disc.renderOrder = 2
   prop.add(disc)
-  mergeProp(body)
 
   const root = new THREE.Group()
   root.name = 'Plane'
   root.add(visual)
+  // He circles over the water, so the sea lights his belly.
+  markAfloat(root)
   scene.add(root)
 
   const altitude = terrainHeight(TOWER.x, TOWER.z) + TOWER_HEIGHT - BELOW_TOWER

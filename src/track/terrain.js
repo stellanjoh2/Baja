@@ -43,6 +43,7 @@ import { paddockGrade, paddockInside, paveInside } from './paddockGround.js'
 import { gorgeCut, riverFloor } from './rivers.js'
 import { centerLake } from './lake.js'
 import { laneGrade, setLaneGround, villaBeach, villaTerrace } from './villaGround.js'
+import { missionPad } from './missionGround.js'
 
 // Wide canyons push the reset line out so their floor is drivable up to the walls.
 // The beach loop pulls it in: along the park fence, so nobody cuts through, and on the outside,
@@ -157,6 +158,7 @@ export function heightFrom(x, z, q) {
   // After the coast falloff, so the sea side of the terrace stays as level as the rest.
   h = villaTerrace(x, z, h, q)
   h = villaBeach(x, z, h)
+  h = missionPad(x, z, h, q)
   return laneGrade(x, z, h, q)
 }
 

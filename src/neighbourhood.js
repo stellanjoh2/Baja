@@ -28,7 +28,7 @@ import { BLUE_DEEP, ORANGE_FADED, STUCCO, TEAL, TEAL_FADED, YELLOW_FADED } from 
 // House, beds, palms and drive are in lot-local metres. w runs along X, d along Z.
 // house.z slides the building so every front stands on the same line, FACE_Z.
 // drive.toZ is where the drive stops. paint is the stucco, on the house and its
-// walls. frame is the window surround. service is where the power drop lands on the
+// walls. frame is the window surround. roof tints the clay tiles. service is where the power drop lands on the
 // house: x, the eave height, and the z of that wall.
 
 export const WALL_H = 1.9
@@ -83,6 +83,7 @@ const PLOTS = [
     id: '04',
     hx: 13,
     villa: 'brisa',
+    roof: 0xffe9dc,
     paint: STUCCO,
     frame: BLUE_DEEP,
     house: { z: 2.2 },
@@ -94,17 +95,19 @@ const PLOTS = [
     id: '05',
     hx: 13,
     villa: 'nube',
+    roof: 0xc4b6aa,
     paint: TEAL_FADED,
     frame: 0x2c241c,
     house: { z: -0.6 },
     drive: { x: 0, w: PATH_W, toZ: -2 },
     sides: [{ x: -10.6, z: 0, w: 3, d: 8 }, { x: 10.6, z: 0, w: 3, d: 8 }],
-    service: { x: -5.4, y: 6.85, z: 5.1 },
+    service: { x: -5.4, y: 6.35, z: 5.1 },
   },
   {
     id: '01',
     hx: 16,
     villa: 'azul',
+    roof: 0xffffff,
     paint: STUCCO,
     frame: TEAL,
     house: { z: 0.9 },
@@ -117,6 +120,7 @@ const PLOTS = [
     id: '02',
     hx: 13,
     villa: 'palma',
+    roof: 0xf0e0c8,
     paint: YELLOW_FADED,
     frame: 0x2c241c,
     house: { z: 1.4 },
@@ -128,6 +132,7 @@ const PLOTS = [
     id: '03',
     hx: 13,
     villa: 'sol',
+    roof: 0xe8d8b8,
     paint: ORANGE_FADED,
     frame: 0x2c241c,
     house: { z: -1.2 },

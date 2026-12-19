@@ -4,6 +4,9 @@ import { WORLD_GROUPS } from './vehicle.js'
 import { LOTS, PAVING, RING, SEA_WALL_H, STREET, STREET_W, WALL_H, WALL_T, onBeachfront, onTerrace } from './neighbourhood.js'
 import { CHARCOAL, STUCCO, TEAL } from './palette.js'
 import { mergeProp } from './mergeProp.js'
+import { concreteMaterial, concreteUV } from './concrete.js'
+import { grainUV, woodMaterial } from './wood.js'
+import { roof, tileMaterial } from './roofs.js'
 
 // Builds the lots in neighbourhood.js. Swap a named group and leave its parent
 // where it is. The lot origin is the pad: local +Z faces the road.
@@ -14,8 +17,9 @@ const mats = {
   shutter: new THREE.MeshStandardMaterial({ color: TEAL, roughness: 0.5, metalness: 0.02 }),
   glass: new THREE.MeshStandardMaterial({ color: 0x1a2328, roughness: 0.25, metalness: 0.04 }),
   lamp: new THREE.MeshStandardMaterial({ color: 0xf0dfb8, roughness: 0.5, metalness: 0 }),
-  wood: new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.68, metalness: 0 }),
-  canopy: new THREE.MeshStandardMaterial({ color: TEAL, roughness: 0.55, metalness: 0 }),
+  wood: woodMaterial(),
+  tiles: tileMaterial(),
+  gutter: new THREE.MeshStandardMaterial({ color: 0x2c241c, roughness: 0.55, metalness: 0.1 }),
   pole: new THREE.MeshStandardMaterial({ color: CHARCOAL, roughness: 0.6, metalness: 0.15 }),
   soil: new THREE.MeshStandardMaterial({ color: 0x6a5a3e, roughness: 0.96, metalness: 0 }),
   // Asphalt grey. The grade in look.js lifts and cools it, so judge it on screen.
@@ -30,6 +34,7 @@ export function villaMassing() {
   return Object.values(VILLAS).map((house) => house().filter((p) => p.col).map(({ x, y, z, w, h, d }) => ({ x, y, z, w, h, d })))
 }
 
+const WALLS = 'VillaWalls'
 const coats = new Map()
 
 function coat(hex, roughness) {
@@ -42,9 +47,11 @@ function coat(hex, roughness) {
   return mat
 }
 
-function tint(parts, stucco, frame) {
+// Walls get the painted concrete. The fine plaster relief round windows and doors keeps the plain paint,
+// which shares a draw with the rest of the trim.
+function tint(parts, walls, relief, frame) {
   return parts.map((part) => {
-    if (part.mat === mats.stucco) return { ...part, mat: stucco }
+    if (part.mat === mats.stucco) return { ...part, mat: part.cast ? walls : relief }
     if (part.mat === mats.shutter) return { ...part, mat: frame }
     return part
   })
@@ -134,11 +141,64 @@ function garage(x, z, w, h) {
   return parts
 }
 
-// Roof edge: the coping, with a plaster drip course tucked under it.
-function cap(x, y, z, w, d) {
+const ROOF_MATS = { tiles: mats.tiles, soffit: mats.stucco, gable: mats.stucco, gutter: mats.gutter, rake: mats.gutter, rafter: mats.wood }
+
+// A tile roof from roofs.js, painted like the house. Gutters and rafters are too fine to cast a shadow.
+function tiled(spec) {
+  return roof(spec).map(({ kind, ...part }) => ({ ...part, mat: ROOF_MATS[kind], col: false, cast: kind !== 'gutter' && kind !== 'rafter' }))
+}
+
+// A flat deck to walk on, behind a low wall with a coping.
+function terrace(x0, x1, z0, z1, y, walls = 'nsew') {
+  const t = 0.24
+  const h = 0.62
+  const parts = [detail(mats.pave, x1 - x0, 0.06, z1 - z0, (x0 + x1) / 2, y - 0.01, (z0 + z1) / 2)]
+  const run = (w, d, x, z) => parts.push(
+    box(mats.stucco, w, h, d, x, y, z),
+    box(mats.trim, w + 0.1, 0.1, d + 0.1, x, y + h, z),
+  )
+  // The walls along X own the corners.
+  const inset = (key) => (walls.includes(key) ? t : 0)
+  if (walls.includes('n')) run(x1 - x0, t, (x0 + x1) / 2, z0 + t / 2)
+  if (walls.includes('s')) run(x1 - x0, t, (x0 + x1) / 2, z1 - t / 2)
+  const depth = z1 - z0 - inset('n') - inset('s') - 0.1
+  const midZ = (z0 + inset('n') + z1 - inset('s')) / 2
+  if (walls.includes('w')) run(t, depth, x0 + t / 2, midZ)
+  if (walls.includes('e')) run(t, depth, x1 - t / 2, midZ)
+  return parts
+}
+
+// Tiled canopy over a garage door, on two timber brackets. z is the wall face.
+function awning(x, z, w, y, tint) {
+  const parts = tiled({ x, y, z: z + 0.05, w, d: 0.1, over: 0.95, sides: { n: 'wall' }, tint })
+  for (const side of [-1, 1]) {
+    parts.push(
+      detail(mats.wood, 0.14, 0.75, 0.14, x + side * (w / 2 + 0.2), y - 0.87, z + 0.07),
+      detail(mats.wood, 0.14, 0.14, 0.75, x + side * (w / 2 + 0.2), y - 0.25, z + 0.4),
+    )
+  }
+  return parts
+}
+
+// foot sinks into the roof, top is where its own little roof sits.
+function chimney(x, z, foot, top, tint) {
   return [
-    box(mats.trim, w, 0.4, d, x, y - 0.16, z),
-    detail(mats.stucco, w - 0.16, 0.16, d - 0.16, x, y - 0.32, z),
+    box(mats.stucco, 0.95, top - foot, 0.95, x, foot, z),
+    detail(mats.trim, 1.1, 0.12, 1.1, x, top - 0.5, z),
+    ...[-1, 1].flatMap((side) => [
+      detail(mats.glass, 0.5, 0.24, 0.04, x, top - 0.35, z + side * 0.48),
+      detail(mats.glass, 0.04, 0.24, 0.5, x + side * 0.48, top - 0.35, z),
+    ]),
+    ...tiled({ x, y: top, z, w: 0.95, d: 0.95, over: 0.14, rafters: false, tint }),
+  ]
+}
+
+// Small dark opening high on a wall that faces along Z, for gables and towers.
+function vent(x, y, z, w, h, nz = 1) {
+  return [
+    detail(mats.glass, w, h, 0.06, x, y, z),
+    ...surround(x, y, z + nz * 0.04, w, h, 0.1, 0.12),
+    detail(mats.trim, w + 0.36, 0.1, 0.2, x, y - 0.1, z + nz * 0.06),
   ]
 }
 
@@ -148,15 +208,25 @@ function steps(parts, x, z0, rise, run, n, w) {
   }
 }
 
-// The reference house: two-storey block, terrace wing to the west, garage and
-// stair on the east, umbrellas on the wing roof.
-function casaAzul() {
+// The reference house: two-storey block with a lookout on top, terrace wing to the west, garage
+// and stair on the east. A lean-to roof covers the loggia, with an open terrace behind it.
+function casaAzul(tint) {
   const mainZ = 5.5
   const parts = [
     box(mats.stucco, 13.5, 7.8, 11, 3, 0, 0, true),
     box(mats.stucco, 9, 3.6, 9.5, -7.8, 0, 0.3, true),
-    ...cap(3, 7.8, 0, 13.9, 11.4),
-    ...cap(-7.8, 3.6, 0.3, 9.4, 9.9),
+    ...tiled({ x: 3, y: 7.8, z: 0, w: 13.5, d: 11, tint }),
+    // The lookout stands through the ridge.
+    box(mats.stucco, 4.6, 3.5, 4.4, 5.4, 7.8, 0),
+    ...tiled({ x: 5.4, y: 11.3, z: 0, w: 4.6, d: 4.4, over: 0.5, tint }),
+    ...[-1, 1].flatMap((side) => [4.2, 5.4, 6.6].flatMap((x) => vent(x, 10.05, side * 2.21, 0.62, 0.85, side))),
+    ...chimney(-1.2, -2.4, 8.2, 11.1, tint),
+    // Loggia roof, up against the terrace wall.
+    ...tiled({ x: -7.8, y: 3.6, z: 3.7, w: 9, d: 2.7, sides: { n: 'wall', w: 'gable', e: 'wall' }, tint }),
+    box(mats.stucco, 8.55, 1.55, 0.3, -8.025, 3.58, 2.2),
+    box(mats.trim, 8.65, 0.12, 0.44, -8.025, 5.13, 2.2),
+    ...terrace(-12.3, -3.75, -4.45, 2.05, 3.6, 'nw'),
+    ...awning(6.4, mainZ, 4.6, 3.75, tint),
     ...garage(6.4, mainZ, 3.8, 3.1),
     ...windowFront(0.2, 4.55, mainZ + 0.02, 1.15, 1.45),
     ...windowFront(2.5, 4.55, mainZ + 0.02, 1.15, 1.45),
@@ -175,17 +245,22 @@ function casaAzul() {
   return parts
 }
 
-function casaPalma() {
+// Gabled house between two low wings, with a tower at the back.
+function casaPalma(tint) {
   const front = 5
   const parts = [
     box(mats.stucco, 8.5, 7.2, 10, 0, 0, 0, true),
     box(mats.stucco, 7.2, 3.4, 7, -7.2, 0, 0.6, true),
     box(mats.stucco, 7.2, 3.4, 7, 7.2, 0, 0.6, true),
     box(mats.stucco, 4.2, 10.4, 4.2, -5.2, 0, -3.6, true),
-    ...cap(0, 7.2, 0, 8.9, 10.4),
-    ...cap(-7.2, 3.4, 0.6, 7.55, 7.4),
-    ...cap(7.2, 3.4, 0.6, 7.55, 7.4),
-    ...cap(-5.2, 10.4, -3.6, 4.55, 4.55),
+    ...tiled({ x: 0, y: 7.2, z: 0, w: 8.5, d: 10, over: 0.55, sides: { s: 'gable' }, tint }),
+    ...vent(0, 7.35, front + 0.02, 0.7, 0.8),
+    ...tiled({ x: -7.2, y: 3.4, z: 0.6, w: 7.2, d: 7, sides: { e: 'wall' }, tint }),
+    ...tiled({ x: 7.2, y: 3.4, z: 0.6, w: 7.2, d: 7, sides: { w: 'wall' }, tint }),
+    ...tiled({ x: -5.2, y: 10.4, z: -3.6, w: 4.2, d: 4.2, over: 0.5, tint }),
+    ...[-5.9, -4.5].flatMap((x) => [...vent(x, 8.9, -1.48, 0.6, 0.95), ...vent(x, 8.9, -5.72, 0.6, 0.95, -1)]),
+    ...chimney(2.3, -2.2, 7.6, 9.9, tint),
+    ...awning(0, front, 4.4, 3.5, tint),
     ...windowFront(-1.5, 4.2, front + 0.02, 1.05, 1.35),
     ...windowFront(1.5, 4.2, front + 0.02, 1.05, 1.35),
     ...windowFront(-7.2, 1.05, 0.6 + 3.5 + 0.02, 1.05, 1.4),
@@ -198,16 +273,23 @@ function casaPalma() {
   return parts
 }
 
-// Long house with a west tower and a low wing toward the sea.
-function casaBrisa() {
+// Long house with a west tower, a bay over the garage and a low terrace wing toward the sea.
+function casaBrisa(tint) {
   const front = 4.2
   const parts = [
     box(mats.stucco, 12.5, 7.2, 8.2, 1.2, 0, 0, true),
     box(mats.stucco, 4.2, 10.2, 4.2, -7.6, 0, -0.6, true),
     box(mats.stucco, 8.4, 3.4, 4, 1.6, 0, -4.8, true),
-    ...cap(1.2, 7.2, 0, 12.9, 8.6),
-    ...cap(-7.6, 10.2, -0.6, 4.55, 4.55),
-    ...cap(1.6, 3.4, -4.8, 8.8, 4.4),
+    ...tiled({ x: 1.2, y: 7.2, z: 0, w: 12.5, d: 8.2, tint }),
+    ...tiled({ x: -7.6, y: 10.2, z: -0.6, w: 4.2, d: 4.2, over: 0.5, tint }),
+    ...[-8.3, -6.9].flatMap((x) => [...vent(x, 8.7, 1.52, 0.6, 0.95), ...vent(x, 8.7, -2.72, 0.6, 0.95, -1)]),
+    // The bay hangs over the garage. Its saddle roof runs back into the main one.
+    box(mats.stucco, 3.9, 3.5, 0.9, 5.15, 3.7, front + 0.45),
+    ...tiled({ x: 5.15, y: 7.2, z: 2.55, w: 3.9, d: 5.1, over: 0.5, sides: { n: 'wall', s: 'gable' }, tint }),
+    ...windowFront(5.15, 4.75, front + 0.92, 1.15, 1.4),
+    ...[-1.5, -0.5, 0.5, 1.5].map((dx) => detail(mats.wood, 0.16, 0.22, 0.85, 5.15 + dx, 3.48, front + 0.42)),
+    ...chimney(-1.6, -1.6, 7.8, 10.2, tint),
+    ...terrace(-2.6, 5.8, -6.8, -4.1, 3.4, 'nwe'),
     ...garage(5.2, front, 3.4, 2.8),
     ...windowFront(-1.2, 4.3, front + 0.02, 1.1, 1.4),
     ...windowFront(1.6, 4.3, front + 0.02, 1.1, 1.4),
@@ -219,18 +301,20 @@ function casaBrisa() {
 }
 
 // Two wings and a street wall, open in the middle for the drive.
-function casaNube() {
+function casaNube(tint) {
   const face = 7
   const parts = [
     box(mats.stucco, 5.6, 7.6, 11, -5.4, 0, 0.2, true),
     box(mats.stucco, 5.6, 4.2, 9.5, 5.4, 0, -0.8, true),
     box(mats.stucco, 6, 3.2, 3.2, -5, 0, 5.4, true),
     box(mats.stucco, 6, 3.2, 3.2, 5, 0, 5.4, true),
-    ...cap(-5.4, 7.6, 0.2, 6, 11.4),
-    ...cap(5.4, 4.2, -0.8, 6, 9.9),
-    ...cap(-5, 3.2, 5.4, 6.4, 3.55),
-    ...cap(5, 3.2, 5.4, 6.4, 3.55),
-    ...windowFront(-6.2, 4.4, face + 0.02, 1.05, 1.3),
+    ...tiled({ x: -5.4, y: 7.6, z: 0.2, w: 5.6, d: 11, tint }),
+    ...tiled({ x: 5.4, y: 4.2, z: -0.8, w: 5.6, d: 9.5, sides: { n: 'gable' }, tint }),
+    ...tiled({ x: -5, y: 3.2, z: 5.4, w: 6, d: 3.2, over: 0.45, tint }),
+    ...tiled({ x: 5, y: 3.2, z: 5.4, w: 6, d: 3.2, over: 0.45, tint }),
+    ...chimney(-6.4, -1.8, 8, 10.2, tint),
+    ...windowFront(-6.4, 4.75, 5.72, 1.05, 1.3),
+    ...windowFront(-4.4, 4.75, 5.72, 1.05, 1.3),
     ...windowFront(-3.8, 1.05, face + 0.02, 1.05, 1.4),
     ...windowFront(3.8, 1.05, face + 0.02, 1.05, 1.35),
     ...windowFront(6.2, 1.05, face + 0.02, 1.05, 1.35),
@@ -242,23 +326,25 @@ function casaNube() {
 }
 
 // Courtyard house. The street wall has a gate the truck could pass.
-function casaSol() {
+function casaSol(tint) {
   const face = 7.6
   const parts = [
     box(mats.stucco, 5.2, 7, 12, -5.4, 0, 0, true),
     box(mats.stucco, 5.2, 6.2, 12, 5.4, 0, -0.3, true),
     box(mats.stucco, 5.5, 3.3, 2.8, -4.6, 0, 6.2, true),
     box(mats.stucco, 5.5, 3.3, 2.8, 4.6, 0, 6.2, true),
-    ...cap(-5.4, 7, 0, 5.6, 12.4),
-    ...cap(5.4, 6.2, -0.3, 5.6, 12.4),
-    ...cap(-4.6, 3.3, 6.2, 5.85, 3.15),
-    ...cap(4.6, 3.3, 6.2, 5.85, 3.15),
+    ...tiled({ x: -5.4, y: 7, z: 0, w: 5.2, d: 12, sides: { s: 'gable' }, tint }),
+    ...vent(-5.4, 7.1, 6.02, 0.55, 0.6),
+    ...tiled({ x: 5.4, y: 6.2, z: -0.3, w: 5.2, d: 12, tint }),
+    ...tiled({ x: -4.6, y: 3.3, z: 6.2, w: 5.5, d: 2.8, over: 0.45, tint }),
+    ...tiled({ x: 4.6, y: 3.3, z: 6.2, w: 5.5, d: 2.8, over: 0.45, tint }),
+    ...chimney(6.2, -2.4, 6.6, 8.8, tint),
     ...windowFront(-5.6, 1.05, face + 0.02, 1.05, 1.35),
     ...windowFront(-3.2, 1.05, face + 0.02, 1.05, 1.35),
     ...windowFront(3.2, 1.05, face + 0.02, 1.05, 1.35),
     ...windowFront(5.8, 1.05, face + 0.02, 1.05, 1.35),
-    ...windowFront(-5.4, 4.15, 6 + 0.02, 1.05, 1.3),
-    ...windowFront(5.4, 3.7, 5.7 + 0.02, 1.05, 1.25),
+    ...windowFront(-5.4, 4.6, 6 + 0.02, 1.05, 1.3),
+    ...windowFront(5.4, 4.5, 5.7 + 0.02, 1.05, 1.1),
     ...windowBack(-5.4, 1.1, -6.02, 1.1, 1.45),
     ...windowBack(-5.4, 4.15, -6.02, 1.05, 1.25),
     ...windowBack(5.4, 1.05, -6.32, 1.1, 1.4),
@@ -267,22 +353,9 @@ function casaSol() {
   return parts
 }
 
-function umbrella(group, x, y, z) {
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.15, 6), mats.pole)
-  pole.position.set(x, y + 1.05, z)
-  pole.castShadow = false
-  pole.receiveShadow = true
-  group.add(pole)
-  const canopy = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.7, 0.08, 12), mats.canopy)
-  canopy.position.set(x, y + 2.15, z)
-  canopy.castShadow = true
-  canopy.receiveShadow = true
-  group.add(canopy)
-}
-
 // A low plinth grounds every block on the lawn.
 function plinths(parts) {
-  return parts.filter((p) => p.col).map((p) => detail(p.mat, p.w + 0.12, 0.35, p.d + 0.12, p.x, 0, p.z))
+  return parts.filter((p) => p.col).map((p) => box(p.mat, p.w + 0.12, 0.35, p.d + 0.12, p.x, 0, p.z))
 }
 
 function addHouse(world, parent, RAPIER, name, parts, worldX, worldY, worldZ) {
@@ -293,7 +366,8 @@ function addHouse(world, parent, RAPIER, name, parts, worldX, worldY, worldZ) {
   for (const p of [...parts, ...plinths(parts)]) {
     const key = `${p.mat.uuid}:${p.cast}`
     if (!bins.has(key)) bins.set(key, { mat: p.mat, cast: p.cast, boxes: [] })
-    bins.get(key).boxes.push(new THREE.BoxGeometry(p.w, p.h, p.d).translate(p.x, p.y + p.h / 2, p.z))
+    const block = p.geo?.() ?? new THREE.BoxGeometry(p.w, p.h, p.d).translate(p.x, p.y + p.h / 2, p.z)
+    bins.get(key).boxes.push(p.mat === mats.wood ? grainUV(block) : p.mat.name === WALLS ? concreteUV(block) : block)
     if (!p.col) continue
     const body = world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(worldX + p.x, worldY + p.y + p.h / 2, worldZ + p.z),
@@ -411,7 +485,7 @@ function addWallRun(parent, world, RAPIER, name, segments, originX, originY, ori
     const alongX = seg.along === 'x'
     const w = alongX ? seg.length : WALL_T
     const d = alongX ? WALL_T : seg.length
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, seg.h, d), stucco)
+    const mesh = new THREE.Mesh(concreteUV(new THREE.BoxGeometry(w, seg.h, d), seg.x, seg.base + seg.h / 2, seg.z), stucco)
     mesh.position.set(seg.x, seg.base + seg.h / 2, seg.z)
     mesh.castShadow = true
     mesh.receiveShadow = true
@@ -460,6 +534,15 @@ function lotWalls(parent, world, RAPIER, lot, y, stucco) {
   }
 }
 
+// The highest roof of each house { x, z, top }, for the helicopter to clear.
+export function villaTops() {
+  return LOTS.map((lot) => {
+    const peak = VILLAS[lot.villa]().filter((p) => p.w > 2 && p.d > 2).reduce((a, b) => (b.y + b.h > a.y + a.h ? b : a))
+    // Its tiles rise this much over the walls.
+    return { x: lot.x + peak.x, z: lot.z + lot.house.z + peak.z, top: lot.y + peak.y + peak.h + 1.6 }
+  })
+}
+
 export function addVillas(world, scene, RAPIER) {
   const neighbourhood = new THREE.Group()
   neighbourhood.name = 'Neighbourhood'
@@ -473,18 +556,13 @@ export function addVillas(world, scene, RAPIER) {
     lotGroup.position.set(lot.x, y, lot.z)
     neighbourhood.add(lotGroup)
 
-    const stucco = coat(lot.paint, 0.88)
+    const stucco = concreteMaterial(WALLS, { paint: lot.paint, roughness: 0.88 })
     const villa = addHouse(
       world, lotGroup, RAPIER, `PlaceholderVilla_${lot.id}`,
-      tint(VILLAS[lot.villa](), stucco, coat(lot.frame, 0.5)),
+      tint(VILLAS[lot.villa](lot.roof), stucco, coat(lot.paint, 0.88), coat(lot.frame, 0.5)),
       lot.x, y, lot.z + lot.house.z,
     )
     villa.position.z = lot.house.z
-    if (lot.villa === 'azul') {
-      umbrella(villa, -10.2, 3.84, 0.6)
-      umbrella(villa, -6.4, 3.84, -1.1)
-    }
-    if (lot.villa === 'brisa') umbrella(villa, 1.6, 3.4, -4.6)
     addGarden(lotGroup, lot)
     addDrive(lotGroup, lot)
     lotWalls(lotGroup, world, RAPIER, lot, y, stucco)

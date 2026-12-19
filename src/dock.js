@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from './loaders.js'
 import { terrainHeight, WATER_LEVEL } from './track.js'
 import { mergeProp } from './mergeProp.js'
+import { dressWood } from './wood.js'
 
 const MODEL_URL = '/models/dock_kit.glb'
 
@@ -125,6 +126,7 @@ function landward(x, z) {
 }
 
 export function prepareDock(root) {
+  dressWood(root, { scale: SCALE, round: ['Dock_Post'] })
   root.traverse((o) => {
     if (!o.isMesh) return
     o.castShadow = true
@@ -132,7 +134,6 @@ export function prepareDock(root) {
     const mats = Array.isArray(o.material) ? o.material : [o.material]
     for (const mat of mats) {
       if (!mat) continue
-      if (mat.map) mat.map.anisotropy = 8
       if (o.geometry?.getAttribute('color')) mat.vertexColors = true
     }
   })
