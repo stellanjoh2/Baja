@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { WORLD_GROUPS } from './vehicle.js'
-import { LOTS, PAVING, RING, SEA_WALL_H, STREET, PATH_W, WALL_H, WALL_T, onBeachfront, onTerrace } from './neighbourhood.js'
+import { LOTS, PAVING, RING, SEA_WALL_H, STREET, STREET_W, WALL_H, WALL_T, onBeachfront, onTerrace } from './neighbourhood.js'
 import { CHARCOAL, STUCCO, TEAL } from './palette.js'
+import { mergeProp } from './mergeProp.js'
 
 // Builds the lots in neighbourhood.js. Swap a named group and leave its parent
 // where it is. The lot origin is the pad: local +Z faces the road.
@@ -341,7 +342,7 @@ function addDrive(parent, lot) {
   const { x, w, toZ } = lot.drive
   const group = new THREE.Group()
   group.name = `Pavement_${lot.id}`
-  group.add(slab(x - w / 2, x + w / 2, toZ, STREET.z - PATH_W / 2 - lot.z))
+  group.add(slab(x - w / 2, x + w / 2, toZ, STREET.z - STREET_W / 2 - lot.z))
   parent.add(group)
 }
 
@@ -487,6 +488,7 @@ export function addVillas(world, scene, RAPIER) {
     addGarden(lotGroup, lot)
     addDrive(lotGroup, lot)
     lotWalls(lotGroup, world, RAPIER, lot, y, stucco)
+    mergeProp(lotGroup)
   }
 
   addStreet(neighbourhood)

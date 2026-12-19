@@ -1,6 +1,9 @@
 import { CREAM, YELLOW, css } from './palette.js'
 
-export function createHud() {
+const START_KEY = 'madcup-debug-start'
+
+// startNames: debug start points offered in the menu, after the start line itself.
+export function createHud(startNames = []) {
   const add = (tag, className, parent, text) => {
     const node = document.createElement(tag)
     if (className) node.className = className
@@ -19,6 +22,24 @@ export function createHud() {
   playBtn.type = 'button'
   const autoBtn = add('button', 'btn', menu, 'AUTO-RACE')
   autoBtn.type = 'button'
+
+  // Index into startNames, or -1 for the start line. Kept through reloads of this tab.
+  let startIndex = -1
+  try { startIndex = startNames.indexOf(sessionStorage.getItem(START_KEY)) } catch {}
+  add('div', 'starts-label', menu, 'Start from (debug)')
+  const starts = add('div', 'starts', menu)
+  const startBtns = ['Start line', ...startNames].map((name, i) => {
+    const btn = add('button', 'start-opt', starts, name)
+    btn.type = 'button'
+    btn.addEventListener('click', () => pickStart(i - 1))
+    return btn
+  })
+  function pickStart(index) {
+    startIndex = index
+    startBtns.forEach((btn, i) => btn.setAttribute('aria-pressed', String(i - 1 === index)))
+    try { sessionStorage.setItem(START_KEY, startNames[index] ?? '') } catch {}
+  }
+  pickStart(startIndex)
 
   const countdown = add('div', 'countdown', root)
   const gantry = add('div', 'lights', countdown)
@@ -52,11 +73,13 @@ export function createHud() {
   muteBtn.type = 'button'
   const musicBtn = add('button', 'btn', pauseCard, 'MUSIC: ON')
   musicBtn.type = 'button'
+  const resetBtn = add('button', 'btn', pauseCard, 'RESET CAR')
+  resetBtn.type = 'button'
   const restartBtn = add('button', 'btn', pauseCard, 'RESTART RACE')
   restartBtn.type = 'button'
   const menuBtn = add('button', 'btn', pauseCard, 'MAIN MENU')
   menuBtn.type = 'button'
-  add('div', 'pause-hint', pauseCard, 'ESC resume · H hud · F3 hide · F4 wire')
+  add('div', 'pause-hint', pauseCard, 'ESC\u00a0resume · R\u00a0reset\u00a0car · H\u00a0hud · F\u00a0fps · F3\u00a0hide · F4\u00a0wire')
 
   const dock = add('div', 'dock is-hidden', root)
   const gauges = add('div', 'gauges', dock)
@@ -92,6 +115,7 @@ export function createHud() {
   let autoFn = () => {}
   let againFn = () => {}
   let resumeFn = () => {}
+  let resetFn = () => {}
   let restartFn = () => {}
   let menuFn = () => {}
   let muteFn = () => {}
@@ -104,6 +128,7 @@ export function createHud() {
   autoBtn.addEventListener('click', () => autoFn())
   againBtn.addEventListener('click', () => againFn())
   resumeBtn.addEventListener('click', () => resumeFn())
+  resetBtn.addEventListener('click', () => resetFn())
   restartBtn.addEventListener('click', () => restartFn())
   menuBtn.addEventListener('click', () => menuFn())
   muteBtn.addEventListener('click', () => muteFn())
@@ -120,8 +145,14 @@ export function createHud() {
   }
 
   return {
+    startIndex() {
+      return startIndex
+    },
     onResume(fn) {
       resumeFn = fn
+    },
+    onResetCar(fn) {
+      resetFn = fn
     },
     onRestart(fn) {
       restartFn = fn

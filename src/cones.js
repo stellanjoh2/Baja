@@ -25,7 +25,7 @@ const FLYING_GROUPS = (GROUP_FLYING << 16) | (0x1 | GROUP_FLYING)
 const LATERAL = TRACK_HALF + 0.53
 
 // Shoulders of corners that are still open. Water barriers, boulders, parked
-// cars, food trucks, the bridge and the spectator banks stay as they are.
+// cars, food trucks, the bridges and the spectator banks stay as they are.
 const RUNS = [
   // Inside of the first corner. Boulders line the other shoulder.
   { s0: 104, s1: 136, side: -1 },
@@ -43,12 +43,13 @@ const RUNS = [
   { s0: 598, s1: 628, side: -1 },
   { s0: 770, s1: 806, side: -1 },
   { s0: 856, s1: 882, side: 1 },
-  // Inside of the next tight corner. Barriers line the outside.
-  { s0: 978.06, s1: 992.06, side: -1 },
   // Inside of the sweeper toward the bridge. Spectators take the other side.
-  { s0: 1038.06, s1: 1074.06, side: -1 },
-  // Inside of the west bend, clear of the bridge parapets and the south crowd.
-  { s0: 1170.06, s1: 1229.96, side: -1 },
+  { s0: 1032.07, s1: 1068.07, side: -1 },
+  // Beach loop (s 1155 to 1360). The park fence holds the inside of the long right-hander; the
+  // outside has only these between the road and the sea, so the bend reads from afar.
+  { s0: 1207, s1: 1265, side: 1 },
+  // Inside of the left-hander at the top of the climb.
+  { s0: 1293, s1: 1319, side: 1 },
 ]
 
 function poseAt(s, side) {

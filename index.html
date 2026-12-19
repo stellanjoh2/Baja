@@ -110,6 +110,27 @@
         letter-spacing: 0.16em;
       }
       .menu .btn + .btn { margin-top: 10px; }
+      .starts-label {
+        margin: 26px 0 8px;
+        font-size: 14px;
+        font-weight: 600;
+        color: #f6f1e6;
+      }
+      .starts { display: flex; flex-wrap: wrap; gap: 6px; }
+      .start-opt {
+        appearance: none;
+        border: 1px solid rgba(246, 241, 230, 0.3);
+        border-radius: 0;
+        background: none;
+        color: #f6f1e6;
+        cursor: pointer;
+        font: 600 14px/1 ui-sans-serif, system-ui;
+        padding: 9px 11px;
+      }
+      .start-opt:hover { border-color: #f6f1e6; }
+      .start-opt[aria-pressed='true'] { border-color: var(--yellow); color: var(--yellow); }
+      .start-opt:focus { outline: none; }
+      .start-opt:focus-visible { outline: 2px solid var(--yellow); outline-offset: 3px; }
       .btn:hover { background: #000; }
       .btn:focus { outline: none; }
       .btn:focus-visible { outline: 2px solid var(--yellow); outline-offset: 3px; }

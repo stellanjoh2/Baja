@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { pointAtS, terrainHeight, TRACK_LENGTH } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { mergeProp } from './mergeProp.js'
 
 // scripts/billboard_blender.py: lattice column on the origin, ground at y = 0, art
 // facing local +Z. 'Billboard_Art' carries UVs 0..1 over the 16:9 face.
@@ -14,7 +15,8 @@ const MODEL_URL = '/models/billboard.glb'
 // line of sight from the approach.
 const SIGNS = [
   { s: 100, side: 1, lateral: 40, art: '/textures/billboards/billboard_a.jpg' },
-  { s: 994.46, side: 1, lateral: 22, art: '/textures/billboards/billboard_b.jpg' },
+  // Left of the far end of the tall bridge, square to the run across it. Placed by hand, as below.
+  { x: -124.7, z: 109.35, yaw: 1.645, art: '/textures/billboards/billboard_b.jpg' },
   // At the end of the run south, where the road plunges off the hill to the ocean drive.
   // Placed by hand: the road it was first measured from has moved.
   { x: 31.54, z: 79.89, yaw: 2.645, art: '/textures/billboards/orby-promo.mp4' },
@@ -49,6 +51,9 @@ function spotOf(sign) {
   z += Math.cos(yaw) * (sign.forward ?? 0)
   return { x, z, yaw }
 }
+
+// Where they stand, for the helicopter to hop over.
+export const BILLBOARD_SPOTS = SIGNS.map(spotOf)
 
 function poseOf(sign) {
   const { x, z, yaw } = spotOf(sign)
@@ -133,6 +138,8 @@ export async function createBillboards(scene, world, RAPIER) {
         o.material.needsUpdate = true
       }
     })
+    // After the art is on: until then that panel looks like plain paint and would merge into it.
+    mergeProp(root)
     const p = signPoses()[i]
     root.name = `Billboard_${i}`
     root.userData.placeable = true

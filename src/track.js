@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import {
   abs,
+  cross,
   attribute,
   clamp as clampNode,
   dFdx,
@@ -12,10 +13,12 @@ import {
   max,
   min,
   mix,
+  normalize,
   normalMap,
   positionWorld,
   reflectVector,
   Fn,
+  If,
   Loop,
   sin,
   smoothstep as smoothstepNode,
@@ -259,6 +262,99 @@ function spliceCoast(pts) {
   respline(pts, guides, a, b, c0, c1)
 }
 
+// The bridge and the road up to it. It bends gently left, the way the beach loop goes on, so the
+// two read as one sweep down to the sand. The radius is the model's (scripts/bridge_blender.py),
+// and BRIDGE_T has to land in the middle of the arc.
+const BRIDGE_T = 0.78
+const CROSSING_FROM = 0.724
+const CROSSING = { cx: -275.5, cz: -34.4, r: 131, entry: 17.2, mid: 5 }
+
+function spliceCrossing(pts) {
+  const c0 = pts.findIndex((p) => p.t >= CROSSING_FROM)
+  const end = pts.findIndex((p) => p.t >= BAY.from) - 1
+  const { cx, cz, r, entry, mid } = CROSSING
+  const on = (deg) => arcPoints(cx, cz, r, deg, deg, 1)[0]
+  const a = pts[c0 - 1]
+  const b = pts[end]
+  // t runs evenly along the splice, so where it ends follows from how far in the middle is.
+  const start = on(entry)
+  const perDeg = (r * Math.PI) / 180
+  const half = Math.hypot(start.x - a.x, start.z - a.z) + (entry - mid) * perDeg
+  const exit = mid - (half * (b.t - BRIDGE_T)) / (BRIDGE_T - a.t) / perDeg
+  Object.assign(b, on(exit))
+  const guides = [pts[c0 - 2], a, ...arcPoints(cx, cz, r, entry, exit, 8), on(exit - 3)]
+  respline(pts, guides, a, b, c0, end - 1)
+}
+
+// River gorge. Past the jump the road runs straight onto a tall bridge over the river between the
+// lake and the sea, bending gently right all the way across and on into the climb behind the
+// billboard. Same deal as the chicane: t stays monotonic and spread by arc length. The radius is
+// the model's (scripts/bridge_blender.py, BRIDGE=gorge); angles are where the bend starts, the
+// middle of the bridge and where the road leaves the arc.
+const GORGE = { from: 0.505, to: 0.64, cx: -45.9, cz: -28.1, r: 131, entry: 96.5, mid: 109.25, exit: 122 }
+
+function spliceGorge(pts) {
+  const c0 = pts.findIndex((p) => p.t >= GORGE.from)
+  const c1 = pts.findIndex((p) => p.t > GORGE.to) - 1
+  const a = pts[c0 - 1]
+  const b = pts[c1 + 1]
+  const { cx, cz, r, entry, exit } = GORGE
+  respline(pts, [pts[c0 - 2], a, ...arcPoints(cx, cz, r, entry, exit, 8), b, pts[c1 + 2]], a, b, c0, c1)
+}
+
+// Beach loop. Off the bridge (t BAY.from) the road keeps bending left, runs down to the sand, goes
+// round the bay in one long right-hander and climbs back onto the finish straight, with the
+// park inside it. Same deal as the chicane: t stays monotonic and spread by arc length.
+export const BAY = { from: 0.818, to: 0.918 }
+
+export function inBay(t) {
+  return t > BAY.from && t < BAY.to
+}
+
+function spliceBay(pts) {
+  const c0 = pts.findIndex((p) => p.t >= BAY.from)
+  const c1 = pts.findIndex((p) => p.t > BAY.to) - 1
+  const a = pts[c0 - 1]
+  const b = pts[c1 + 1]
+  const guides = [
+    pts[c0 - 2],
+    a,
+    // Down to the sand, carrying on the bridge's bend.
+    { x: -147.9, z: -64 },
+    { x: -151.6, z: -78 },
+    { x: -156.2, z: -93 },
+    // Round the bay, 20.5 m radius.
+    ...arcPoints(-142.3, -118.5, 20.5, 162, 355, 9),
+    // Up the hill, bending left onto the straight, 20 m radius. It keeps a rock's width away
+    // from the villas' road, which is narrower than it looks from here.
+    ...arcPoints(-99.5, -110.5, 20, 176, 108, 4),
+    { x: -91, z: -88.9 },
+    { x: -77, z: -87 },
+    b,
+    pts[c1 + 2],
+  ]
+  respline(pts, guides, a, b, c0, c1)
+}
+
+// Corner-cut twice, and turned so the lap starts at the first point past the line.
+function smoothLap(pts) {
+  const smooth = chaikinClosed(chaikinClosed(pts))
+  while (smooth[smooth.length - 1].t >= 1) {
+    const p = smooth.pop()
+    p.t -= 1
+    smooth.unshift(p)
+  }
+  return smooth
+}
+
+function lapLength(pts) {
+  const lap = smoothLap(pts)
+  return lap.reduce((sum, p, i) => {
+    const q = lap[(i + 1) % lap.length]
+    return sum + Math.hypot(q.x - p.x, q.z - p.z)
+  }, 0)
+}
+
 function buildLine() {
   const pts = []
   for (let i = 0; i < SAMPLES; i++) pts.push(basePoint(i / SAMPLES))
@@ -361,13 +457,24 @@ function buildLine() {
 
   spliceChicane(pts)
   spliceCoast(pts)
+  // What the lap measured before the gorge and the beach loop, and where the two went in. See scatterS.
+  const old = smoothLap(pts)
+  const before = { length: 0, gorge: { from: 0, to: 0 }, bay: { from: 0, to: 0 } }
+  old.forEach((p, i) => {
+    if (p.t < GORGE.from - 0.003) before.gorge.from = before.length
+    if (p.t < GORGE.to + 0.006) before.gorge.to = before.length
+    if (p.t < CROSSING_FROM) before.bay.from = before.length
+    if (p.t < BAY.to) before.bay.to = before.length
+    const q = old[(i + 1) % old.length]
+    before.length += Math.hypot(q.x - p.x, q.z - p.z)
+  })
+  const beforeGorge = lapLength(pts)
+  spliceGorge(pts)
+  before.gorge.added = lapLength(pts) - beforeGorge
+  spliceCrossing(pts)
+  spliceBay(pts)
 
-  let smooth = chaikinClosed(chaikinClosed(pts))
-  while (smooth[smooth.length - 1].t >= 1) {
-    const p = smooth.pop()
-    p.t -= 1
-    smooth.unshift(p)
-  }
+  const smooth = smoothLap(pts)
 
   let length = 0
   smooth[0].s = 0
@@ -387,10 +494,10 @@ function buildLine() {
     smooth[i].fz = tangent.z
     smooth[i].yaw = Math.atan2(tangent.x, tangent.z)
   }
-  return { line: smooth, length }
+  return { line: smooth, length, before }
 }
 
-const { line, length: LENGTH } = buildLine()
+const { line, length: LENGTH, before: BEFORE_BAY } = buildLine()
 
 function pointOn(i, w) {
   const n = line.length
@@ -605,18 +712,18 @@ function hump(t, center, width) {
   return 1 - smoothstep(d / width)
 }
 
+const ROLLER_LEAD = 21.84
 // The west rollers are phased from their own start, so lap length changes
 // upstream (the chicane) do not slide the bumps along the road.
-const ROLLER_S = pointAtT(0.615).s
+const ROLLER_S = pointAtT(GORGE.to).s - ROLLER_LEAD
 const ROLLER_PHASE = 0.8 + 554.425 * 0.25
 
-// The jump sits on the downhill straight that runs into the bridge approach
-// asphalt. The ocean drive's hairpin spits trucks out slowly, so the ramp sits
-// JUMP_RUN m further down the straight than it used to, and the asphalt starts that
-// much later: the short landing still comes down on dirt just before it.
-const JUMP_RUN = 20
+// The jump sits on the downhill straight that runs onto the tall bridge. The ocean drive's hairpin
+// spits trucks out slowly, so the ramp sits JUMP_RUN m down the straight from where it used to be:
+// far enough to get up some speed, and with room to land and settle before the walls.
+const JUMP_RUN = 12
 const JUMP_LAND = 10
-const jumpPeak = pointAtS(pointAtT(0.5128).s + JUMP_RUN)
+const jumpPeak = pointAtS(pointAtT(COAST.to).s + JUMP_RUN + 27.13)
 
 export const CENTERLINE = line.map((p) => ({ x: p.x, z: p.z, yaw: p.yaw }))
 
@@ -689,7 +796,7 @@ function turnWear(x, z, q, h) {
   const center = lerp(1.4, 2.5, strength) + wobble
   const half = lerp(0.6, 1.5, strength)
   const band = 1 - smoothstep((Math.abs(inside - center) - half) / 1.5)
-  const sunk = smoothstep((BRIDGE_H - 1 - h) / 2) * (1 - smoothstep((bridgeAlong(q) - BRIDGE_END) / 6))
+  const sunk = smoothstep((bridgeOf(q).h - 1 - h) / 2) * (1 - smoothstep((bridgeAlong(q) - BRIDGE_END) / 6))
   return band * strength * (1 - sunk)
 }
 
@@ -711,9 +818,8 @@ const SECTIONS = [
   { from: 0.045, to: 0.135, wall: 5.4, floor: 9 },
   { from: 0.17, to: 0.245, wall: 4.8, floor: 0 },
   { from: 0.3, to: 0.352, drop: 4.2 },
-  { from: 0.515, to: 0.555, drop: 3.6 },
+  { from: 0.515, to: 0.54, drop: 3.6 },
   { from: 0.665, to: 0.72, wall: 4.2, floor: 0 },
-  { from: 0.835, to: 0.915, drop: 4.8 },
   { from: 0.925, to: 0.985, wall: 4.5, floor: 0 },
 ]
 const RIDGE_BANK = 14
@@ -734,9 +840,18 @@ function sectionAt(t) {
 }
 
 // Wide canyons push the reset line out so their floor is drivable up to the walls.
+// The beach loop pulls it in: along the park fence, so nobody cuts through, and on the outside,
+// to leave room for the beach and for the rocks by the villas.
+const PARK_REACH = 9.5
+const SHORE_REACH = 11.8
+
 function reachAt(q) {
   const { w, sec } = sectionAt(q.t)
-  return OFF_LIMITS + (sec?.floor ?? 0) * w
+  const reach = OFF_LIMITS + (sec?.floor ?? 0) * w
+  if (!inBay(q.t)) return reach
+  const u = bayAlong(q)
+  if (q.lateral < 0) return lerp(reach, PARK_REACH, band(u, 0.17, 0.94, 0.03))
+  return lerp(reach, SHORE_REACH, band(u, 0.14, 0.97, 0.04))
 }
 
 function gateAt(name, t) {
@@ -768,6 +883,7 @@ export const GATES = [
   gateAt('CP3', 0.463),
   gateAt('CP4', 0.5),
   gateAt('CP5', 0.74),
+  gateAt('CP6', 0.862),
 ]
 
 function hill(x, z, cx, cz, amp, rx, rz) {
@@ -895,8 +1011,22 @@ const coastRoad = line
     return { x: p.x, z: p.z, y, on: smoothstep(u / 0.06) * smoothstep((1 - u) / 0.04) }
   })
 
-// Road height around a point, averaged over every leg nearby so the ground between two legs
-// has no step, and how strongly the ground follows it (0 to 1). Null away from the stretch.
+// Road height around a point and how strongly its points claim it, averaged over every leg
+// nearby so the ground between two legs has no step.
+function legHeight(points, x, z) {
+  let sum = 0
+  let y = 0
+  let on = 0
+  for (const p of points) {
+    const w = 1 / ((p.x - x) ** 2 + (p.z - z) ** 2 + 8) ** 3
+    sum += w
+    y += p.y * w
+    on += p.on * w
+  }
+  return { y: y / sum, on: on / sum }
+}
+
+// How strongly the ground follows the ocean drive (0 to 1). Null away from the stretch.
 function coastGrade(x, z, q) {
   if (x < COAST_BOX.x0 || x > COAST_BOX.x1 || z < COAST_BOX.z0 || z > COAST_BOX.z1) return null
   const natural = smoothstep((islandMask(x, z) - 0.25) / 0.5)
@@ -904,16 +1034,8 @@ function coastGrade(x, z, q) {
   const shoulder = lerp(COAST_SHOULDER.sea, COAST_SHOULDER.land, natural)
   const near = 1 - softBank((q.dist - shoulder) / bank)
   if (near <= 0) return null
-  let sum = 0
-  let y = 0
-  let on = 0
-  for (const p of coastRoad) {
-    const w = 1 / ((p.x - x) ** 2 + (p.z - z) ** 2 + 8) ** 3
-    sum += w
-    y += p.y * w
-    on += p.on * w
-  }
-  return { y: y / sum, w: (near * on) / sum }
+  const leg = legHeight(coastRoad, x, z)
+  return { y: leg.y, w: near * leg.on }
 }
 
 // 1 beside the ocean drive, 0 where the rest of the island's shore rules apply.
@@ -921,29 +1043,139 @@ function coastShore(q) {
   return band(q.t, COAST.from, COAST.to, 0.008) * (1 - smoothstep((q.dist - 30) / 14))
 }
 
+// The beach loop's grade, the same way: down from the bridge to the sand, level round the bay,
+// and a long climb that carries on past the join so the straight has no crest to hop over.
+const BAY_ROAD = 3.2
+const BAY_DOWN = 0.34
+const BAY_UP = 0.5
+// The grade starts where the bridge's own flat ends, this far past its center, and tops out this
+// far before the line.
+const BAY_HEAD = 25
+const BAY_TOP = 40
+// Where the ground leaves the road's height, meters from the centerline. The park takes all of
+// the inside.
+const BAY_SHOULDER = { out: 8, park: 26 }
+const BAY_BANK = 16
+// The sand slopes from the shoulder to the water, and nothing natural stands above it.
+const BAY_BEACH = { slope: 0.14, full: 74, fade: 14 }
+const BAY_BOX = { x0: -215, x1: 0, z0: -190, z1: -20 }
+const bayStart = pointAtT(BAY.from)
+const bayEnd = pointAtT(BAY.to)
+const bayTop = pointAtS(LENGTH - BAY_TOP)
+const bayDeck = pointAtT(BRIDGE_T)
+const bayHead = pointAtS(bayDeck.s + BAY_HEAD)
+
+// 0 at the bridge, 1 where the loop meets the straight.
+function bayAlong(q) {
+  return (q.s - bayStart.s) / (bayEnd.s - bayStart.s)
+}
+
+const bayRoad = line
+  .filter((p, i) => i % 2 === 0 && p.x < BAY_BOX.x1 && p.z < BAY_BOX.z1 && p.s > LENGTH / 2)
+  .map((p) => {
+    const u = (p.s - bayHead.s) / (bayTop.s - bayHead.s)
+    const natural = landform(p.x, p.z)
+    if (u <= 0 || u >= 1) return { x: p.x, z: p.z, y: natural, on: 0 }
+    const y =
+      u < BAY_UP
+        ? lerp(landform(bayDeck.x, bayDeck.z), BAY_ROAD, steadyRamp(u / BAY_DOWN))
+        : lerp(BAY_ROAD, landform(bayTop.x, bayTop.z), steadyRamp((u - BAY_UP) / (1 - BAY_UP)))
+    return { x: p.x, z: p.z, y, on: smoothstep(u / 0.03) * smoothstep((1 - u) / 0.12) }
+  })
+
+// Road height, how strongly the ground follows it, and how far the beach is opened up (0 to 1).
+function bayGrade(x, z, q) {
+  if (q.s < bayHead.s || q.s > bayTop.s || x < BAY_BOX.x0 || x > BAY_BOX.x1 || z < BAY_BOX.z0 || z > BAY_BOX.z1) return null
+  const u = bayAlong(q)
+  const inside = q.lateral < 0 ? band(u, 0.12, 1, 0.1) : 0
+  const near = 1 - softBank((q.dist - lerp(BAY_SHOULDER.out, BAY_SHOULDER.park, inside)) / BAY_BANK)
+  const open =
+    q.lateral > 0 ? band(u, 0.16, 0.74, 0.12) * (1 - smoothstep((q.dist - BAY_BEACH.full) / BAY_BEACH.fade)) : 0
+  if (near <= 0 && open <= 0) return null
+  const leg = legHeight(bayRoad, x, z)
+  return { y: leg.y, w: near * leg.on, open: open * leg.on }
+}
+
+// 1 in the park inside the beach loop, where the ground is soil for the lawn instead of sand.
+function parkSoil(q) {
+  if (q.lateral >= 0 || !inBay(q.t)) return 0
+  return band(bayAlong(q), 0.1, 0.98, 0.08) * smoothstep((q.dist - 6.2) / 2) * (1 - smoothstep((q.dist - 30) / 8))
+}
+
+// The same on the sea side, from the bridge to where the beach narrows: soil for a lawn (flora.js
+// SEA_LAWNS) down to a strip of sand along the water. h is the ground height.
+function seaSoil(q, h) {
+  if (q.lateral <= 0 || !inBay(q.t)) return 0
+  const along = band(bayAlong(q), 0.01, 0.32, 0.06)
+  return along * smoothstep((q.dist - 6.5) / 2) * (1 - smoothstep((q.dist - 36) / 8)) * smoothstep((h - WATER_LEVEL - 0.6) / 1.1)
+}
+
+// On the loop, in the park or on its beach: dressed by hand in flora.js, so the scatter skips it.
+export function onBay(x, z) {
+  const q = closest(x, z)
+  return inBay(q.t) && q.dist < (q.lateral > 0 ? 44 : 34)
+}
+
+export { bayStart as BAY_START, bayEnd as BAY_END }
+
+// Lap position for a scatter draw r (0 to 1). The gorge and the beach loop get no more draws than
+// the stretches they replaced, so adding them left the scatter on the rest of the island where it was.
+export const SCATTER_LENGTH = BEFORE_BAY.length
+export function scatterS(r) {
+  const s = r * SCATTER_LENGTH
+  const { gorge, bay } = BEFORE_BAY
+  const all = LENGTH - SCATTER_LENGTH
+  if (s < gorge.from) return s
+  if (s < gorge.to) return lerp(gorge.from, gorge.to + gorge.added, (s - gorge.from) / (gorge.to - gorge.from))
+  if (s < bay.from) return s + gorge.added
+  if (s > bay.to) return s + all
+  return lerp(bay.from + gorge.added, bay.to + all, (s - bay.from) / (bay.to - bay.from))
+}
+
 const GRID_S = 36
 const startPt = pointAtT(0)
 const START_H = landform(startPt.x, startPt.z)
-const bridgePt = pointAtT(0.78)
+const bridgePt = pointAtT(BRIDGE_T)
 const BRIDGE_H = landform(bridgePt.x, bridgePt.z)
-// Stone bridge from scripts/bridge_blender.py: deck runs ±BRIDGE_END along the road, parapets
-// stand inside BRIDGE_HALF, and the paving sits DECK_LIFT above the flattened road.
+const gorgeMid = arcPoints(GORGE.cx, GORGE.cz, GORGE.r, GORGE.mid, GORGE.mid, 1)[0]
+const gorgePt = pointAtS(closest(gorgeMid.x, gorgeMid.z).s)
+// A little over the land, so the jump comes down level and the climb on the far side is shorter.
+const GORGE_H = landform(gorgePt.x, gorgePt.z) + 1
+// The road eases from a deck to the land over BRIDGE_EASE m, longer either side of the tall one:
+// level from the jump's landing, or trucks hop again off the lip of the deck, and up the hill past it.
+const BRIDGE_EASE = 10
+const GORGE_EASE = [26, 32]
+// Stone bridges from scripts/bridge_blender.py: decks run ±BRIDGE_END along the road, parapets
+// stand inside BRIDGE_HALF, and the paving sits DECK_LIFT above the flattened road, at h. Both
+// models bend right; mirrored, one follows a bend to the left. hidden is how far in from the deck's
+// end the ground may run under it without showing in the last arch.
+const BRIDGES = [
+  { name: 'StoneBridge', url: '/models/stone_bridge.glb', pt: bridgePt, h: BRIDGE_H, mirror: true, hidden: 5.5 },
+  { name: 'TallBridge', url: '/models/tall_bridge.glb', pt: gorgePt, h: GORGE_H, mirror: false, hidden: 2.7 },
+]
 const BRIDGE_END = 22.5
 const WING_END = 28
 const WING_X = 10.5
 const BRIDGE_INNER = 5.9
 const BRIDGE_HALF = 6.4
 const DECK_LIFT = 0.04
+// The ground laps over each deck end like blown sand, so there is no step or slot where they meet.
+// It crosses the deck about LAP_IN m from the end, stands LAP_RISE above it at the end, and fills
+// the mouth out to LAP_SIDE past the wing walls, so the 2 m grid can't sag at the foot of a post.
+// Further in it runs under the deck, inside the solid abutment (BRIDGES.hidden), to keep the
+// crossing shallow.
+const LAP_IN = 2.5
+const LAP_RISE = 0.05
+const LAP_SIDE = 2
+// The deck sand that has to hide the crossing, and where tires on the deck start to count as paved.
+const DECK_SAND = 4
 const RIVER_BED = -2.8
-// Asphalt through the finish, PAVE_BEFORE m before the line to PAVE_AFTER past it. Road008A's
+// Asphalt from halfway round the beach loop through the finish: PAVE_BEFORE m before the line to
+// PAVE_AFTER past it. The loop's first half, off the bridge, is dirt. Road008A's
 // edge lines sit at ±PAVE_HALF, the same width as the bridge deck.
-const PAVE_BEFORE = 110
+const PAVE_BEFORE = LENGTH - lerp(bayStart.s, bayEnd.s, 0.5)
 const PAVE_AFTER = 110
 const PAVE_HALF = BRIDGE_INNER
-// Asphalt on the straight before the bridge bend (meters before bridge center).
-// Grown only toward the early / far-from-bridge end; it starts just past the jump's landing.
-const APPROACH_PAVE_START = 208 - JUMP_RUN
-const APPROACH_PAVE_END = 88
 // The waterfront of the ocean drive, from the foot of the hill to the turn up the bluff.
 const coastPave = [0.27, 0.62].map((u) => lerp(coastStart.s, coastEnd.s, u))
 // Matches the deck's ROAD_GAIN (1.2 on sRGB values) in bridge_blender.py.
@@ -989,9 +1221,38 @@ function amplifyNormal(n, scale) {
   return vec3(xy, z).mul(0.5).add(0.5)
 }
 
+// The bridge nearest along the lap.
+function bridgeOf(q) {
+  return Math.abs(q.s - gorgePt.s) < Math.abs(q.s - bridgePt.s) ? BRIDGES[1] : BRIDGES[0]
+}
+
+// Meters along the lap from the middle of the nearest bridge.
 function bridgeAlong(q) {
-  const d = Math.abs(q.s - bridgePt.s)
+  const d = Math.abs(q.s - bridgeOf(q).pt.s)
   return d > LENGTH / 2 ? LENGTH - d : d
+}
+
+// Within `pad` meters of either bridge, wing walls included, at s meters into the lap.
+export function nearBridge(s, pad = 0) {
+  return bridgeAlong({ s: ((s % LENGTH) + LENGTH) % LENGTH }) < WING_END + pad
+}
+
+// Ground at the ends of the bridge, lifted to meet the deck. See LAP_IN.
+function bridgeMouth(h, q, along) {
+  const bridge = bridgeOf(q)
+  if (along < BRIDGE_END - bridge.hidden || along > WING_END + 5) return h
+  const side = Math.abs(q.lateral)
+  const past = along - BRIDGE_END
+  const deckTop = bridge.h + DECK_LIFT
+  if (past < -LAP_IN) {
+    // Only inside the abutment, where nothing shows.
+    if (side > BRIDGE_HALF - 0.3) return h
+    return lerp(deckTop - 0.1, deckTop, (past + bridge.hidden) / (bridge.hidden - LAP_IN))
+  }
+  const top = deckTop + LAP_RISE * Math.min(1, (past + LAP_IN) / LAP_IN)
+  const wing = BRIDGE_INNER + 0.25 + (WING_X - BRIDGE_INNER - 0.25) * clamp(past / (WING_END - BRIDGE_END), 0, 1)
+  const w = (1 - smoothstep((side - wing - LAP_SIDE) / 4)) * (1 - smoothstep((along - WING_END) / 5))
+  return lerp(h, Math.max(h, top), w)
 }
 
 // Signed meters from the finish line, continuous across it.
@@ -1121,21 +1382,22 @@ function paddockGrade(x, z, h, q) {
 function paveInside(q) {
   const s = fromFinish(q)
   const finish = Math.min(s + PAVE_BEFORE, PAVE_AFTER - s)
-  // Only the inbound approach (s < bridge), not the far side of the river.
-  const along = q.s - bridgePt.s
-  const approach = Math.min(along + APPROACH_PAVE_START, -APPROACH_PAVE_END - along)
   const coast = Math.min(q.s - coastPave[0], coastPave[1] - q.s)
-  return [Math.max(finish, approach, coast), PAVE_HALF - q.dist]
+  return [Math.max(finish, coast), PAVE_HALF - q.dist]
 }
 
-// River crossing under the bridge, in the bridge's straight frame: u along the road, v to its
-// right. Below the deck the banks climb steeply into the abutments; away from it they ease into
-// the country. It fans out to the right into the canyon lake and narrows inland on the left.
+// River crossing under the bridge: u along the road through its middle, v to the left of the
+// bridge, bending with it so the banks meet the abutments. Below the deck the banks climb steeply into the abutments; away from it they ease into
+// the country. It fans out to the left into the sea and narrows inland on the right.
 function riverFloor(x, z) {
   const dx = x - bridgePt.x
   const dz = z - bridgePt.z
   const u = dx * bridgePt.fx + dz * bridgePt.fz
-  const v = dx * bridgePt.fz - dz * bridgePt.fx
+  const out = Math.abs(u)
+  const bend = Math.min(out, WING_END + 4) ** 2 / (2 * CROSSING.r)
+  // The wing walls flare, so past the parapets the ground has to carry on out to them.
+  const flare = 5.5 * smoothstep((out - BRIDGE_END + 3) / 7)
+  const v = dx * bridgePt.fz - dz * bridgePt.fx - bend - flare
   // Ease off before the footprint edge. A hard stop left single grid vertices
   // standing in the sea, a few meters above the bed.
   const sea = 1 - smoothstep((v - 58) / 24)
@@ -1147,27 +1409,71 @@ function riverFloor(x, z) {
   const meander = Math.sin((v + 10) * 0.07) * 5 * inland
   const half = 12.5 + 8 * smoothstep((v - 6.4) / 4) + Math.max(0, v - 7) * 0.6 - 3 * inland
   const d = Math.abs(u - meander) - half
-  // Right of the bridge the ground falls away at its outer wall so the whole span shows;
-  // on the left the bank stays up beside the abutments to catch cars that miss the deck.
+  // Left of the bridge the ground falls away at its outer wall so the whole span shows;
+  // on the right the bank stays up beside the abutments to catch cars that miss the deck.
   const slope = lerp(0.45, 3, 1 - (v > 0 ? smoothstep((v - 5.8) / 1.2) : smoothstep((-v - 7) / 5)))
   const bed = RIVER_BED + Math.sin(x * 0.09 + z * 0.05) * 0.4
   const floor = d < 4.2 ? lerp(bed, 2.2, smoothstep(d / 4.2)) : 2.2 + (d - 4.2) * slope
   return { y: floor + Math.max(0, -v - 55) * 0.6, w }
 }
 
+// The river through the gorge, from the lake under the tall bridge to the sea: u along the road
+// through the middle of the bridge, v to its left, toward the sea, bending with the road so the
+// banks meet the abutments. Returns the floor, how strongly it cuts, and meters past the bed.
+const GORGE_BED = { half: 11.5, away: 9 }
+const GORGE_SLOPE = { deck: 1.6, away: 0.95 }
+// Where bank meets plain the rim is rounded over this many meters of height.
+const GORGE_RIM = 2.4
+
+function gorgeFloor(x, z) {
+  const dx = x - gorgePt.x
+  const dz = z - gorgePt.z
+  const along = dx * gorgePt.fx + dz * gorgePt.fz
+  if (Math.abs(along) > 75) return null
+  const v = dx * gorgePt.fz - dz * gorgePt.fx + Math.min(Math.abs(along), WING_END + 4) ** 2 / (2 * GORGE.r)
+  if (v < -50 || v > 98) return null
+  const out = smoothstep((Math.abs(v) - 8) / 14)
+  // Straightens toward due south below the bridge, with a slight wander.
+  const u = along + 0.2 * Math.max(0, v - 8) - Math.sin(v * 0.085) * 2.6 * out
+  // It opens out into the lake and the sea, where the west bank swings away the most.
+  const half = lerp(GORGE_BED.half, GORGE_BED.away, out) + Math.max(0, -v - 14) * 0.55 + Math.max(0, v - 40) * (u > 0 ? 0.7 : 0.25)
+  const d = Math.abs(u) - half
+  const slope = lerp(GORGE_SLOPE.deck, GORGE_SLOPE.away, smoothstep((Math.abs(v) - 9) / 10))
+  const bed = RIVER_BED + Math.sin(x * 0.09 + z * 0.05) * 0.4
+  const rough = Math.sin(x * 0.31 + z * 0.17) * 0.5 + Math.sin(z * 0.43 - x * 0.21) * 0.35
+  const y = d < 4.2 ? lerp(bed, 2.2, smoothstep(d / 4.2)) : 2.2 + (d - 4.2) * slope + rough * out * smoothstep((d - 4.2) / 4)
+  const w = (1 - smoothstep((v - 78) / 20)) * (1 - smoothstep((-v - 34) / 16)) * (1 - smoothstep((Math.abs(u) - 50) / 20))
+  return w > 0 ? { y, w, d } : null
+}
+
+function gorgeCut(x, z, h, q, fromBridge) {
+  const gorge = gorgeFloor(x, z)
+  if (!gorge) return h
+  // Smooth minimum, so the rim is worn round instead of a knife edge.
+  const k = Math.max(GORGE_RIM - Math.abs(h - gorge.y), 0) / GORGE_RIM
+  const cut = Math.min(h, gorge.y) - k * k * GORGE_RIM * 0.25
+  // Roads that only pass by keep their ground.
+  const onSpan = bridgeOf(q) === BRIDGES[1] ? 1 - smoothstep((fromBridge - 26) / 8) : 0
+  return lerp(h, cut, gorge.w * Math.max(onSpan, smoothstep((q.dist - 9) / 9)))
+}
+
 function heightFrom(x, z, q) {
   let h = landform(x, z)
   const coast = coastGrade(x, z, q)
-  const coastW = coast ? coast.w : 0
-  if (coast) h = lerp(h, coast.y, coastW)
+  const bay = coast ? null : bayGrade(x, z, q)
+  const graded = coast ?? bay
+  const coastW = graded ? graded.w : 0
+  if (graded) h = lerp(h, graded.y, coastW)
   const fromStart = Math.min(q.s, LENGTH - q.s)
   const grid = (1 - smoothstep(fromStart / GRID_S)) * (1 - smoothstep(q.dist / 22))
   h += (START_H - h) * grid
 
   const fromBridge = bridgeAlong(q)
-  const deckFade = fromBridge <= BRIDGE_END ? 0 : smoothstep((fromBridge - BRIDGE_END) / 10)
-  const deck = (1 - deckFade) * (1 - smoothstep(Math.max(0, q.dist - ROAD_HALF) / 8))
-  h += (BRIDGE_H - h) * deck
+  const deckFade = fromBridge <= BRIDGE_END ? 0 : smoothstep((fromBridge - BRIDGE_END) / BRIDGE_EASE)
+  const ease = bridgeOf(q) === BRIDGES[1] ? GORGE_EASE[q.s > gorgePt.s ? 1 : 0] : BRIDGE_EASE
+  const held = 1 - smoothstep((fromBridge - BRIDGE_END) / ease)
+  const deck = held * (1 - smoothstep(Math.max(0, q.dist - ROAD_HALF) / 8))
+  h += (bridgeOf(q).h - h) * deck
 
   const pit = smoothstep(fromStart / 30)
   const onRoad = 1 - smoothstep(Math.max(0, q.dist - ROAD_HALF) / (SHOULDER - ROAD_HALF))
@@ -1181,15 +1487,16 @@ function heightFrom(x, z, q) {
 
   const rollers =
     Math.sin(q.s * 0.29) * 0.9 * band(q.t, 0.118, 0.158, 0.01) +
-    Math.sin((q.s - ROLLER_S) * 0.25 + ROLLER_PHASE) * 0.85 * band(q.t, 0.615, 0.665, 0.012)
-  const camber = q.lateral * 0.12 * band(q.t, 0.56, 0.72, 0.02)
+    Math.sin((q.s - ROLLER_S) * 0.25 + ROLLER_PHASE) * 0.85 * band(q.t, 0.632, 0.665, 0.012)
+  const camber = q.lateral * 0.12 * band(q.t, 0.612, 0.72, 0.02)
   h += (rollers + jump + camber) * mask
 
   const trough = -RUT_DEPTH * (1 - smoothstep(q.dist / ROAD_HALF))
   const lip = LIP_HEIGHT * (1 - smoothstep(Math.abs(q.dist - ROAD_HALF - LIP_WIDTH * 0.4) / LIP_WIDTH))
   // Asphalt is laid flat, so the ruts ease out with the sand→asphalt blend.
   const paved = smoothstep(paveInside(q)[0] / 14)
-  h += (trough * (1 - paved) + lip) * deckFade
+  // Onto the tall bridge they ease out with the land, so the road is level from the jump to the deck.
+  h += (trough * (1 - paved) * (1 - held) + lip) * deckFade
 
   const { w: sectionW, sec } = sectionAt(q.t)
   // Walls and ridges ease back to the plain berm where a chicane leg is about as
@@ -1226,11 +1533,21 @@ function heightFrom(x, z, q) {
   h += country(x, z) * away * (1 - coastW)
   // Other stretches of road keep their ground even if the river's footprint reaches them.
   const river = riverFloor(x, z)
-  if (river && (fromBridge < 34 || q.dist > 20)) h = lerp(h, Math.min(h, river.y), river.w)
+  if (river && inBay(q.t)) {
+    // The beach loop sets off down the river's old bank, so the cut lets go of it gradually.
+    const cut = Math.max(1 - smoothstep((fromBridge - 30) / 14), smoothstep((q.dist - 12) / 14))
+    h = lerp(h, Math.min(h, river.y), river.w * cut * (1 - coastW))
+  } else if (river && (fromBridge < 34 || q.dist > 20)) h = lerp(h, Math.min(h, river.y), river.w)
+  h = gorgeCut(x, z, h, q, fromBridge)
+  h = bridgeMouth(h, q, fromBridge)
   h = paddockGrade(x, z, h, q)
   if (!skipLake) h = centerLake(x, z, h, q)
   const seabed = -7.5 + Math.sin(x * 0.038 + 0.5) * 1.5 + Math.cos(z * 0.044) * 1.2
   h = lerp(seabed, h, Math.max(islandMask(x, z), coastW))
+  if (bay?.open) {
+    const sand = bay.y - Math.max(0, q.dist - BAY_SHOULDER.out) * BAY_BEACH.slope
+    h = lerp(h, Math.min(h, sand), bay.open)
+  }
   // After the coast falloff, so the sea side of the terrace stays as level as the rest.
   h = villaTerrace(x, z, h, q)
   h = villaBeach(x, z, h)
@@ -1491,17 +1808,18 @@ function laneSand(x, z) {
 export function terrainHeight(x, z) {
   const q = closest(x, z)
   const h = heightFrom(x, z, q)
-  if (bridgeAlong(q) < BRIDGE_END && Math.abs(q.lateral) < BRIDGE_HALF) return Math.max(h, BRIDGE_H + DECK_LIFT)
+  if (bridgeAlong(q) < BRIDGE_END && Math.abs(q.lateral) < BRIDGE_HALF) return Math.max(h, bridgeOf(q).h + DECK_LIFT)
   return h
 }
 
-// Asphalt on the bridge deck and through the finish; tires there throw no dust. The height check
+// Asphalt on the bridge deck and through the finish; tires there throw no dust. The deck's sandy
+// ends don't count. The height check
 // keeps the riverbed below the bridge out.
 export function onPavement(x, y, z) {
   const q = closest(x, z)
   const [end, edge] = paveInside(q)
   if (end > 3 && edge > 1.5) return true
-  return bridgeAlong(q) < BRIDGE_END && Math.abs(q.lateral) < BRIDGE_INNER && y > BRIDGE_H - 1
+  return bridgeAlong(q) < BRIDGE_END - DECK_SAND && Math.abs(q.lateral) < BRIDGE_INNER && y > bridgeOf(q).h - 1
 }
 
 export function isOffLimits(x, y, z) {
@@ -1526,15 +1844,15 @@ export function roadDistance(x, z) {
 }
 
 // Water fills the low basins and bridge canyon. Kept under the lowest road
-// surface so shoreline shows without flooding the track. The ocean drive is left out: it is
-// built to the sea, not the other way round. Lifted a metre and
+// surface so shoreline shows without flooding the track. The ocean drive and the beach loop are
+// left out: they are built to the sea, not the other way round. Lifted a metre and
 // a half; docks, hulls, skis, swimmers and wakes read this and sit on it.
 const WATER_CLEARANCE = 3.25
 const SEA_LIFT = 1.5
 function lowestRoad() {
   let low = Infinity
   for (const p of line) {
-    if (inCoast(p.t)) continue
+    if (inCoast(p.t) || inBay(p.t)) continue
     for (const side of [-ROAD_HALF, 0, ROAD_HALF]) {
       const x = p.x + p.fz * side
       const z = p.z - p.fx * side
@@ -1549,32 +1867,29 @@ export const TRACK_LENGTH = LENGTH
 export const TRACK_HALF = ROAD_HALF
 export const JUMP_S = jumpPeak.s
 export const BRIDGE_S = bridgePt.s
+export const GORGE_S = gorgePt.s
 export { BRIDGE_END, WING_END }
 export { closest as nearestOnTrack, pointAtS, pointAtT }
 
-// Two columns behind the start line. Slot 0 is pole.
-export function gridPose(slot) {
+// Debug starts partway round the lap, picked in the main menu. Nothing marks them on the map.
+// Each needs about 20 m of fairly level road before it for the grid.
+export const START_POINTS = [
+  { name: 'Chicane', t: 0.378 },
+  { name: 'Ocean drive', t: 0.4155 },
+  { name: 'Waterfront', t: 0.461 },
+  // Far enough back for the trucks to string out before the narrow deck.
+  { name: 'Bridge', t: 0.7125 },
+  { name: 'Beach loop', t: 0.825 },
+].map((p) => ({ ...p, s: pointAtT(p.t).s }))
+
+// Two columns behind the start line, or behind `lineS` metres into the lap. Slot 0 is pole.
+export function gridPose(slot, lineS = LENGTH) {
   const row = Math.floor(slot / 2)
   const side = slot % 2 === 0 ? -1 : 1
-  const p = pointAtS(LENGTH - 6 - row * 9 - (side > 0 ? 3 : 0))
+  const p = pointAtS(lineS - 6 - row * 9 - (side > 0 ? 3 : 0))
   const x = p.x + p.fz * side * 2.9
   const z = p.z - p.fx * side * 2.9
   return { x, y: terrainHeight(x, z) + 0.05, z, yaw: p.yaw }
-}
-
-export function respawnPose(gateIndex) {
-  return roadPose(pointAtT(GATES[gateIndex].t).s - 6)
-}
-
-// On the centerline at distance s, facing the direction of travel.
-export function roadPose(s) {
-  const p = pointAtS(s)
-  return {
-    x: p.x,
-    y: terrainHeight(p.x, p.z) + 0.05,
-    z: p.z,
-    yaw: p.yaw,
-  }
 }
 
 function mixColor(a, b, t) {
@@ -1680,7 +1995,7 @@ function groundLayers(x, z, q, h) {
   const wobble = Math.sin(x * 0.23 + z * 0.11) * 0.9 + Math.sin(z * 0.31 - x * 0.17 + 1.3) * 0.6
   const d = q.dist + wobble
   // The riverbed and banks under the bridge are plain ground, not road.
-  const sunk = smoothstep((BRIDGE_H - 1 - h) / 2) * (1 - smoothstep((bridgeAlong(q) - BRIDGE_END) / 6))
+  const sunk = smoothstep((bridgeOf(q).h - 1 - h) / 2) * (1 - smoothstep((bridgeAlong(q) - BRIDGE_END) / 6))
   // Pure sand holds through the road core, then soft-fades into dirt / desert.
   // Along the ocean drive it is bare rock right up to the shoulder: bluff and sea bank alike.
   const bluff = coastShore(q) * smoothstep((d - (q.lateral > 0 ? 6 : 7.5)) / (q.lateral > 0 ? 1.5 : 3))
@@ -1693,7 +2008,9 @@ function groundLayers(x, z, q, h) {
   const desert = 1 - center - edge
   // Beach sand replaces rock and dirt along the water. The shader height-blend
   // frays that seam, so stone still grains through where the two meet.
-  const beach = beachCover(x, z, h, q)
+  // Round the beach loop a worn shoulder of dirt shows through, or the road is lost in the sand.
+  const rim = inBay(q.t) && q.lateral > 0 ? band(bayAlong(q), 0.1, 0.95, 0.08) * (1 - smoothstep(Math.abs(d - 8.6) / 2.8)) : 0
+  const beach = beachCover(x, z, h, q) * (1 - parkSoil(q)) * (1 - seaSoil(q, h)) * (1 - rim * 0.75)
   const taken = (desert + edge) * beach
   const weights = [desert * (1 - beach), edge * (1 - beach), center - line + taken, line]
   // Fine sand on the pit and the lanes into it. The racing line stays asphalt.
@@ -1731,7 +2048,8 @@ function groundCellSpan(x, z) {
   const y = heightFrom(x, z, q)
   const land = islandMask(x, z)
   const river = riverFloor(x, z)
-  const inRiver = river && river.w > 0.12
+  const gorge = gorgeFloor(x, z)
+  const inRiver = (river && river.w > 0.12) || (gorge && gorge.w > 0.12)
   const ldx = x - LAKE_AT.x
   const ldz = z - LAKE_AT.z
   const lakeR = Math.hypot(ldx, ldz)
@@ -1741,8 +2059,10 @@ function groundCellSpan(x, z) {
   // The terrace edge and its sand and lawns need the fine grid too.
   if (onTerrace(x, z, 6) || (z > BEACHFRONT.walkZ - 10 && onBeachfront(x, z))) return 1
   // 2 m only on the racing line, berms, canyon floor, and the pit.
-  const roadside = Math.max(SHOULDER + BANK_WIDTH, reachAt(q) + 4, inCoast(q.t) ? COAST_SHOULDER.land + COAST_BANK.land + 2 : 0)
+  const roadside = Math.max(SHOULDER + BANK_WIDTH, reachAt(q) + 4, inCoast(q.t) ? COAST_SHOULDER.land + COAST_BANK.land + 2 : 0, inBay(q.t) ? BAY_SHOULDER.out + BAY_BANK + 2 : 0)
   if (q.dist < roadside || paddockInside(x, z) > -4) return 1
+  // The gorge's banks are too steep for coarse cells.
+  if (gorge && gorge.w > 0.05 && gorge.d < 18) return 1
   if (inLake || q.dist < 64 || land > 0.15) return 4
   return 8
 }
@@ -2154,6 +2474,13 @@ function forestGrassMask(x, z, soil) {
   return cover
 }
 
+// How much lawn covers the ground at a point, 0..1.
+export function grassCover(x, z) {
+  const q = closest(x, z)
+  const w = groundLayers(x, z, q, heightFrom(x, z, q))
+  return forestGrassMask(x, z, w[0] + w[1])
+}
+
 // CPU copy of desert_color's linear luminance, for the shader's macro brightness term.
 const macroLuma = { data: null, width: 0, height: 0 }
 if (typeof Image !== 'undefined') {
@@ -2264,20 +2591,85 @@ export function decodePackedNormal(nr) {
   return vec3(nxy, nz).mul(0.5).add(0.5)
 }
 
-// Half `slot` of the two-tile patch atlas. Repeat is done by hand, so the mip level
-// comes from the unwrapped coordinate; a half-texel inset keeps bilinear off the seam.
-function sampleAtlas(at, slot) {
-  const inset = 0.5 / 2048
-  const u = fract(at.x).mul(0.5 - 2 * inset).add(slot * 0.5 + inset)
-  const scaled = at.mul(vec2(0.5, 1))
-  return texture(loadGroundTexture('patch_atlas_color', true), vec2(u, fract(at.y))).grad(dFdx(scaled), dFdy(scaled))
+// Seen from straight above, a texture smears down a steep bank. Where the ground is steeper than
+// SLOPE (cosines: none of it to all of it) it is projected from the side as well, along world x and
+// z, mixed by which way the bank faces. Same textures, and the extra reads only run on steep pixels.
+const SLOPE = [0.86, 0.68]
+// The same for the drawn face itself. Vertex normals are shared, so flat sand beside a drop (the
+// laps over the bridge decks) counts as steep by them alone, and would smear along the ground.
+const SLOPE_FACE = [0.97, 0.9]
+
+// Ground normal from the vertices, as it was before levelMouthNormals.
+function slopeNormal() {
+  const flat = attribute('wear', 'vec3').yz
+  return vec3(flat.x, sqrt(max(float(1).sub(dot(flat, flat)), 0)), flat.y)
 }
 
-function samplePacked(world, spec, luma) {
+// `read(at, dx, dy, axis, normal)` samples one side projection, at in meters. Gradients come from outside the
+// branch, where derivatives are not allowed. weight skips layers that are not painted here.
+function onSlope(flat, weight, read) {
+  return Fn(() => {
+    const out = flat.toVar()
+    const n = normalize(slopeNormal()).toVar()
+    const p = positionWorld.toVar()
+    const dx = dFdx(positionWorld).toVar()
+    const dy = dFdy(positionWorld).toVar()
+    const face = abs(normalize(cross(dx, dy)).y)
+    const side = float(1)
+      .sub(smoothstepNode(SLOPE[1], SLOPE[0], n.y))
+      .mul(float(1).sub(smoothstepNode(SLOPE_FACE[1], SLOPE_FACE[0], face)))
+      .toVar()
+    If(side.greaterThan(0.004).and(weight.greaterThan(0.004)), () => {
+      const x4 = n.x.pow2().pow2()
+      const z4 = n.z.pow2().pow2()
+      const alongX = read(p.zy, dx.zy, dy.zy, 'x', n)
+      const alongZ = read(p.xy, dx.xy, dy.xy, 'z', n)
+      out.assign(mix(out, mix(alongZ, alongX, x4.div(max(x4.add(z4), 1e-5))), side))
+    })
+    return out
+  })()
+}
+
+function slopeColor(tex, flat, tile, weight) {
+  return onSlope(flat, weight, (at, dx, dy) => texture(tex, at.div(tile)).grad(dx.div(tile), dy.div(tile)).rgb)
+}
+
+// Packed normal and roughness. The bump is turned from the side plane into the ground's own
+// tangent frame (u along x, v along z), so the light falls on it the right way round.
+function slopeNr(tex, flat, tile, weight) {
+  return onSlope(flat, weight, (at, dx, dy, axis, n) => {
+    const nr = texture(tex, at.div(tile)).grad(dx.div(tile), dy.div(tile)).rgb
+    const bump = nr.rg.mul(2).sub(1)
+    const offset = axis === 'x' ? vec3(0, bump.y, bump.x) : vec3(bump.x, bump.y, 0)
+    const tangent = normalize(vec3(1, 0, 0).sub(n.mul(n.x)))
+    const bitangent = cross(tangent, n)
+    return vec3(vec2(dot(offset, tangent), dot(offset, bitangent)).mul(0.5).add(0.5), nr.b)
+  })
+}
+
+// Half `slot` of the two-tile patch atlas. Repeat is done by hand, so the mip level
+// comes from the unwrapped coordinate; a half-texel inset keeps bilinear off the seam.
+function sampleAtlas(at, slot, dx = null, dy = null) {
+  const inset = 0.5 / 2048
+  const u = fract(at.x).mul(0.5 - 2 * inset).add(slot * 0.5 + inset)
+  const half = vec2(0.5, 1)
+  const scaled = at.mul(half)
+  return texture(loadGroundTexture('patch_atlas_color', true), vec2(u, fract(at.y))).grad(
+    dx ? dx.mul(half) : dFdx(scaled),
+    dy ? dy.mul(half) : dFdy(scaled),
+  )
+}
+
+// With `slope`, the weight of the ground it can lie on, the color follows steep banks too.
+function samplePacked(world, spec, luma, slope = null) {
   const at = world.div(spec.tile)
-  const color = (
-    spec.atlas === undefined ? texture(loadGroundTexture(`${spec.name}_color`, true), at) : sampleAtlas(at, spec.atlas)
-  ).rgb
+  const map = spec.atlas === undefined ? loadGroundTexture(`${spec.name}_color`, true) : null
+  let color = (map ? texture(map, at) : sampleAtlas(at, spec.atlas)).rgb
+  if (slope) {
+    color = map
+      ? slopeColor(map, color, spec.tile, slope)
+      : onSlope(color, slope, (p, dx, dy) => sampleAtlas(p.div(spec.tile), spec.atlas, dx.div(spec.tile), dy.div(spec.tile)).rgb)
+  }
   const sample = {
     color: color.mul(vec3(...spec.tint)),
     height: dot(color, luma).sub(spec.mean).div(spec.std).mul(0.02),
@@ -2351,10 +2743,13 @@ function groundMaterial() {
   const luma = vec3(0.2126, 0.7152, 0.0722)
   const weights = attribute('layers', 'vec4')
   const world = uv()
-  const samples = GROUND_LAYERS.map((layer) => {
+  const painted = [weights.x, weights.y, weights.z, weights.w]
+  const samples = GROUND_LAYERS.map((layer, i) => {
     const at = world.div(layer.tile)
-    const color = texture(loadGroundTexture(`${layer.name}_color`, true), at).rgb
-    const nr = texture(loadGroundTexture(`${layer.name}_nr`, false), at).rgb
+    const colorMap = loadGroundTexture(`${layer.name}_color`, true)
+    const nrMap = loadGroundTexture(`${layer.name}_nr`, false)
+    const color = slopeColor(colorMap, texture(colorMap, at).rgb, layer.tile, painted[i])
+    const nr = slopeNr(nrMap, texture(nrMap, at).rgb, layer.tile, painted[i])
     return {
       color: color.mul(vec3(...layer.tint)),
       normal: decodePackedNormal(nr),
@@ -2365,7 +2760,7 @@ function groundMaterial() {
 
   // Soft mix: vertex weights do most of the work so bands fade; a deep height
   // cutoff only slightly frays the seam instead of hard-cutting materials.
-  const b = [weights.x, weights.y, weights.z, weights.w].map((w, i) => w.add(samples[i].height))
+  const b = painted.map((w, i) => w.add(samples[i].height))
   const cut = b.reduce((a, v) => max(a, v)).sub(0.72)
   const c = b.map((v) => max(v.sub(cut), 0))
   const sum = c.reduce((a, v) => a.add(v))
@@ -2403,14 +2798,14 @@ function groundMaterial() {
   // Soft fade at the rim so asphalt does not hard-cut into sand; past the edge line sand wins.
   const paved = float(1).sub(cover).mul(smoothstepNode(0, 1.4, road.w)).mul(smoothstepNode(0, 1.4, road.z))
 
-  const gravel = samplePacked(world, GRAVEL, luma)
-  const worn = samplePacked(world, WEAR, luma)
-  const grass = samplePacked(world, GRASS, luma)
-  const roadRocks = samplePacked(world, ROAD_GRAVEL, luma)
   const soil = w[0].add(w[1])
+  const gravel = samplePacked(world, GRAVEL, luma, soil)
+  const worn = samplePacked(world, WEAR, luma)
+  const grass = samplePacked(world, GRASS, luma, soil)
+  const roadRocks = samplePacked(world, ROAD_GRAVEL, luma)
   // Re-sharpen the soft vertex ramp around half weight; broad lobes and the stripe's own
   // grain push the rim in and out so it does not trace the ground grid.
-  const wearRamp = attribute('wear', 'float')
+  const wearRamp = attribute('wear', 'vec3').x
   const wearEdge = smoothstepNode(0.3, 0.7, wearRamp.add(lobes.mul(0.3)).add(worn.height.mul(6)))
     .mul(smoothstepNode(0, 0.2, wearRamp))
   const wearAmt = fray(
@@ -2458,9 +2853,9 @@ export function terrainMaterial() {
 }
 
 // Deck asphalt with the approach sand blown onto it: full cover at each end so it meets the ground
-// without a seam, frayed tongues reaching a few meters in, and a faint drift along the parapets.
+// without a seam, frayed tongues reaching well in, and a faint drift along the parapets.
 // Deck UVs (bridge_blender.py): u spans parapet to parapet, v is 1 at the center and one deck width per unit.
-function bridgeDeckMaterial(src) {
+function bridgeDeckMaterial(src, bridge) {
   const luma = vec3(0.2126, 0.7152, 0.0722)
   const width = 2 * BRIDGE_INNER
   const st = uv()
@@ -2481,8 +2876,8 @@ function bridgeDeckMaterial(src) {
   })
   // Same split as groundLayers: clean sand down the middle, coarser sand toward the edges.
   const line = float(1).sub(smoothstepNode(1.4, 3.8, lateral))
-  const ends = [-1, 1].map((e) => pointAtS(bridgePt.s + e * BRIDGE_END))
-  const tint = [0, 1, 2].map((c) => ends.reduce((a, p) => a + groundTint(p.x, p.z, BRIDGE_H)[c], 0) / ends.length)
+  const ends = [-1, 1].map((e) => pointAtS(bridge.pt.s + e * BRIDGE_END))
+  const tint = [0, 1, 2].map((c) => ends.reduce((a, p) => a + groundTint(p.x, p.z, bridge.h)[c], 0) / ends.length)
   const macroUv = vec2(world.x.mul(0.8).add(world.y.mul(0.6)), world.y.mul(0.8).sub(world.x.mul(0.6))).div(61)
   const desert = loadGroundTexture('desert_color', true)
   const macro = dot(texture(desert, macroUv).rgb, luma).div(0.111)
@@ -2491,9 +2886,13 @@ function bridgeDeckMaterial(src) {
   // Broad lobes from a coarse desert lookup push tongues in and out; the sand's own grain frays the rim.
   const lobes = dot(texture(desert, world.div(17)).rgb, luma).div(0.111).sub(1)
   const grain = mix(sand.height, clean.height, line)
-  const reach = fromEnd.add(lobes.mul(-3.2)).add(grain.mul(0.25))
-  const tongue = float(1).sub(smoothstepNode(0, 3.6, reach))
-  const dust = float(1).sub(smoothstepNode(1.5, 10, reach)).mul(0.18)
+  // A second, finer set of lobes keeps the rim from reading as a straight line across the road.
+  const fingers = dot(texture(desert, world.div(5.3)).rgb, luma).div(0.111).sub(1)
+  const reach = fromEnd.sub(DECK_SAND).add(lobes.mul(-5)).add(fingers.mul(-3.5)).add(grain.mul(0.35))
+  // The ground laps over the deck's last meters, so those stay sand whatever the lobes do.
+  const lap = float(1).sub(smoothstepNode(LAP_IN + 0.5, LAP_IN + 1.8, fromEnd.add(grain.mul(0.15))))
+  const tongue = max(float(1).sub(smoothstepNode(-1, 4.6, reach)), lap)
+  const dust = float(1).sub(smoothstepNode(1.5, 11, reach)).mul(0.2)
   const drift = float(1).sub(smoothstepNode(0.1, 1.3, fromWall.add(lobes.mul(-0.9)).add(grain.mul(0.08)))).mul(0.45)
   const cover = clampNode(max(max(tongue, dust), drift), 0, 1)
 
@@ -2607,8 +3006,6 @@ function buildStartArch(world, scene, RAPIER) {
   })
 }
 
-const BRIDGE_URL = '/models/stone_bridge.glb'
-
 // Left of the first turn: footprint matches the old dodecahedron placeholders. Visuals are the
 // Megascans boulder instances in flora.js (same texture); these half-extents are for colliders.
 export function firstTurnRockSpots() {
@@ -2623,6 +3020,8 @@ export function firstTurnRockSpots() {
   // the people and solid, they stopped the truck dead. The row starts past the crowd.
   // 7 and 8 (t 0.144, 0.156) sat inside the two cars parked at s 104 and 111 (parkedCars.js).
   // 2–4 (t 0.084–0.108, left of the road up the first hill) were removed on request.
+  // 5 (s 87, the crest of that hill) caught trucks in auto-race: hidden and not solid, but still
+  // listed so the scatter around it does not re-roll.
   for (let i = 5; i < 10; i++) {
     if (i === 7 || i === 8) continue
     const specT = 0.06 + i * 0.012
@@ -2634,6 +3033,7 @@ export function firstTurnRockSpots() {
     spots.push({
       x,
       z,
+      hidden: i === 5,
       width: 2 * phx * scale,
       lift: 1,
       rx: ((i % 3) - 1) * 0.18,
@@ -2658,12 +3058,16 @@ const BUMPER_HALF_H = 1.3
 // Deck and parapets as boxes laid along the centerline, so the curved bridge holds cars
 // without waiting on the model (the headless AI test never loads it).
 export function addBridgeCollider(world, RAPIER) {
+  for (const bridge of BRIDGES) addDeckCollider(world, RAPIER, bridge)
+}
+
+function addDeckCollider(world, RAPIER, bridge) {
   const probe = new THREE.Object3D()
   const step = 2.5
-  const deckTop = BRIDGE_H + DECK_LIFT
+  const deckTop = bridge.h + DECK_LIFT
   const bumperAt = BRIDGE_INNER - BUMPER_INSET + BUMPER_HALF_T
   for (let along = -BRIDGE_END + step / 2; along < BRIDGE_END; along += step) {
-    const p = pointAtS(bridgePt.s + along)
+    const p = pointAtS(bridge.pt.s + along)
     placeYaw(probe, p.x, p.z, p.yaw, deckTop - 0.4, 0)
     fixedBox(world, RAPIER, probe, [BRIDGE_INNER, 0.4, step / 2 + 0.1])
     for (const side of [-1, 1]) {
@@ -2674,7 +3078,7 @@ export function addBridgeCollider(world, RAPIER) {
     }
   }
   const at = (along, lateral) => {
-    const p = pointAtS(bridgePt.s + along)
+    const p = pointAtS(bridge.pt.s + along)
     return { x: p.x + p.fz * lateral, z: p.z - p.fx * lateral }
   }
   for (const end of [-1, 1]) {
@@ -2702,6 +3106,20 @@ export function addBridgeCollider(world, RAPIER) {
   }
 }
 
+// Where the ground laps over the deck, the faces next to the road plunge down the abutment. Their
+// slope would leak into the shared normals and shade the sand dark, so the lap is lit as level.
+function levelMouthNormals(geometry) {
+  const { position, normal } = geometry.attributes
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i)
+    const z = position.getZ(i)
+    if (!BRIDGES.some(({ pt }) => Math.hypot(x - pt.x, z - pt.z) <= WING_END + 4)) continue
+    const q = closest(x, z)
+    const along = bridgeAlong(q)
+    if (along > BRIDGE_END - bridgeOf(q).hidden && along < BRIDGE_END + 2 && Math.abs(q.lateral) < BRIDGE_HALF + 1.5) normal.setXYZ(i, 0, 1, 0)
+  }
+}
+
 export function buildWorld(world, scene, RAPIER) {
   const { positions, colors, layers, uvs, road, wear, indices } = groundGrid()
   const geometry = new THREE.BufferGeometry()
@@ -2709,10 +3127,16 @@ export function buildWorld(world, scene, RAPIER) {
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   geometry.setAttribute('layers', new THREE.BufferAttribute(layers, 4))
   geometry.setAttribute('road', new THREE.BufferAttribute(road, 4))
-  geometry.setAttribute('wear', new THREE.BufferAttribute(wear, 1))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geometry.setIndex(new THREE.BufferAttribute(indices, 1))
   geometry.computeVertexNormals()
+  // x is the wear; y and z the ground normal's x and z, for slopeNormal. They share an attribute
+  // because WebGPU only guarantees eight vertex buffers, and these are all of them.
+  const { normal } = geometry.attributes
+  const wearSlope = new Float32Array(wear.length * 3)
+  for (let i = 0; i < wear.length; i++) wearSlope.set([wear[i], normal.getX(i), normal.getZ(i)], i * 3)
+  geometry.setAttribute('wear', new THREE.BufferAttribute(wearSlope, 3))
+  levelMouthNormals(geometry)
   geometry.computeTangents()
   const ground = new THREE.Mesh(geometry, terrainMaterial())
   ground.receiveShadow = true
@@ -2722,23 +3146,27 @@ export function buildWorld(world, scene, RAPIER) {
   buildStartArch(world, scene, RAPIER)
 
   addBridgeCollider(world, RAPIER)
-  new GLTFLoader().loadAsync(BRIDGE_URL).then((gltf) => {
-    const root = gltf.scene
-    root.traverse((o) => {
-      if (!o.isMesh) return
-      o.castShadow = true
-      o.receiveShadow = true
-      if (o.material.map) o.material.map.anisotropy = 8
-      if (o.material.name === 'BridgeDeck') o.material = bridgeDeckMaterial(o.material)
+  for (const bridge of BRIDGES) {
+    new GLTFLoader().loadAsync(bridge.url).then((gltf) => {
+      const root = gltf.scene
+      root.traverse((o) => {
+        if (!o.isMesh) return
+        o.castShadow = true
+        o.receiveShadow = true
+        if (o.material.map) o.material.map.anisotropy = 8
+        if (o.material.name === 'BridgeDeck') o.material = bridgeDeckMaterial(o.material, bridge)
+      })
+      root.name = bridge.name
+      root.userData.placeable = true
+      placeYaw(root, bridge.pt.x, bridge.pt.z, bridge.pt.yaw, bridge.h, 0)
+      if (bridge.mirror) root.scale.x = -1
+      scene.add(root)
     })
-    root.name = 'StoneBridge'
-    root.userData.placeable = true
-    placeYaw(root, bridgePt.x, bridgePt.z, bridgePt.yaw, BRIDGE_H, 0)
-    scene.add(root)
-  })
+  }
 
   // Colliders only — meshes are Megascans instances in flora.js so they share one texture.
   for (const p of firstTurnRockSpots()) {
+    if (p.hidden) continue
     const y = terrainHeight(p.x, p.z) + p.hy * 0.45
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(p.rx, p.ry, p.rz))
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
@@ -2753,4 +3181,4 @@ export function buildWorld(world, scene, RAPIER) {
 
 }
 
-// Centerline length ≈ 1104 m
+// Centerline length ≈ 1480 m

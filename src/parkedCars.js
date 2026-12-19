@@ -17,14 +17,14 @@ const MODELS = [
 ]
 // Nose (local +Z) faces back up the lap. Shoulders sit a few meters past the
 // dirt edge. A pair on the early right shoulder, a row of three on the way
-// to the finish. The classic sedan is in the yellow pit stall.
+// to the finish, measured back from the line. The classic sedan is in the yellow pit stall.
 const SPOTS = [
   { kind: 0, pit: true, fwd: 13.8, lat: -29 },
   { kind: 1, s: 104, side: 1, lateral: 10.2 },
   { kind: 2, s: 111.1, side: 1, lateral: 10.2 },
-  { kind: 1, s: 1224.06, side: 1, lateral: 9.8 },
-  { kind: 0, s: 1231.26, side: 1, lateral: 9.8 },
-  { kind: 3, s: 1239.56, side: 1, lateral: 9.8 },
+  { kind: 1, s: -74.65, side: 1, lateral: 9.8 },
+  { kind: 0, s: -67.45, side: 1, lateral: 9.8 },
+  { kind: 3, s: -59.15, side: 1, lateral: 9.8 },
 ]
 const CLEAR = 5.3
 const SINK = 0.04

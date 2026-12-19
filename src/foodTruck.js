@@ -10,12 +10,12 @@ const MODEL_URL = '/models/stylized_food_truck.glb'
 const MODEL = { w: 2.22, l: 5.611 }
 // Another 15% on the truck that was already 25% over the source.
 const SCALE = 1.25 * 1.15
-// Right shoulder just before the finish grandstand, the left shoulder on the
-// north straight, and the inland shoulder across from the swim beach.
+// Right shoulder just before the finish grandstand, the right shoulder on the
+// run-up to the jump, and the inland shoulder across from the swim beach.
 // The finish crowd fills 23 m either side of the line.
 const PARKS = [
   { along: -30, side: 1 },
-  { s: 964.06, side: -1 },
+  { s: 899, side: -1 },
   { s: 236, side: -1, lateral: 14 },
 ]
 const LATERAL = 8.7

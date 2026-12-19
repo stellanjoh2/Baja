@@ -7,9 +7,10 @@ import { SPOT, YAW } from './yacht.js'
 import { BLUE, CREAM, GREEN, MAGENTA, ORANGE, RED } from './palette.js'
 import { recolor } from './recolor.js'
 import { aoVeil } from './aoMarks.js'
+import { mergeProp } from './mergeProp.js'
 
 const MODEL_URL = '/models/jetski_red_low_poly_cel_shaded.glb'
-// Unbent bridge frame, same bend as scripts/bridge_blender.py. Along is meters
+// Unbent bridge frame, bent left like the road (CROSSING in track.js). Along is meters
 // on the road (arch centers at -14, -7, 0, 7, 14); side is across it, positive
 // toward the sea. Points that share an along value are a straight shot through
 // that arch, clear of the piers. Then the pond, then back out the next gap.
@@ -22,12 +23,12 @@ const LOOP = [
   [0, -8],
   [0, -18],
   [8, -28],
-  [14, -44],
-  [12, -62],
+  [7, -44],
+  [7, -62],
   [4, -76],
   [-4, -74],
-  [-6, -56],
-  [-6, -38],
+  [-3, -56],
+  [-4, -38],
   [-6, -26],
   [-7, -18],
   [-7, -8],
@@ -188,8 +189,8 @@ function bridgeLoop() {
   const cos = Math.cos(origin.yaw)
   return LOOP.map(([along, side]) => {
     const theta = along / BEND_R
-    const bx = -BEND_R + (BEND_R + side) * Math.cos(theta)
-    const by = (BEND_R + side) * Math.sin(theta)
+    const bx = BEND_R - (BEND_R - side) * Math.cos(theta)
+    const by = (BEND_R - side) * Math.sin(theta)
     return {
       x: origin.x + bx * cos - by * sin,
       z: origin.z - bx * sin - by * cos,
@@ -282,6 +283,7 @@ function prepareSki(root) {
 export async function createJetskis(scene) {
   const gltf = await new GLTFLoader().loadAsync(MODEL_URL)
   prepareSki(gltf.scene)
+  mergeProp(gltf.scene)
   const foam = wakeMaterial()
   const skis = []
   const patrols = [

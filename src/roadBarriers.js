@@ -15,7 +15,7 @@ const LATERAL = TRACK_HALF + 0.38
 
 // Outside of the bends that stay under ~25 m radius. The east S gets a run on
 // each apex; the chicane's two hairpins and the ocean drive's bends get one each,
-// as does the tight corner past the jump. Straights, the bridge, the jump and the spectator
+// as does the beach loop's last left-hander. Straights, the bridges, the jump and the spectator
 // hairpin stay clear.
 const RUNS = [
   { s0: 194, s1: 208, side: 1 },
@@ -30,7 +30,9 @@ const RUNS = [
   { s0: 600, s1: 622, side: 1 },
   { s0: 757, s1: 800, side: 1 },
   { s0: 852, s1: 886, side: -1 },
-  { s0: 975.06, s1: 990.06, side: 1 },
+  // Beach loop: outside of the left-hander up onto the straight. The long right-hander before it
+  // stays open to the sand.
+  { s0: 1295, s1: 1319, side: -1 },
 ]
 
 function poseAt(s, side) {

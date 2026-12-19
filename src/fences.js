@@ -4,8 +4,8 @@ import { pointAtS, terrainHeight } from './track.js'
 import { PROP_GROUPS } from './vehicle.js'
 import { aoOff } from './aoMarks.js'
 
-// Wooden farm fences around the center chicane's mesa (the farm zone), from
-// fence_kit.glb (scripts/fence_blender.py). Same wood as the harbor docks.
+// Wooden farm fences around the center chicane's mesa (the farm zone) and the park
+// inside the beach loop, from fence_kit.glb (scripts/fence_blender.py). Same wood as the harbor docks.
 //
 // Every section is SEG long along its local +X with the ground at y = 0 and
 // carries no posts; a shared post stands on every joint so the rails butt on
@@ -33,19 +33,30 @@ const TRUCK_CENTER = new THREE.Vector3(0, 0.98, 0)
 const RAIL_Z = 0.12 * SCALE
 const RAIL_HEIGHTS = [0.46 * SCALE, 0.93 * SCALE]
 const PLANK_MASS = 12
-// Loose planks only meet the ground and cones: no truck, wheel ray, post or standing rail
+const POST_MASS = 24
+// Share of the truck's speed each post it rips out costs.
+const POST_LOSS = 0.04
+// Driving along the fence line, a post is only in the way if the hull would run into it.
+const END_ON_HALF_X = 0.8
+// A post the truck misses is still yanked by its rails: a damped spring at the ground,
+// back to upright while a rail holds it, left leaning once both sides are gone.
+const LEAN_SPRING = 130
+const LEAN_DAMP = 6
+const LEAN_HELD = 0.05
+// Loose planks and posts only meet the ground and cones: no truck, wheel ray, post or standing rail
 // touches them, so a board on the road can't trip anyone.
 const LOOSE_GROUPS = (0x10 << 16) | 0x1
 
 // side +1 is the right of travel; lateral is metres from the centerline.
 // Rails face the road. Only the split-rail farm fence is used in the world.
 // The climb north is fenced both sides, the top hairpin on its inside; on the
-// run south the fence is on the lake side.
+// run south the fence is on the lake side. The last run wraps the park.
 const RUNS = [
   { s0: 338, s1: 416, side: 1, lateral: 9, seed: 1 },
   { s0: 344, s1: 404, side: -1, lateral: 8.5, seed: 2 },
   { s0: 426, s1: 488, side: 1, lateral: 9.5, seed: 3 },
   { s0: 500, s1: 564, side: -1, lateral: 9, seed: 4 },
+  { s0: 1178, s1: 1291, side: -1, lateral: 8.2, seed: 5 },
 ]
 
 // Rail runs mostly alternate the two intact sections; now and then a broken or
@@ -164,6 +175,9 @@ export function nearFence(x, z, pad = 0) {
 const _m = new THREE.Matrix4()
 const _q = new THREE.Quaternion()
 const _e = new THREE.Euler()
+const _lean = new THREE.Quaternion()
+const _axis = new THREE.Vector3()
+const _foot = new THREE.Vector3()
 
 function sectionMatrix({ a, b }, out) {
   const ux = (b.x - a.x) / SEG
@@ -179,8 +193,16 @@ function sectionMatrix({ a, b }, out) {
   )
 }
 
-function postMatrix(p, out) {
-  _q.setFromEuler(_e.set(0, p.yaw, 0))
+// lean: radians the top tips toward +X and +Z, about the foot at ground level.
+function postRotation(p, lean, out) {
+  out.setFromEuler(_e.set(0, p.yaw, 0))
+  const angle = lean ? Math.hypot(lean.x, lean.z) : 0
+  if (angle > 1e-5) out.premultiply(_lean.setFromAxisAngle(_axis.set(lean.z / angle, 0, -lean.x / angle), angle))
+  return out
+}
+
+function postMatrix(p, out, lean = null) {
+  postRotation(p, lean, _q)
   return out.compose(new THREE.Vector3(p.x, p.y, p.z), _q, new THREE.Vector3(SCALE, SCALE, SCALE))
 }
 
@@ -190,7 +212,8 @@ function postMatrix(p, out) {
 // own collision group: the hull hits them, the wheel rays don't, so a truck
 // that runs into a fence bounces off instead of climbing onto the rails.
 //
-// Each post has its own collider, asleep until a section beside it is gone.
+// Each post has its own collider, off until a section beside it is gone, and off again
+// once the post itself is ripped out.
 function addColliders(world, RAPIER, posts, sections) {
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
   const walls = sections.map(({ a, b }) => {
@@ -323,7 +346,7 @@ function loosePlanks(group, src, count) {
 
 // Colliders go in now; the meshes follow when the glb arrives.
 // hit() goes before the physics step, so a rammed section is out of the way before the
-// solver can stop the truck on it; sync() after it; reset() nails everything back up.
+// solver can stop the truck on it; sync() after it; reset() puts everything back up.
 export function addFences(world, scene, RAPIER) {
   const { posts, sections } = fenceLayout()
   const { walls, poles } = addColliders(world, RAPIER, posts, sections)
@@ -341,7 +364,6 @@ export function addFences(world, scene, RAPIER) {
       section,
       slot,
       wall: walls[i],
-      poles: poles.filter((_, k) => [a, b].some((e) => e.x === posts[k].x && e.z === posts[k].z)),
       x: (a.x + b.x) / 2,
       z: (a.z + b.z) / 2,
       nx: -(b.z - a.z) / SEG,
@@ -349,9 +371,26 @@ export function addFences(world, scene, RAPIER) {
       broken: false,
     }
   })
+  // Every post, standing until a truck takes it, with the one or two sections nailed to it.
+  const stakes = posts.map((post, slot) => ({
+    post,
+    slot,
+    pole: poles[slot],
+    sections: states.filter(({ section: { a, b } }) => [a, b].some((e) => e.x === post.x && e.z === post.z)),
+    standing: true,
+    moving: false,
+    lean: { x: 0, z: 0 },
+    vel: { x: 0, z: 0 },
+    rest: { x: 0, z: 0 },
+  }))
+  for (const state of states) state.stakes = stakes.filter((stake) => stake.sections.includes(state))
   const meshes = {}
   const pieces = {}
   const loose = []
+  const loosePosts = []
+  let postMesh = null
+  // The post's box in metres, foot below ground (y < 0) to top.
+  const postBox = new THREE.Box3()
   let ready = false
 
   const inv = new THREE.Quaternion()
@@ -361,15 +400,31 @@ export function addFences(world, scene, RAPIER) {
   // How far along the rail (0..1) the truck's box meets it, or -1. ahead is seconds of travel.
   function railHit(state, height, t, v, ahead) {
     const { a, b } = state.section
-    const ox = state.nx * RAIL_Z - t.x - v.x * ahead
-    const oy = height - t.y - v.y * ahead
-    const oz = state.nz * RAIL_Z - t.z - v.z * ahead
-    p0.set(a.x + ox, a.y + oy, a.z + oz).applyQuaternion(inv).sub(TRUCK_CENTER)
-    p1.set(b.x + ox, b.y + oy, b.z + oz).applyQuaternion(inv).sub(TRUCK_CENTER)
+    const ox = state.nx * RAIL_Z
+    const oz = state.nz * RAIL_Z
+    p0.set(a.x + ox, a.y + height, a.z + oz)
+    p1.set(b.x + ox, b.y + height, b.z + oz)
+    return boxHit(t, v, ahead, TRUCK_HALF.x + 0.03, 0.09)
+  }
+
+  function postHit({ post, lean }, t, v, ahead, halfX) {
+    p0.set(post.x, post.y, post.z)
+    p1.set(post.x + Math.sin(lean.x) * HEIGHT, post.y + postBox.max.y, post.z + Math.sin(lean.z) * HEIGHT)
+    return boxHit(t, v, ahead, halfX, 0) >= 0
+  }
+
+  // Where the world segment p0-p1 (overwritten) crosses the truck's box. inv must be set.
+  function boxHit(t, v, ahead, halfX, padY) {
+    for (const p of [p0, p1]) {
+      p.x -= t.x + v.x * ahead
+      p.y -= t.y + v.y * ahead
+      p.z -= t.z + v.z * ahead
+      p.applyQuaternion(inv).sub(TRUCK_CENTER)
+    }
     let lo = 0
     let hi = 1
     for (const k of ['x', 'y', 'z']) {
-      const half = TRUCK_HALF[k] + (k === 'y' ? 0.09 : 0.03)
+      const half = k === 'x' ? halfX : TRUCK_HALF[k] + (k === 'y' ? padY : 0.03)
       const d = p1[k] - p0[k]
       if (Math.abs(d) < 1e-6) {
         if (Math.abs(p0[k]) > half) return -1
@@ -436,16 +491,119 @@ export function addFences(world, scene, RAPIER) {
   function breakSection(state, v, at) {
     state.broken = true
     state.wall.setEnabled(false)
-    for (const pole of state.poles) pole.setEnabled(true)
+    for (const stake of state.stakes) if (stake.standing) yank(stake, state, v)
     const { kind } = state.section
     meshes[kind].setMatrixAt(state.slot, HIDDEN)
     meshes[kind].instanceMatrix.needsUpdate = true
     for (const piece of pieces[kind]) throwPlank(state, piece, v, at)
   }
 
+  // A rail has been torn off this post: it rocks the way the truck went.
+  function yank(stake, state, v) {
+    stake.pole.setEnabled(true)
+    const across = v.x * state.nx + v.z * state.nz
+    const push = Math.sign(across) * Math.min(1, 0.35 + Math.abs(across) / 25)
+    const held = stake.sections.some((s) => !s.broken)
+    const kick = push * (held ? LEAN_HELD : 0.3) * Math.sqrt(LEAN_SPRING)
+    stake.vel.x += state.nx * kick
+    stake.vel.z += state.nz * kick
+    if (!held) {
+      const angle = push * (0.14 + Math.random() * 0.16)
+      // A little along the fence too, so a row of them doesn't lean in step.
+      const along = (Math.random() - 0.5) * 0.16
+      stake.rest.x = state.nx * angle + state.nz * along
+      stake.rest.z = state.nz * angle - state.nx * along
+      setPole(stake)
+    }
+    stake.moving = true
+  }
+
+  // Stands the collider where the post comes to rest.
+  function setPole({ post, pole, rest }) {
+    const q = postRotation(post, rest, new THREE.Quaternion())
+    const c = new THREE.Vector3(0, (HEIGHT - 0.4) / 2, 0).applyQuaternion(q)
+    pole.setTranslationWrtParent({ x: post.x + c.x, y: post.y + c.y, z: post.z + c.z })
+    pole.setRotationWrtParent({ x: q.x, y: q.y, z: q.z, w: q.w })
+  }
+
+  function rockPosts(dt) {
+    for (const stake of stakes) {
+      if (!stake.moving) continue
+      const { lean, vel, rest } = stake
+      let still = true
+      for (const k of ['x', 'z']) {
+        vel[k] += ((rest[k] - lean[k]) * LEAN_SPRING - vel[k] * LEAN_DAMP) * dt
+        lean[k] += vel[k] * dt
+        if (Math.abs(vel[k]) > 0.004 || Math.abs(rest[k] - lean[k]) > 0.0005) still = false
+      }
+      if (still) {
+        lean.x = rest.x
+        lean.z = rest.z
+        stake.moving = false
+      }
+      postMesh.setMatrixAt(stake.slot, postMatrix(stake.post, _m, lean))
+      postMesh.instanceMatrix.needsUpdate = true
+    }
+  }
+
+  // Rips a post out of the ground, foot and all. t is the truck's position.
+  function throwPost(stake, v, t) {
+    const { post } = stake
+    stake.standing = false
+    stake.moving = false
+    stake.pole.setEnabled(false)
+    // Nothing is left to hold the rails.
+    for (const state of stake.sections) {
+      if (!state.broken) breakSection(state, v, state.section.a.x === post.x && state.section.a.z === post.z ? 0 : 1)
+    }
+    const size = postBox.getSize(new THREE.Vector3())
+    const mid = (postBox.min.y + postBox.max.y) / 2
+    const q = postRotation(post, stake.lean, new THREE.Quaternion())
+    const c = new THREE.Vector3(0, mid, 0).applyQuaternion(q)
+
+    const speed = Math.hypot(v.x, v.z)
+    const dx = v.x / speed
+    const dz = v.z / speed
+    // Thrown ahead of the truck and out to the side of it that the post was on.
+    const carry = 1 + Math.random() * 0.1
+    const off = (post.x - t.x) * dz - (post.z - t.z) * dx
+    const aside = (Math.sign(off) || 1) * (1.5 + speed * (0.1 + Math.random() * 0.12))
+    // The bumper meets it above its middle, so the top goes first.
+    const topple = 2 + speed * (0.15 + Math.random() * 0.2)
+    const twist = (Math.random() - 0.5) * (3 + speed * 0.3)
+    const sway = (Math.random() - 0.5) * (2 + speed * 0.2)
+    const long = (POST_MASS / 12) * (size.y ** 2 + size.x ** 2)
+    const round = (POST_MASS / 6) * size.x ** 2
+    // Mass goes on the body, not the collider, so growing the collider doesn't shift it.
+    const body = world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(post.x + c.x, post.y + c.y, post.z + c.z)
+        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+        .setLinvel(v.x * carry + dz * aside, 2.6 + speed * (0.1 + Math.random() * 0.12), v.z * carry - dx * aside)
+        .setAngvel({ x: dz * topple + dx * sway, y: twist, z: -dx * topple + dz * sway })
+        .setAdditionalMassProperties(POST_MASS, { x: 0, y: 0, z: 0 }, { x: long, y: round, z: long }, { x: 0, y: 0, z: 0, w: 1 })
+        .setLinearDamping(0.7)
+        .setAngularDamping(0.6)
+        .setCcdEnabled(true),
+    )
+    // The foot starts inside the ground: only the part above it collides until it is out.
+    const collider = world.createCollider(
+      RAPIER.ColliderDesc.cuboid(size.x / 2, postBox.max.y / 2, size.z / 2)
+        .setTranslation(0, postBox.max.y / 2 - mid, 0)
+        .setDensity(0)
+        .setFriction(0.8)
+        .setRestitution(0.15)
+        .setCollisionGroups(LOOSE_GROUPS),
+      body,
+    )
+    const rest = new THREE.Matrix4().makeScale(SCALE, SCALE, SCALE).setPosition(0, -mid, 0)
+    loosePosts.push({ body, collider, half: size.multiplyScalar(0.5), buried: true, mesh: postMesh, slot: stake.slot, rest, placed: false })
+  }
+
   // onBreak(who, speed, x, z) fires once per truck per step that broke something.
   function hit(trucks, dt, onBreak) {
     if (!ready) return
+    rockPosts(dt)
     trucks.forEach((truck, who) => {
       const t = truck.translation()
       const v = truck.linvel()
@@ -453,29 +611,58 @@ export function addFences(world, scene, RAPIER) {
       if (speed < RAM_SPEED) return
       let turned = false
       let count = 0
+      let pulled = 0
+      const aim = () => {
+        if (turned) return
+        const r = truck.rotation()
+        inv.set(r.x, r.y, r.z, r.w).invert()
+        turned = true
+      }
       for (const state of states) {
         if (state.broken || Math.abs(state.x - t.x) > 7 || Math.abs(state.z - t.z) > 7) continue
         if (Math.abs(v.x * state.nx + v.z * state.nz) < RAM_SPEED) continue
-        if (!turned) {
-          const r = truck.rotation()
-          inv.set(r.x, r.y, r.z, r.w).invert()
-          turned = true
-        }
+        aim()
         let at = -1
         for (const h of RAIL_HEIGHTS) at = Math.max(at, railHit(state, h, t, v, dt))
         if (at < 0) continue
         breakSection(state, v, at)
         count++
       }
-      if (count === 0) return
-      const keep = (1 - RAM_LOSS) ** count
+      for (const stake of stakes) {
+        if (!stake.standing || Math.abs(stake.post.x - t.x) > 5 || Math.abs(stake.post.z - t.z) > 5) continue
+        // Square to the fence anything the truck touches goes. Along it, the rails shield
+        // a post unless it is the end of a run or of a gap.
+        const square = stake.sections.some((s) => Math.abs(v.x * s.nx + v.z * s.nz) >= RAM_SPEED)
+        if (!square && stake.sections.length > 1 && stake.sections.every((s) => !s.broken)) continue
+        aim()
+        if (!postHit(stake, t, v, dt, square ? TRUCK_HALF.x + postBox.max.x : END_ON_HALF_X)) continue
+        count += stake.sections.filter((s) => !s.broken).length
+        throwPost(stake, v, t)
+        pulled++
+      }
+      if (count + pulled === 0) return
+      const keep = (1 - RAM_LOSS) ** count * (1 - POST_LOSS) ** pulled
       truck.setLinvel({ x: v.x * keep, y: v.y, z: v.z * keep }, true)
       onBreak?.(who, speed, t.x, t.z)
     })
   }
 
   function sync() {
-    for (const plank of loose) {
+    for (const post of loosePosts) {
+      if (!post.buried) continue
+      const t = post.body.translation()
+      const r = post.body.rotation()
+      _foot.set(0, -post.half.y, 0).applyQuaternion(_q.set(r.x, r.y, r.z, r.w))
+      if (t.y + _foot.y < terrainHeight(t.x + _foot.x, t.z + _foot.z) + 0.03) continue
+      post.buried = false
+      post.collider.setHalfExtents(post.half)
+      post.collider.setTranslationWrtParent({ x: 0, y: 0, z: 0 })
+    }
+    for (const list of [loose, loosePosts]) drawLoose(list)
+  }
+
+  function drawLoose(list) {
+    for (const plank of list) {
       // Asleep and already drawn where it lies: nothing to upload.
       if (plank.placed && plank.body.isSleeping()) continue
       const t = plank.body.translation()
@@ -495,11 +682,21 @@ export function addFences(world, scene, RAPIER) {
       mesh.visible = false
     }
     loose.length = 0
+    for (const { body } of loosePosts) world.removeRigidBody(body)
+    loosePosts.length = 0
+    for (const stake of stakes) {
+      for (const v of [stake.lean, stake.vel, stake.rest]) v.x = v.z = 0
+      stake.standing = true
+      stake.moving = false
+      stake.pole.setEnabled(false)
+      setPole(stake)
+      postMesh?.setMatrixAt(stake.slot, postMatrix(stake.post, _m))
+    }
+    if (postMesh) postMesh.instanceMatrix.needsUpdate = true
     for (const state of states) {
       if (!state.broken) continue
       state.broken = false
       state.wall.setEnabled(true)
-      for (const pole of state.poles) pole.setEnabled(false)
       const mesh = meshes[state.section.kind]
       mesh.setMatrixAt(state.slot, sectionMatrix(state.section, _m))
       mesh.instanceMatrix.needsUpdate = true
@@ -513,7 +710,12 @@ export function addFences(world, scene, RAPIER) {
       byName[o.name] = o
       if (!o.material.outputNode) aoOff(o.material)
     })
-    instance(group, byName.Fence_Post, posts, postMatrix)
+    postMesh = instance(group, byName.Fence_Post, posts, (p, out) => postMatrix(p, out))
+    // Room for posts thrown clear of the line before the whole lot is culled.
+    postMesh.boundingSphere.radius += 40
+    postBox.setFromBufferAttribute(byName.Fence_Post.geometry.getAttribute('position'))
+    postBox.min.multiplyScalar(SCALE)
+    postBox.max.multiplyScalar(SCALE)
     for (const kind of Object.keys(perKind)) {
       meshes[kind] = instance(group, byName[kind], sections.filter((s) => s.kind === kind), sectionMatrix)
       pieces[kind] = loosePlanks(group, byName[kind], perKind[kind])

@@ -1,8 +1,11 @@
-"""Builds the stone arch bridge that carries the track over the river at t = 0.78, then exports GLB.
+"""Builds one of the two stone arch bridges that carry the track over the rivers, then exports GLB.
 
-Run inside Blender (replaces the open file with an empty one, saves bridge.blend at the repo root):
+BRIDGE=stone (the default) is the low one at t = 0.78, BRIDGE=gorge the tall one at t = 0.585.
+Saves bridge.blend or tall_bridge.blend in originals/. From a terminal:
+    BRIDGE=gorge Blender --background --python prototype/scripts/bridge_blender.py
+or inside Blender (replaces the open file with an empty one):
     exec(open('/path/to/prototype/scripts/bridge_blender.py').read())
-Stone maps are Poly Haven's castle_wall_varriation (CC0), in textures/bridge at the repo root;
+Stone maps are Poly Haven's castle_wall_varriation (CC0), in textures/bridge in originals/;
 the deck is ambientCG's Road008A (CC0), in textures/road.
 
 Local frame: +X is right of travel, Y runs along the road, Z is up, and the origin is the road
@@ -18,19 +21,21 @@ import numpy
 from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else '/Users/stellanjohansson/Cursor/Baja/prototype/scripts'
-ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
+ORIGINALS = os.path.abspath(os.path.join(HERE, '..', 'originals'))
 PUBLIC = os.path.join(HERE, '..', 'public', 'models')
-STONE_TEX = os.path.join(ROOT, 'textures', 'bridge')
-ROAD_TEX = os.path.join(ROOT, 'textures', 'road')
+STONE_TEX = os.path.join(ORIGINALS, 'textures', 'bridge')
+ROAD_TEX = os.path.join(ORIGINALS, 'textures', 'road')
 
 # Must match track.js: bend radius of the centerline (it curves toward -X), and WATER_LEVEL - BRIDGE_H.
 BEND_R = 131.0
-WATER_Z = -6.59
-BED_Z = -10.4
+GORGE = os.environ.get('BRIDGE', 'stone') == 'gorge'
+NAME = 'tall_bridge' if GORGE else 'stone_bridge'
+BLEND = 'tall_bridge.blend' if GORGE else 'bridge.blend'
+WATER_Z = -14.26 if GORGE else -6.59
+# The feet run well below the riverbed, which lies about 4 m under the water.
+BED_Z = -22.5 if GORGE else -10.4
 
-SPANS = 5
-SPAN = 5.4
-PIER = 1.6
+SPANS, SPAN, PIER = (3, 9.6, 2.6) if GORGE else (5, 5.4, 1.6)
 RADIUS = SPAN / 2
 RING = 0.55
 SPRING_Z = -(1.0 + RING + RADIUS)
@@ -160,12 +165,22 @@ def build_body(bm):
         y0, y1 = left + RADIUS, right - RADIUS
         box(bm, -HALF_W, HALF_W, y0, y1, BED_Z, 0)
         mid = (y0 + y1) / 2
-        top = SPRING_Z - 0.35
+        # On the tall piers the cutwaters stop a little above the water and the shaft carries on.
+        top = WATER_Z + 2.4 if GORGE else SPRING_Z - 0.35
+        if GORGE:
+            build_tall_pier(bm, y0, y1)
         for side in (1, -1):
             face = side * HALF_W
             nose = side * (HALF_W + 1.1)
             # Cutwater: a pointed nose against the current with a sloped cap.
             ring = [(face, y0), (nose, mid), (face, y1)]
+            if GORGE:
+                # Closed and stepped, so the cap reads as laid stone next to the buttress.
+                for grow, lo_z, hi_z in ((0, BED_Z, top), (0.12, top, top + 0.22), (-0.3, top + 0.22, top + 0.5)):
+                    back = face - side * 0.2
+                    tip = nose + side * grow
+                    column(bm, [(back, y0 - grow), (face, y0 - grow), (tip, mid), (face, y1 + grow), (back, y1 + grow)][::side], lo_z, hi_z)
+                continue
             lo = [bm.verts.new((x, y, BED_Z)) for x, y in ring]
             hi = [bm.verts.new((x, y, top)) for x, y in ring]
             apex = bm.verts.new((face, mid, top + 1.1))
@@ -179,6 +194,19 @@ def build_body(bm):
     for sign in (1, -1):
         y0, y1 = sorted((sign * ARCHED, sign * END))
         box(bm, -HALF_W, HALF_W, y0, y1, BED_Z, 0)
+
+
+def build_tall_pier(bm, y0, y1):
+    """Footing at the waterline, a buttress up each face, and an impost band where the arches spring."""
+    mid = (y0 + y1) / 2
+    box(bm, -HALF_W - 0.35, HALF_W + 0.35, y0 - 0.35, y1 + 0.35, BED_Z, WATER_Z + 0.9)
+    box(bm, -HALF_W - 0.18, HALF_W + 0.18, y0 - 0.18, y1 + 0.18, WATER_Z + 0.9, WATER_Z + 1.3)
+    for side in (1, -1):
+        xs = sorted((side * HALF_W, side * (HALF_W + 0.45)))
+        box(bm, xs[0], xs[1], mid - 0.75, mid + 0.75, WATER_Z + 1.3, -1.5)
+        xs = sorted((side * HALF_W, side * (HALF_W + 0.28)))
+        box(bm, xs[0], xs[1], mid - 0.55, mid + 0.55, -1.5, -0.42)
+    box(bm, -HALF_W - 0.16, HALF_W + 0.16, y0 - 0.16, y1 + 0.16, SPRING_Z - 0.4, SPRING_Z)
 
 
 def stations():
@@ -343,7 +371,7 @@ def main():
     deck = build_deck(deck_material())
 
     os.makedirs(PUBLIC, exist_ok=True)
-    out = os.path.abspath(os.path.join(PUBLIC, 'stone_bridge.glb'))
+    out = os.path.abspath(os.path.join(PUBLIC, NAME + '.glb'))
     window = bpy.context.window_manager.windows[0]
     with bpy.context.temp_override(window=window, screen=window.screen, scene=scene, view_layer=scene.view_layers[0]):
         bpy.ops.export_scene.gltf(
@@ -355,7 +383,7 @@ def main():
         )
     print('exported', out)
     add_preview()
-    blend = os.path.join(ROOT, 'bridge.blend')
+    blend = os.path.join(ORIGINALS, BLEND)
     bpy.ops.wm.save_as_mainfile(filepath=blend)
     print('built', blend)
 

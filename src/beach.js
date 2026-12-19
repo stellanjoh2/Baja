@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { texture } from 'three/tsl'
 import { terrainHeight } from './track.js'
 import { CREAM, ORANGE, TEAL, YELLOW } from './palette.js'
+import { mergeProp } from './mergeProp.js'
 
 // From scripts/beach_blender.py. Lounge chairs, umbrellas, a small bar, and the
 // toon crowd in shorts. The kit's wader is unused, and its two swimmers are only
@@ -118,7 +119,7 @@ export async function createBeach(scene) {
     chair.name = `BeachSunbed${i + 1}`
     chair.userData.placeable = true
     placeOnSand(chair, spot.x, spot.z, yaw)
-    scene.add(chair)
+    scene.add(mergeProp(chair))
 
     const umbrella = source.getObjectByName('Umbrella').clone(true)
     paintCanopy(umbrella, TINTS[i % TINTS.length])
@@ -128,11 +129,11 @@ export async function createBeach(scene) {
     const ux = spot.x + SUN.x * 0.75
     const uz = spot.z + SUN.z * 0.75
     umbrella.position.set(ux, terrainHeight(ux, uz), uz)
-    scene.add(umbrella)
+    scene.add(mergeProp(umbrella))
   }
 
   const bar = source.getObjectByName('BeachBar').clone(true)
   bar.userData.placeable = true
   placeOnSand(bar, BAR.x, BAR.z, yawToward(BAR.x, BAR.z, SEA))
-  scene.add(bar)
+  scene.add(mergeProp(bar))
 }

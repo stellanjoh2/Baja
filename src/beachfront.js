@@ -6,6 +6,7 @@ import { prepBeachKit, TINTS } from './beach.js'
 import { BEACHFRONT, BEACH_PATHS, TERRACE } from './neighbourhood.js'
 import { groundFace, terrainHeight, WATER_LEVEL } from './track.js'
 import { BLUE, CHARCOAL, CREAM, MAGENTA, ORANGE, STUCCO, TEAL, YELLOW } from './palette.js'
+import { mergeProp } from './mergeProp.js'
 
 // The neighbourhood's beach club. The boardwalk runs along the water parallel to the
 // villas, and everything hangs off it, mirrored about casa azul like the plots above:
@@ -541,7 +542,7 @@ export async function createBeachfront(scene) {
   const counter = grain(new THREE.BoxGeometry(size.x * barScale, size.y * barScale, size.z * barScale), 1, 0, 0)
   bar.geometry = counter.scale(1 / barScale, 1 / barScale, 1 / barScale).translate(middle.x, middle.y, middle.z)
   bar.material = j.wood
-  group.add(bar)
+  group.add(mergeProp(bar))
   addLoungers(group, beach.scene)
 
   const swimmers = [['SwimmerA', 10, 1.2], ['SwimmerB', 13, 2.7]].map(([name, dx, phase]) => {

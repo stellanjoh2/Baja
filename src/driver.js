@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneCharacter } from 'three/addons/utils/SkeletonUtils.js'
-import { float, fract, mix, texture, uv, vec3 } from 'three/tsl'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { attribute, float, fract, mix, texture, uv } from 'three/tsl'
 import { COLOR_GAIN } from './truck.js'
 import { CREAM, YELLOW } from './palette.js'
 import { createHead } from './gaze.js'
@@ -85,60 +86,106 @@ function bend(root, name, pitch, swing) {
   bone.quaternion.multiply(q)
 }
 
-function suitMaterial(hex, lift) {
-  const tint = new THREE.Color(hex).multiplyScalar(lift)
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.62, metalness: 0 })
-  // V stays inside a palette cell, so it still shades the suit the way the texture shaded the clothes.
-  const shade = mix(float(0.82), float(1.06), fract(uv().y.mul(2)))
-  mat.colorNode = vec3(tint.r, tint.g, tint.b).mul(shade).mul(COLOR_GAIN)
-  return mat
+// What each part of the outfit is made of. `tint` scales the suit color; the rest have their own.
+const CLOTH = {
+  suit: { tint: 1, roughness: 0.62, metalness: 0 },
+  brim: { tint: 0.38, roughness: 0.62, metalness: 0 },
+  boots: { color: 0x1a1c1f, roughness: 0.7, metalness: 0.04 },
+  stripe: { color: CREAM, roughness: 0.7, metalness: 0 },
 }
 
-let boots = null
-let stripe = null
+// One material dresses everybody: color and finish are stored per vertex.
+let cloth = null
+function clothMaterial() {
+  if (cloth) return cloth
+  cloth = new THREE.MeshStandardNodeMaterial()
+  cloth.name = 'RiderCloth'
+  const finish = attribute('finish', 'vec3')
+  // V stays inside a palette cell, so it still shades the suit the way the texture shaded the clothes.
+  const shade = mix(float(0.82), float(1.06), fract(uv().y.mul(2))).mul(COLOR_GAIN)
+  cloth.colorNode = attribute('paint', 'vec3').mul(mix(float(1), shade, finish.z))
+  cloth.roughnessNode = finish.x
+  cloth.metalnessNode = finish.y
+  return cloth
+}
+
+// The clothes are eight skinned meshes on the one set of bones. Bakes them into one, so a character
+// is two draws (clothes and skin) instead of nine, and again in the shadow pass.
+function mergeCloth(driver, hex, lift) {
+  const parts = []
+  driver.traverse((object) => {
+    if (object.isSkinnedMesh && CLOTH[object.userData.part]) parts.push(object)
+  })
+  // Each mesh lists its own few bones, so they are renumbered into one shared list.
+  const bones = []
+  const inverses = []
+  const slotOf = (bone, inverse) => {
+    const found = bones.findIndex((b, i) => b === bone && inverses[i].equals(inverse))
+    if (found >= 0) return found
+    inverses.push(inverse)
+    return bones.push(bone) - 1
+  }
+  const baked = parts.map(({ geometry: source, skeleton, userData }) => {
+    const { tint, color, roughness, metalness } = CLOTH[userData.part]
+    const paint = new THREE.Color(color ?? hex).multiplyScalar(tint ? lift * tint : 1)
+    const slots = skeleton.bones.map((bone, i) => slotOf(bone, skeleton.boneInverses[i]))
+    const { position, normal, uv: uvs, skinIndex, skinWeight } = source.attributes
+    const count = position.count
+    const index = new Uint16Array(count * 4)
+    const paints = new Float32Array(count * 3)
+    const finish = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) {
+      for (let c = 0; c < 4; c++) index[i * 4 + c] = slots[skinIndex.getComponent(i, c)]
+      paint.toArray(paints, i * 3)
+      finish.set([roughness, metalness, tint ? 1 : 0], i * 3)
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setIndex(source.index.clone())
+    geometry.setAttribute('position', position.clone())
+    geometry.setAttribute('normal', normal.clone())
+    geometry.setAttribute('uv', uvs.clone())
+    geometry.setAttribute('skinIndex', new THREE.BufferAttribute(index, 4))
+    geometry.setAttribute('skinWeight', skinWeight.clone())
+    geometry.setAttribute('paint', new THREE.BufferAttribute(paints, 3))
+    geometry.setAttribute('finish', new THREE.BufferAttribute(finish, 3))
+    return geometry
+  })
+  const mesh = new THREE.SkinnedMesh(mergeGeometries(baked, false), clothMaterial())
+  mesh.name = 'RiderCloth'
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  mesh.bind(new THREE.Skeleton(bones, inverses), parts[0].bindMatrix)
+  parts[0].parent.add(mesh)
+  for (const part of parts) part.removeFromParent()
+}
+
 let skin = null
 
-function sharedMaterials(sourceSkin) {
-  boots ??= new THREE.MeshStandardNodeMaterial({ color: 0x1a1c1f, roughness: 0.7, metalness: 0.04 })
-  stripe ??= new THREE.MeshStandardNodeMaterial({ color: CREAM, roughness: 0.7, metalness: 0 })
+function skinMaterial(source) {
   // The GLB material glows: emissive 0.9 with the palette as its emissive map. The crowd
   // (crowd.js crowdMaterial) rebuilds it as a plain lit palette with a faint emissive, so do the same.
   if (!skin) {
     skin = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0, side: THREE.DoubleSide })
-    const color = texture(sourceSkin.map).rgb.mul(SKIN_BRIGHTNESS)
+    const color = texture(source.map).rgb.mul(SKIN_BRIGHTNESS)
     skin.colorNode = color
     skin.emissiveNode = color.mul(0.05)
   }
-  return { boots, stripe, skin }
+  return skin
 }
 
 function paintDriver(driver, hex, lift, skinSlot) {
-  const suit = suitMaterial(hex, lift)
-  const brim = suitMaterial(hex, lift * 0.38)
-  let skinSource = null
-  driver.traverse((object) => {
-    if (object.isMesh && object.userData.part === 'skin') skinSource = object.material
-  })
-  const shared = sharedMaterials(skinSource)
   const u = ((skinSlot % 16) + 0.5) / 16
   driver.traverse((object) => {
-    if (!object.isMesh) return
+    if (!object.isMesh || object.userData.part !== 'skin') return
     object.castShadow = true
     object.receiveShadow = true
-    object.frustumCulled = false
-    const part = object.userData.part
-    if (part === 'suit') object.material = suit
-    else if (part === 'brim') object.material = brim
-    else if (part === 'boots') object.material = shared.boots
-    else if (part === 'stripe') object.material = shared.stripe
-    else if (part === 'skin') {
-      const geo = object.geometry.clone()
-      const uvs = geo.getAttribute('uv')
-      for (let i = 0; i < uvs.count; i++) uvs.setX(i, u)
-      object.geometry = geo
-      object.material = shared.skin
-    }
+    const geo = object.geometry.clone()
+    const uvs = geo.getAttribute('uv')
+    for (let i = 0; i < uvs.count; i++) uvs.setX(i, u)
+    object.geometry = geo
+    object.material = skinMaterial(object.material)
   })
+  mergeCloth(driver, hex, lift)
 }
 
 function poseDriver(driver) {
@@ -155,10 +202,7 @@ export async function addRider(parent, { color, lift = 1, skinSlot = 29, pose, x
   rider.position.set(x, y, z)
   rider.rotation.y = yaw
   rider.scale.setScalar(scale)
-  // The pose never changes, so the bounds three measures from it stay right. Nine draws each when in view.
-  rider.traverse((object) => {
-    object.frustumCulled = true
-  })
+  // The pose never changes, so the bounds three measures from it stay right.
   parent.add(rider)
   return rider
 }
@@ -189,6 +233,14 @@ export async function seatDrivers(playerModel, rivals) {
     driver.position.set(SEAT_X, SEAT_Y, SEAT_Z)
     driver.scale.setScalar(SEAT_SCALE)
     truck.model.getObjectByName('Chassis').add(driver)
+    // Not updateWorldMatrix: only this one refreshes the bind matrices the bounds are measured with.
+    truck.model.updateMatrixWorld(true)
+    driver.traverse((object) => {
+      if (!object.isSkinnedMesh) return
+      object.computeBoundingSphere()
+      // Room for the head to turn out of the pose.
+      object.boundingSphere.radius *= 1.25
+    })
     return createHead(driver)
   })
 }

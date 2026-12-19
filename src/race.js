@@ -1,7 +1,7 @@
-import { GATES } from './track.js'
+import { GATES, pointAtT } from './track.js'
 
-// Bumped with the ocean drive: lap times from the shorter lap no longer compare.
-const BEST_KEY = 'madcup-best-lap-coast'
+// Bumped when the lap's length changes, last for the gorge and its tall bridge: old times no longer compare.
+const BEST_KEY = 'madcup-best-lap-gorge'
 const EPS = 1e-8
 
 // Flight in over the villas before the start lights.
@@ -70,10 +70,12 @@ export function createRace() {
     bestLap: readBestLap(),
     improved: false,
     gateLock: 0,
+    shortLap: false,
   }
 }
 
-export function begin(state) {
+// `fromS`: the player's spot on the lap for a debug start partway round, else null.
+export function begin(state, fromS = null) {
   if (state.phase !== 'menu' && state.phase !== 'finished') return
   state.phase = 'countdown'
   // Villa flight, then an overview of the grid, then the usual 3-2-1 lights.
@@ -87,6 +89,15 @@ export function begin(state) {
   state.lastLapTime = null
   state.improved = false
   state.gateLock = 0
+  // Lap 1 is then only part of a lap, so it must not count as a best lap.
+  state.shortLap = fromS != null
+  if (fromS == null) return
+  // The flight ends over the start line, so go straight to the lights.
+  state.intro = 0
+  state.countdown = 3
+  const ahead = GATES.findIndex((g, i) => i > 0 && pointAtT(g.t).s > fromS)
+  state.nextGate = Math.max(0, ahead)
+  state.lastGate = (state.nextGate || GATES.length) - 1
 }
 
 // Cuts the flight and the grid overview, landing on the first red light.
@@ -155,7 +166,8 @@ export function onGate(state, gateIndex) {
   state.gateLock = 0.6
   if (gateIndex === 0) {
     state.lastLapTime = state.lapTime
-    const better = state.bestLap == null || state.lapTime < state.bestLap
+    const better = !state.shortLap && (state.bestLap == null || state.lapTime < state.bestLap)
+    state.shortLap = false
     if (better) {
       state.bestLap = state.lapTime
       state.improved = true

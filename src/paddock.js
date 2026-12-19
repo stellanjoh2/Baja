@@ -3,6 +3,7 @@ import { DRIVERS } from './ai.js'
 import { framePoint, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { YELLOW } from './palette.js'
+import { mergeProp } from './mergeProp.js'
 
 // Grid order along the pits: the three rivals, then the player's yellow.
 const TEAM_COLORS = [...DRIVERS.map((driver) => driver.color), YELLOW]
@@ -177,6 +178,7 @@ export function addPaddock(world, scene, RAPIER) {
         body,
       )
     })
+    mergeProp(tent)
   }
 }
 

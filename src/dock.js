@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { terrainHeight, WATER_LEVEL } from './track.js'
+import { mergeProp } from './mergeProp.js'
 
 const MODEL_URL = '/models/dock_kit.glb'
 
@@ -289,6 +290,6 @@ export async function createDocks(scene) {
 
   for (const spot of spots) {
     const pier = placePier(templates, spot)
-    if (pier) scene.add(pier)
+    if (pier) scene.add(mergeProp(pier))
   }
 }

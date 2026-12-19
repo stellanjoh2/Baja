@@ -32,16 +32,17 @@ import { createYacht } from './yacht.js'
 import { addVillas } from './villas.js'
 import { createDrone } from './drone.js'
 import { createHelicopter } from './helicopter.js'
+import { createPlane } from './plane.js'
 import { createTuner } from './tuner.js'
 import { createPhotoMode } from './photoMode.js'
 import { createPlacer } from './placer.js'
 import { createHud } from './hud.js'
 import { createJuice } from './juice.js'
-import { advanceProgress, createProgress, createRacer, driveRacer, observe, resetProgress, startRacer } from './ai.js'
+import { advanceProgress, createProgress, createRacer, driveRacer, freePose, observe, resetProgress, startRacer } from './ai.js'
 import { MAP_INTRO, begin, countdownLabel, createRace, crossedGate, formatTime, onGate, skipIntro, startLights, tick } from './race.js'
 import { PLAYER_SLOT, createRivals } from './rivals.js'
 import { addPaddock } from './paddock.js'
-import { buildWorld, CENTERLINE, GATES, gridPose, groundColorAt, isOffLimits, nearestOnTrack, onPavement, pointAtS, respawnPose, roadPose, setAsphaltSun, terrainHeight, TRACK_HALF, TRACK_LENGTH } from './track.js'
+import { buildWorld, CENTERLINE, GATES, gridPose, groundColorAt, isOffLimits, nearestOnTrack, onPavement, pointAtS, pointAtT, setAsphaltSun, START_POINTS, terrainHeight, TRACK_HALF, TRACK_LENGTH } from './track.js'
 import { seatDrivers } from './driver.js'
 import { HEAD_MAX_RATE, HEAD_OMEGA, pickTruckAhead } from './gaze.js'
 import { CORNERS, SHADOW_LAYER, paintTruck, poseWheels, rigTruck, setTruckBrightness } from './truck.js'
@@ -133,6 +134,9 @@ let closePanel = null
 let stowPanel = null
 
 const suspension = [0, 0, 0, 0]
+// The truck is stuck after this long on the pedals without getting this many meters away.
+const STUCK_SECONDS = 4
+const STUCK_RADIUS = 3
 let hud = null
 let armFreeCam = null
 
@@ -144,6 +148,7 @@ function setPaused(next, hudFree = false) {
 }
 
 let toggleWireframe = null
+let toggleStats = null
 let toggleInspector = null
 
 window.addEventListener('keydown', (event) => {
@@ -164,6 +169,8 @@ window.addEventListener('keydown', (event) => {
     return
   }
   if (event.code === 'KeyH' && !event.repeat) hud?.toggle()
+  // Leave the browser's own find shortcut alone.
+  if (event.code === 'KeyF' && !event.repeat && !event.metaKey && !event.ctrlKey) toggleStats?.()
   if (event.code === 'KeyC' && !event.repeat) {
     if (autoRace) {
       replayCam = (replayCam + 1) % REPLAY_CAMS.length
@@ -545,7 +552,8 @@ async function main() {
     let tris = 0
     let meshes = 0
     root.traverseVisible((obj) => {
-      if (!obj.isMesh || !obj.geometry) return
+      // Merged parts (mergeProp.js, truck.js) stay in the scene on no layer.
+      if (!obj.isMesh || !obj.geometry || !obj.layers.test(camera.layers)) return
       const geo = obj.geometry
       const pos = geo.attributes.position
       if (!pos) return
@@ -556,11 +564,38 @@ async function main() {
     })
     return { tris: Math.round(tris), meshes }
   }
-  function refreshWireHud() {
-    if (!wireframeOn) return
+  // F: the same counter over the normal picture. The wireframe view always shows it.
+  // Text updates twice a second: readable, and the scene walk stays off most frames.
+  let statsOn = false
+  let statsFrames = 0
+  let statsSince = performance.now()
+  let statsRate = ''
+  function resetStats() {
+    statsFrames = 0
+    statsSince = performance.now()
+    statsRate = '-- fps'
+    wireHud.classList.toggle('is-on', statsOn || wireframeOn)
+    drawStats()
+  }
+  function refreshStats() {
+    if (!statsOn && !wireframeOn) return
+    statsFrames++
+    const span = performance.now() - statsSince
+    if (span < 500) return
+    statsRate = `${Math.round((statsFrames * 1000) / span)} fps · ${(span / statsFrames).toFixed(1)} ms`
+    statsFrames = 0
+    statsSince += span
+    drawStats()
+  }
+  function drawStats() {
+    if (!statsOn && !wireframeOn) return
     const { tris, meshes } = countWorldPolys(scene)
     const draw = renderer.info.render.drawCalls
-    wireHud.textContent = `WIREFRAME  F4\n${tris.toLocaleString()} tris · ${meshes} meshes\n${draw} draw calls`
+    wireHud.textContent = `${wireframeOn ? 'WIREFRAME  F4\n' : ''}${statsRate}\n${tris.toLocaleString()} tris · ${meshes} meshes\n${draw} draw calls`
+  }
+  toggleStats = () => {
+    statsOn = !statsOn
+    resetStats()
   }
   toggleWireframe = () => {
     wireframeOn = !wireframeOn
@@ -574,10 +609,9 @@ async function main() {
       for (const [obj, mat] of wireSaved) obj.material = mat
       wireSaved.clear()
     }
-    wireHud.classList.toggle('is-on', wireframeOn)
     applyLook(tuner.settings)
     grade?.invalidate()
-    refreshWireHud()
+    resetStats()
   }
   showLoading('Loading sky')
   const hdri = await new EXRLoader().loadAsync('/textures/hdri/tanku_env.exr')
@@ -714,7 +748,9 @@ async function main() {
   createFlora(scene, crowd.spots)
   showLoading('Loading props')
   const heli = await createHelicopter(scene)
+  if (import.meta.env.DEV) globalThis.__baja.heli = heli
   const drone = await createDrone(scene)
+  const plane = await createPlane(scene)
   const balloons = await createBalloons(scene)
   const seagulls = await createSeagulls(scene)
   createLighthouse(scene)
@@ -789,6 +825,8 @@ async function main() {
 
   let upsideTime = 0
   let stuckTime = 0
+  // Where the stuck clock started. Getting STUCK_RADIUS away from it clears the clock.
+  const stuckAt = { x: 0, z: 0 }
   let grounded = 0
   let airTime = 0
   let hasLanded = false
@@ -796,6 +834,10 @@ async function main() {
   // Chase-cam landing thump. y/pitch/roll are angles; velocity is the spring kick.
   const landCam = { y: 0, yV: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0 }
   let landingImpact = 0
+  // Set once the whole truck has been off the ground for a moment. Each axle clears its own
+  // on touchdown, so it thuds once per jump and not over every ripple or wheelie.
+  const JUMP_AIR = 0.15
+  const axleInAir = [false, false]
   let resetNote = ''
   let resetNoteUntil = 0
 
@@ -816,7 +858,9 @@ async function main() {
     rollV: 0,
     tiltV: 0,
   }
-  hud = createHud()
+  hud = createHud(START_POINTS.map((p) => p.name))
+  // Where this race started: one of START_POINTS, or null for the start line.
+  let startPoint = null
   function startRace(asAuto = false) {
     endCrash()
     autoRace = asAuto
@@ -824,17 +868,19 @@ async function main() {
     replayCamT = 0
     hud.setMenuVisible(false)
     hud.setFinished(null)
-    begin(race)
-    respawn(null, gridPose(PLAYER_SLOT))
-    rivals.reset()
+    startPoint = START_POINTS[hud.startIndex()] ?? null
+    const grid = gridPose(PLAYER_SLOT, startPoint?.s)
+    begin(race, startPoint ? nearestOnTrack(grid.x, grid.z).s : null)
+    respawn(null, grid)
+    rivals.reset(startPoint)
     fences.reset()
     nitro.amount = 1
     nitro.active = false
     finishPlace = 0
-    resetProgress(playerProgress, observe(body, vehicle, playerView).s)
+    resetProgress(playerProgress, observe(body, vehicle, playerView).s, !!startPoint)
     if (autoRace) {
       cameraHigh = true
-      startRacer(playerRacer, gridPose(PLAYER_SLOT))
+      startRacer(playerRacer, grid, !!startPoint)
       playerRacer.input.padName = 'Auto-race'
     }
     cine.armed = true
@@ -862,6 +908,11 @@ async function main() {
     const next = !hud.isMusicOn()
     hud.setMusicOn(next)
     juice.setMusicOn(next)
+  })
+  hud.onResetCar(() => {
+    endCrash()
+    resetCar('Reset')
+    setPaused(false)
   })
   hud.onRestart(() => {
     const again = autoRace
@@ -896,7 +947,22 @@ async function main() {
   skipRaceIntro = () => skipIntro(race)
   hud.setMenuVisible(true)
 
-  function respawn(reason, pose = respawnPose(race.lastGate)) {
+  // Back on the road where the truck last had it, or just before a checkpoint it missed.
+  function resetCar(reason) {
+    if (race.phase === 'countdown') {
+      respawn(reason, gridPose(PLAYER_SLOT, startPoint?.s))
+      return
+    }
+    let s = roadS - 3
+    if (race.phase === 'racing') {
+      const gateS = pointAtT(GATES[race.nextGate].t).s
+      const past = (roadS - gateS + TRACK_LENGTH) % TRACK_LENGTH
+      if (past < TRACK_LENGTH / 2) s = gateS - 6
+    }
+    respawn(reason, freePose(rivals.list.map((r) => r.racer.me), s))
+  }
+
+  function respawn(reason, pose) {
     placeBody(body, vehicle, pose)
     hasLanded = false
     grounded = 0
@@ -911,6 +977,7 @@ async function main() {
     rig.g = 0
     landCam.y = landCam.yV = landCam.pitch = landCam.pitchV = landCam.roll = landCam.rollV = 0
     landingImpact = 0
+    axleInAir.fill(false)
     cameraSnap = true
     captureState(prevPos, prevQuat, prevVel)
     if (autoRace) {
@@ -1055,7 +1122,7 @@ async function main() {
     let input = photo.on ? { ...latestInput, reset: false } : readInput()
     const risingReset = input.reset && !resetHeld
     resetHeld = input.reset
-    if (risingReset) respawn('Reset')
+    if (risingReset) resetCar('Reset')
     if (!autoRace) {
       if (race.phase === 'countdown' || race.phase === 'finished') {
         input.throttle = 0
@@ -1135,6 +1202,16 @@ async function main() {
         hud.callout('STUCK IT')
       }
     }
+    if (hasLanded && airTime > JUMP_AIR) axleInAir.fill(true)
+    for (let axle = 0; axle < 2; axle++) {
+      const left = axle * 2
+      if (!axleInAir[axle] || !(vehicle.wheelIsInContact(left) || vehicle.wheelIsInContact(left + 1))) continue
+      axleInAir[axle] = false
+      // The axle's own drop, not the truck's: the rear slaps down as the body pitches over the front.
+      tmpA.set(0, 0, truck.corners[left].z).applyQuaternion(model.quaternion)
+      const at = body.velocityAtPoint({ x: before.x + tmpA.x, y: before.y + tmpA.y, z: before.z + tmpA.z })
+      if (at.y < -1.5) juice.landing(-at.y, axle === 1)
+    }
     if (grounded > 0) hasLanded = true
 
     truckBodies.forEach((b, i) => {
@@ -1175,22 +1252,28 @@ async function main() {
     if (up.y < 0.35) upsideTime += dt
     else upsideTime = 0
     if (upsideTime > 3) {
-      respawn('Flipped')
+      resetCar('Flipped')
       return input
     }
 
-    const speed = Math.hypot(velocity.x, velocity.z)
-    const trying = input.throttle > 0.15 || input.brake > 0.15
-    if (trying && speed < 0.8 && grounded > 0) stuckTime += dt
-    else stuckTime = 0
-    if (stuckTime > 5) {
-      respawn('Stuck')
-      return input
-    }
-
+    // Stuck is judged by ground covered, not speed or wheel contact, so rocking in a wedge
+    // and hanging on an object with the wheels in the air both count. Parking doesn't,
+    // and neither does a burnout on the handbrake.
     const pos = body.translation()
+    const pedal = (input.throttle > 0.15 || input.brake > 0.15) && !input.handbrake
+    const beached = grounded === 0 && race.phase !== 'countdown'
+    if (Math.hypot(pos.x - stuckAt.x, pos.z - stuckAt.z) > STUCK_RADIUS) {
+      stuckAt.x = pos.x
+      stuckAt.z = pos.z
+      stuckTime = 0
+    } else if (pedal || beached) stuckTime += dt
+    if (stuckTime > STUCK_SECONDS) {
+      resetCar('Stuck')
+      return input
+    }
+
     if (isOffLimits(pos.x, pos.y, pos.z)) {
-      respawn('Off the track', roadPose(roadS - 3))
+      resetCar('Off the track')
       return input
     }
     return input
@@ -1774,6 +1857,7 @@ async function main() {
         pack = { x: px / n, y: py / n, z: pz / n }
       }
       balloons.update(simDt)
+      plane.update(simDt)
       jetskis.update(simDt)
       seagulls.update(simDt, {
         listenX: camera.position.x,
@@ -1787,6 +1871,10 @@ async function main() {
         paused,
         silent: hud.isMuted(),
         follow: race.phase === 'racing' || race.phase === 'countdown' || race.phase === 'finished',
+        racing: race.phase === 'racing',
+        progress: playerProgress.value,
+        racers,
+        speed: Math.hypot(velocity.x, velocity.z),
         s: playerView.s,
         carX: model.position.x,
         carY: model.position.y,
@@ -2317,6 +2405,7 @@ async function main() {
       }
     }
     if (playView !== 'top') topCam.ready = false
+    plane.root.visible = !photo.on || photo.show.aircraft
     if (photo.on) {
       model.visible = photo.show.player
       for (const r of rivals.list) r.model.visible = photo.show.rivals
@@ -2398,7 +2487,7 @@ async function main() {
       return
     }
     if (photoStep) paused = true
-    refreshWireHud()
+    refreshStats()
     requestAnimationFrame(frame)
   }
 

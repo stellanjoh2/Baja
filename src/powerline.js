@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { LOTS, PATH_W, STREET } from './neighbourhood.js'
+import { LOTS, STREET, STREET_W } from './neighbourhood.js'
 import { pastReach, pointAtS, terrainHeight, TRACK_LENGTH } from './track.js'
 import { aoOff } from './aoMarks.js'
+import { mergeProp } from './mergeProp.js'
 
 // scripts/power_line_blender.py. Pole base at the origin, crossarm on local X,
 // one conductor mesh running local +Z with the sag in -Y.
@@ -49,6 +50,23 @@ const TRUNK = [
   { x: 84, z: 100 },
   { x: 86, z: 121 },
   { x: 84, z: 142, feed: true },
+]
+
+// The west line, from a transformer by the jump back to the village: over the jump's landing, across
+// the river on the sea side of the tall bridge, behind the billboard and the palms, over the road
+// and the water beside the stone bridge, and along the old roadbed to the pole the villas tap.
+// Listed toward the village so every pole's arm faces the same way round as the feeder it joins.
+// Hand-placed like the trunk: clear of rocks, palms and the billboard, low wire 5.5 m over the road.
+const WEST = [
+  { x: -40, z: 83, feed: true },
+  { x: -70, z: 123 },
+  { x: -118, z: 123 },
+  { x: -152.5, z: 95 },
+  { x: -177, z: 70 },
+  { x: -174, z: 34 },
+  { x: -130, z: 18 },
+  { x: -120, z: -43 },
+  { x: -96, z: -58 },
 ]
 
 function roadPoint(fwd) {
@@ -118,7 +136,7 @@ const HOUSE_POLE = { west: 4, kerb: 1.4 }
 
 function housePole(lot) {
   const x = lot.x - HOUSE_POLE.west
-  const z = STREET.z + PATH_W / 2 + HOUSE_POLE.kerb
+  const z = STREET.z + STREET_W / 2 + HOUSE_POLE.kerb
   // The row faces the finish straight, so one yaw keeps every arm pointed at the houses.
   return { x, z, y: sunk(x, z), yaw: roadPoint(0).yaw, fwd: 0, lateral: 0 }
 }
@@ -141,6 +159,16 @@ function trunkPoles(from) {
     line[i].yaw = i < line.length - 1 ? bisect(back, heading(line[i], line[i + 1])) : back
   }
   return spots
+}
+
+function westPoles(to) {
+  const spots = WEST.map((p) => ({ x: p.x, z: p.z, y: sunk(p.x, p.z), yaw: 0, fwd: 0, lateral: 0, feed: !!p.feed }))
+  const line = [...spots, to]
+  for (let i = 0; i < spots.length; i++) {
+    const ahead = heading(line[i], line[i + 1])
+    line[i].yaw = i ? bisect(heading(line[i - 1], line[i]), ahead) : ahead
+  }
+  return line
 }
 
 function layout() {
@@ -167,7 +195,7 @@ function layout() {
       })
     }
   }
-  return { runs, extra: chain, crossings, drops }
+  return { runs, extra: chain, west: west ? westPoles(west) : [], crossings, drops }
 }
 
 let net = null
@@ -177,18 +205,29 @@ function network() {
 }
 
 let poleList = null
+let guarded = null
 
 function poles() {
   if (poleList) return poleList
-  const { runs, extra } = network()
-  poleList = [...runs.flat(), ...extra]
+  const { runs, extra, west } = network()
+  // The west line ends on a feeder pole that is already in the list.
+  guarded = [...runs.flat(), ...extra]
+  poleList = [...guarded, ...west.slice(0, -1)]
   return poleList
 }
 
+// Every pole { x, z, top }, for the helicopter to clear with its wires.
+export function poleTops() {
+  return poles().map((p) => ({ x: p.x, z: p.z, top: p.y + TOP_Y }))
+}
+
+// Leaves the west line out: its poles were fitted between the plants, and turning spots down near
+// them would re-roll every palm and rock placed after. If the scatter changes, recheck their footing.
 export function nearPowerLine(x, z, pad = 0) {
   const r = CLEAR + pad
   const r2 = r * r
-  for (const p of poles()) {
+  poles()
+  for (const p of guarded) {
     const dx = p.x - x
     const dz = p.z - z
     if (dx * dx + dz * dz < r2) return true
@@ -254,15 +293,18 @@ export async function createPowerLine(scene) {
   wire.traverse((o) => { if (o.isMesh) aoOff(o.material) })
   dress(plain)
   dress(feed)
+  mergeProp(plain)
+  mergeProp(feed)
 
   const group = new THREE.Group()
   group.name = 'PowerLine'
-  const { runs, extra, crossings, drops } = network()
-  for (const spot of [...runs.flat(), ...extra]) addPole(group, plain, feed, spot)
+  const { runs, extra, west, crossings, drops } = network()
+  for (const spot of poles()) addPole(group, plain, feed, spot)
   for (const run of runs) {
     for (let i = 0; i < run.length - 1; i++) addSpan(group, wire, run[i], run[i + 1], WIRES)
   }
   for (let i = 0; i < extra.length - 1; i++) addSpan(group, wire, extra[i], extra[i + 1], WIRES)
+  for (let i = 0; i < west.length - 1; i++) addSpan(group, wire, west[i], west[i + 1], WIRES)
   for (const [a, b] of crossings) addSpan(group, wire, a, b, WIRES)
   for (const drop of drops) {
     const from = attach(drop.from, DROP)

@@ -1,8 +1,9 @@
 """Pulls palms out of TankU's vegetation pack into public/models/palms.glb.
 
 Each palm becomes a root node (Palm_01–04) with its trunk foot at the origin and two meshes,
-trunk and leaves. Palm_02 ships bent about 49 degrees; the bend is unrolled so the trunk
-stands on the same footing as the other three and can be instanced with them.
+trunk and leaves. Palm_02 ships bent about 49 degrees, nearly lying down. The bend is unrolled,
+then the whole trunk is tipped until its foot is flat on the ground again, which leaves it leaning
+about 28 degrees. flora.js aims that lean at the water or out of the grove.
 
 Run headless:
     Blender -b --factory-startup --python prototype/scripts/palms_from_tanku_blender.py
@@ -11,6 +12,7 @@ import math
 import os
 
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -84,6 +86,7 @@ def straighten(trunk, leaves):
     """Unroll a planar bend onto +Z and stand the crown on the new tip."""
     coords = [v.co.copy() for v in trunk.data.vertices]
     low = min(v.z for v in coords)
+    rim = [v.index for v in trunk.data.vertices if v.co.z < low + 0.03]
     foot = sum((v for v in coords if v.z < low + 0.25), Vector())
     foot_n = sum(1 for v in coords if v.z < low + 0.25)
     foot /= foot_n
@@ -133,6 +136,20 @@ def straighten(trunk, leaves):
     angle, on_arc, tangent = polar(tip)
     new_tip = Vector((0, 0, radius * angle)) + frame(tangent) @ (tip - on_arc)
     print(f'PALM arc radius {radius:.2f} m, sweep {math.degrees(angle):.1f} deg, length {new_tip.z:.2f} m')
+
+    # Unrolling lifts one side of the foot. Tip the trunk until the rim that rested on the
+    # ground is level again; the lean this leaves is the tree's overhang.
+    ring = np.array([trunk.data.vertices[i].co for i in rim])
+    center = Vector(ring.mean(axis=0))
+    up = Vector(np.linalg.svd(ring - ring.mean(axis=0))[2][2])
+    if up.z < 0:
+        up = -up
+    level = frame(up)
+    for v in trunk.data.vertices:
+        v.co = center + level @ (v.co - center)
+    trunk.data.update()
+    new_tip = center + level @ (new_tip - center)
+    print(f'PALM foot leveled by {math.degrees(up.angle(Vector((0, 0, 1)))):.1f} deg')
     delta = new_tip - tip
     for leaf in leaves:
         for v in leaf.data.vertices:
@@ -154,7 +171,7 @@ for name, parts in palms.items():
     if before[2] > 15:
         straighten(trunk, leaves)
         after = lean_of(trunk)
-        print(f'PALM {name} unbent {before[2]:.1f} deg -> {after[2]:.1f} deg, height {after[0]:.2f} m')
+        print(f'PALM {name} lean {before[2]:.1f} deg -> {after[2]:.1f} deg, height {after[0]:.2f} m')
 
     # Trunk foot: centroid of the trunk's lowest 30 cm.
     low = min(v.co.z for v in trunk.data.vertices)
@@ -180,7 +197,7 @@ for name, parts in palms.items():
 bpy.ops.export_scene.gltf(
     filepath=OUT,
     export_format='GLB',
-    export_image_format='AUTO',
+    export_image_format='WEBP',
     export_texcoords=True,
     export_normals=True,
     export_tangents=False,

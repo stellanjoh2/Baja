@@ -13,7 +13,7 @@ const HULL_Y = WATER_LEVEL + HULL_ABOVE_SEA
 const HULL_R = 38
 
 // Open water on the sea side of the stone bridge, broadside to the span.
-export const BRIDGE = { x: -193.78, z: -55.25, yaw: -1.602 }
+export const BRIDGE = { x: -210, z: -57, yaw: -1.9 }
 
 export function nearYacht(x, z, pad = 0) {
   const reach = HULL_R + pad

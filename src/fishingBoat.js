@@ -4,6 +4,7 @@ import { BOAT_BERTHS } from './beachfront.js'
 import { WATER_LEVEL } from './track.js'
 import { RED_FADED, TEAL, YELLOW_FADED } from './palette.js'
 import { recolor } from './recolor.js'
+import { mergeProp } from './mergeProp.js'
 
 const MODEL_URL = '/models/fishing_boat.glb'
 
@@ -51,6 +52,7 @@ export async function createFishingBoats(scene) {
     }
   })
 
+  mergeProp(root)
   root.scale.setScalar(scale)
   root.position.set(-center.x * scale, -WATERLINE * scale, -center.z * scale)
 

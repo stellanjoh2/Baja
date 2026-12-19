@@ -65,9 +65,10 @@ export function createRivals(world, scene, template) {
 
   return {
     list,
-    reset() {
+    // `start` is one of START_POINTS, or null for the start line.
+    reset(start = null) {
       for (const r of list) {
-        startRacer(r.racer, gridPose(r.slot))
+        startRacer(r.racer, gridPose(r.slot, start?.s), !!start)
         capture(r, r.prevPos, r.prevQuat)
         r.grounded = 4
       }
@@ -138,6 +139,7 @@ export function createRivals(world, scene, template) {
           heading: r.heading,
           impact: r.impact,
           position: r.model.position,
+          nitro: r.nitroVisual,
           // Rival clouds fill the screen when you sit in their wake, so they emit at a quarter.
           rate: 0.25,
         }, r.emit)

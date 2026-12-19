@@ -8,7 +8,8 @@ import { nearBillboard } from './billboards.js'
 import { nearParkedCar } from './parkedCars.js'
 import { nearTvVan } from './tvVan.js'
 import { onTerrace } from './neighbourhood.js'
-import { BRIDGE_S, JUMP_S, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL, WING_END } from './track.js'
+import { nearFence } from './fences.js'
+import { JUMP_S, nearBridge, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
 import { paddockCrew } from './paddock.js'
 import { nearPowerLine } from './powerline.js'
 import { outputFor } from './slowmoAudio.js'
@@ -92,6 +93,8 @@ const PALETTE_BRIGHTNESS = 0.75
 const HAIRPIN_LIP = 7.2
 // The ocean drive is hemmed in by water, so people there keep off the asphalt.
 const SHORE_LIP = 6.5
+// Behind the park fence, whose rails stand 8.2 m out.
+const PARK_LIP = 9.3
 // Nobody stands on the dirt fringe beside the jump ramp or its landing.
 const JUMP_CLEAR = [-22, 26]
 
@@ -109,11 +112,14 @@ const SPOTS = [
   { t: 0.4355, side: -1, count: 45, spread: 46, depth: 9, reach: 12 },
   { t: 0.4595, side: -1, count: 40, spread: 44, depth: 9, lip: SHORE_LIP, reach: 11 },
   { t: 0.4935, side: -1, count: 55, spread: 38, depth: 9, lip: HAIRPIN_LIP, reach: 12 },
-  { t: 0.56, side: 1, count: 45, spread: 24, depth: 6 },
+  // Across the road from the next spot, where the trucks come off the tall bridge. The bank
+  // drops into the river past reach.
+  { t: 0.628, side: -1, count: 45, spread: 22, depth: 6, reach: 13 },
   { t: 0.64, side: 1, count: 65, spread: 30, depth: 8 },
   { t: 0.7, side: 1, count: 45, spread: 24, depth: 6 },
   { t: 0.755, side: -1, count: 60, spread: 26, depth: 8 },
-  { t: 0.86, side: 1, count: 50, spread: 26, depth: 7 },
+  // Beach loop, where the road comes off the bridge, before the park fence starts.
+  { t: 0.8225, side: -1, count: 45, spread: 22, depth: 8, reach: 13 },
   { t: 0.94, side: -1, count: 55, spread: 28, depth: 7 },
   // Center chicane, appended so the spots above keep their draws. The outside of
   // the big hairpin over the mesa (CP2) and the outside of the bottom hairpin,
@@ -121,6 +127,10 @@ const SPOTS = [
   // of the run south is left to the farm fence.
   { t: 0.3968, side: -1, count: 85, spread: 44, depth: 9, lip: HAIRPIN_LIP },
   { t: 0.3628, side: 1, count: 45, spread: 24, depth: 7, lip: HAIRPIN_LIP },
+  // Beach loop: along the park fence round the bay, and outside the turn up to the straight.
+  // They line the road, so the planting behind them stays in view.
+  { t: 0.861, side: -1, count: 48, spread: 70, depth: 4, lip: PARK_LIP, reach: 11.6 },
+  { t: 0.8955, side: -1, count: 30, spread: 24, depth: 6, lip: HAIRPIN_LIP, reach: 12 },
 ]
 // Closest safe stand is on the berm lip; rows fan out onto walls and ridges.
 const MIN_ROW = 8.5
@@ -419,13 +429,6 @@ function inVillaLot(x, z) {
   return onTerrace(x, z, VILLA_PAD)
 }
 
-// Deck and wing walls. Approaches on either side are fine.
-function onBridge(s) {
-  let ds = Math.abs(s - BRIDGE_S)
-  if (ds > TRACK_LENGTH / 2) ds = TRACK_LENGTH - ds
-  return ds < WING_END
-}
-
 function claimStand(taken, x, z) {
   const key = `${Math.floor(x / STAND)},${Math.floor(z / STAND)}`
   let list = taken.get(key)
@@ -470,7 +473,7 @@ function placeSpot(spot, rand, taken) {
     const fromJump = gapAlong(JUMP_S, p.s)
     const onRamp = fromJump > JUMP_CLEAR[0] && fromJump < JUMP_CLEAR[1]
     const bold = close < closeGoal && tries < fringeTries && !onRamp
-    if (onBridge(p.s)) continue
+    if (nearBridge(p.s)) continue
     const roadY = terrainHeight(p.x, p.z)
     // Denser near the road, but the front is a band with a sideways wobble, not a ruled line.
     // The start lip sits behind the barriers. Everywhere else the fringe is up on the dirt.
@@ -501,6 +504,10 @@ function placeSpot(spot, rand, taken) {
       if (nearPaddock(x, z, 2)) break
       if (nearPowerLine(x, z, 1.2)) {
         latAbs += 2
+        continue
+      }
+      if (nearFence(x, z, 0.2)) {
+        latAbs += 0.8
         continue
       }
       if (nearFoodTruck(x, z) || nearParkedCar(x, z) || nearTvVan(x, z) || nearBillboard(x, z)) {
@@ -551,7 +558,7 @@ function placeSpot(spot, rand, taken) {
       seated = true
       break
     }
-    if (!seated || tooClose(taken, x, z) || onBridge(seat.s)) continue
+    if (!seated || tooClose(taken, x, z) || nearBridge(seat.s)) continue
     const homeY = y - 0.04
     const step = bold && !sheltered ? shyStep(x, homeY, z, seat, rand, edge, danger) : null
     // A lip try that climbed into the safe rows is not the fringe. Leave the slot open.

@@ -40,7 +40,7 @@ const SECTIONS = [
   ['Show', [
     ['player', 'Your truck', true],
     ['rivals', 'Rivals', true],
-    ['aircraft', 'Heli and drone', true],
+    ['aircraft', 'Aircraft', true],
   ]],
   ['Picture', [
     ['size', 'Size', Object.keys(SIZES)],

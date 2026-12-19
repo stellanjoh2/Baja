@@ -123,6 +123,7 @@ export function rigTruck(model) {
   // Last: the flame, lamps and wheel radius above all look parts up by name first.
   mergeStaticParts(chassis, wheels, steeringWheel)
   addShadowMeshes(chassis, wheels, steeringWheel)
+  mergeMovingParts(chassis, wheels, steeringWheel)
   return rig
 }
 
@@ -136,13 +137,7 @@ const shadowGeometries = new Map()
 // the hubs, wheels, shocks, arms and steering wheel as bones so it still follows poseWheels.
 // 2 draws in the shadow pass instead of 68. Runs at the rest pose, before the driver is seated.
 function addShadowMeshes(chassis, wheels, steeringWheel) {
-  const joints = [chassis]
-  for (const { hub, wheel, shock, arms } of Object.values(wheels)) {
-    joints.push(hub, wheel, shock, ...arms.map((arm) => arm.object))
-  }
-  joints.push(steeringWheel)
-  const bones = joints.filter(Boolean)
-
+  const bones = [chassis, ...movingJoints(wheels, steeringWheel)]
   chassis.updateMatrixWorld(true)
   const toChassis = chassis.matrixWorld.clone().invert()
   const sides = new Map()
@@ -152,12 +147,11 @@ function addShadowMeshes(chassis, wheels, steeringWheel) {
     sides.get(o.material.side).push(o)
   })
 
-  const inverses = bones.map((bone) => bone.matrixWorld.clone().invert().multiply(chassis.matrixWorld))
-  const skeleton = new THREE.Skeleton(bones, inverses)
+  const skeleton = restSkeleton(chassis, bones)
   for (const [side, parts] of sides) {
     // Every truck is a clone of the same model, so they share the geometry.
     if (!shadowGeometries.has(side)) {
-      const baked = parts.map((o) => shadowPart(o, bones, toChassis))
+      const baked = parts.map((o) => skinnedPart(o, bones, toChassis))
       const geometry = mergeVertices(mergeGeometries(baked, false))
       geometry.computeBoundingSphere()
       shadowGeometries.set(side, geometry)
@@ -177,8 +171,65 @@ function addShadowMeshes(chassis, wheels, steeringWheel) {
   }
 }
 
-// One part in chassis space, positions only, following the nearest bone above it.
-function shadowPart(object, bones, toChassis) {
+// Everything poseWheels moves, in the order the skeletons number their bones.
+function movingJoints(wheels, steeringWheel) {
+  const joints = []
+  for (const { hub, wheel, shock, arms } of Object.values(wheels)) {
+    joints.push(hub, wheel, shock, ...arms.map((arm) => arm.object))
+  }
+  joints.push(steeringWheel)
+  return joints.filter(Boolean)
+}
+
+// The pose the parts are in now is the one their merged geometry is baked at.
+function restSkeleton(chassis, bones) {
+  const inverses = bones.map((bone) => bone.matrixWorld.clone().invert().multiply(chassis.matrixWorld))
+  return new THREE.Skeleton(bones, inverses)
+}
+
+// Every truck is a clone of the same model, so they share the geometry. Keyed by material.
+const movingGeometries = new Map()
+
+// The same trick for the picture: the moving parts use only a handful of materials, so one skinned
+// mesh per material draws them all, 6 draws a truck instead of 49. The parts themselves stay in the
+// scene as the bones, on no layer, so nothing draws them. Runs at the rest pose, after the shadows.
+function mergeMovingParts(chassis, wheels, steeringWheel) {
+  const bones = movingJoints(wheels, steeringWheel)
+  chassis.updateMatrixWorld(true)
+  const toChassis = chassis.matrixWorld.clone().invert()
+  const parts = new Map()
+  for (const bone of bones) {
+    bone.traverse((o) => {
+      // Wheels sit inside their hubs, so the walk meets them twice.
+      if (!o.isMesh || o.isSkinnedMesh || Array.isArray(o.material)) return
+      if (!parts.has(o.material)) parts.set(o.material, new Set())
+      parts.get(o.material).add(o)
+    })
+  }
+
+  const skeleton = restSkeleton(chassis, bones)
+  for (const [material, objects] of parts) {
+    if (!movingGeometries.has(material)) {
+      const baked = [...objects].map((o) => skinnedPart(o, bones, toChassis, true))
+      const geometry = mergeGeometries(baked, false)
+      geometry.computeBoundingSphere()
+      movingGeometries.set(material, geometry)
+    }
+    const geometry = movingGeometries.get(material)
+    const mesh = new THREE.SkinnedMesh(geometry, material)
+    mesh.name = `Moving_${material.name || 'unnamed'}`
+    mesh.receiveShadow = true
+    mesh.bind(skeleton, new THREE.Matrix4())
+    // Room for the wheels to droop and steer out of the rest pose.
+    mesh.boundingSphere = geometry.boundingSphere.clone()
+    mesh.boundingSphere.radius += 0.6
+    chassis.add(mesh)
+    for (const o of objects) o.layers.disableAll()
+  }
+}
+
+// One part in chassis space, following the nearest bone above it. Positions only, unless shaded.
+function skinnedPart(object, bones, toChassis, shaded = false) {
   let parent = object
   while (!bones.includes(parent)) parent = parent.parent
   const bone = bones.indexOf(parent)
@@ -204,13 +255,17 @@ function shadowPart(object, bones, toChassis) {
   geometry.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4))
   geometry.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4))
   geometry.setIndex(triangles)
+  if (shaded) {
+    geometry.setAttribute('normal', attributes.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(matrix)))
+    geometry.setAttribute('uv', attributes.uv.clone())
+  }
   return geometry
 }
 
 // The truck GLB is ~280 separate meshes, each its own draw in the main and shadow passes.
 // Everything that never moves relative to the chassis is baked into one mesh per material
 // (19 for the stock truck). Hubs, wheels, shocks, suspension arms and the steering wheel
-// stay separate because poseWheels moves them. Lamp materials are per truck, so they keep
+// are left to mergeMovingParts because poseWheels moves them. Lamp materials are per truck, so they keep
 // lighting on their own after the merge.
 function mergeStaticParts(chassis, wheels, steeringWheel) {
   const moving = new Set()

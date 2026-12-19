@@ -34,8 +34,10 @@ import { BLUE_DEEP, ORANGE_FADED, STUCCO, TEAL, TEAL_FADED, YELLOW_FADED } from 
 export const WALL_H = 1.9
 export const SEA_WALL_H = 1.05
 export const WALL_T = 0.4
-// One width for the ring road and every drive off it. The walks to the beach are narrower.
+// Every drive. The walks to the beach are narrower.
 export const PATH_W = 3.6
+// The ring road. Wider than the drives, so it still reads as a street from the beach loop.
+export const STREET_W = 5.2
 const WALK_W = 2.2
 
 // Street-facing front of every house, lot-local.
@@ -170,14 +172,14 @@ const ROW = {
 // the sea road behind, and a bend at each corner.
 const VERGE = 1.5
 const LOOP = {
-  x0: ROW.x0 - VERGE - PATH_W,
-  x1: ROW.x1 + VERGE + PATH_W,
-  z0: ROW.z0 - VERGE - PATH_W,
-  z1: ROW.z1 + VERGE + PATH_W,
+  x0: ROW.x0 - VERGE - STREET_W,
+  x1: ROW.x1 + VERGE + STREET_W,
+  z0: ROW.z0 - VERGE - STREET_W,
+  z1: ROW.z1 + VERGE + STREET_W,
 }
 
 // Centre line of the street.
-export const STREET = { z: LOOP.z1 - PATH_W / 2 }
+export const STREET = { z: LOOP.z1 - STREET_W / 2 }
 
 // Level ground: the plots, the loop, and a margin past it.
 const MARGIN = 2.2
@@ -192,16 +194,16 @@ export const TERRACE = {
 // Down the middle of each alley, from the sea road (z0) to the street (z1).
 export const BEACH_PATHS = [-1, 1].map((side) => {
   const azul = LOTS[AZUL]
-  return { x: azul.x + side * (azul.hx + ALLEY / 2), z0: LOOP.z0 + PATH_W, z1: LOOP.z1 - PATH_W }
+  return { x: azul.x + side * (azul.hx + ALLEY / 2), z0: LOOP.z0 + STREET_W, z1: LOOP.z1 - STREET_W }
 })
 
-// The ring road is one band, PATH_W wide, between two rounded rectangles that share
+// The ring road is one band, STREET_W wide, between two rounded rectangles that share
 // their corner centres, so it keeps its width through the bends. The inner radius still
 // clears the wall corners by most of a metre.
 const BEND = 3
 export const RING = {
-  outer: { ...LOOP, r: BEND + PATH_W },
-  inner: { x0: LOOP.x0 + PATH_W, x1: LOOP.x1 - PATH_W, z0: LOOP.z0 + PATH_W, z1: LOOP.z1 - PATH_W, r: BEND },
+  outer: { ...LOOP, r: BEND + STREET_W },
+  inner: { x0: LOOP.x0 + STREET_W, x1: LOOP.x1 - STREET_W, z0: LOOP.z0 + STREET_W, z1: LOOP.z1 - STREET_W, r: BEND },
 }
 
 // The straight slabs across the ring, as rectangles on the ground.

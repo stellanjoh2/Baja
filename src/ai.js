@@ -1,4 +1,4 @@
-import { BRIDGE_END, BRIDGE_S, JUMP_S, TRACK_HALF, TRACK_LENGTH, isOffLimits, nearestOnTrack, pointAtS, terrainHeight } from './track.js'
+import { BRIDGE_END, BRIDGE_S, GORGE_S, JUMP_S, TRACK_HALF, TRACK_LENGTH, isOffLimits, nearestOnTrack, pointAtS, terrainHeight } from './track.js'
 import { AIR, airControl, applyDrag, createNitro, NITRO, placeBody, steerLock, stepNitro } from './vehicle.js'
 import { BLUE, GREEN, RED } from './palette.js'
 
@@ -70,7 +70,7 @@ function buildPlan() {
     let room = TRACK_HALF - 1.5
     // The bridge parapets are only 5.9 m off center, with hull bumpers 0.53 m inside them
     // (track.js addBridgeCollider), and a crooked takeoff on the jump lands crooked.
-    if (Math.abs(gapS(BRIDGE_S, i * STEP)) < BRIDGE_END + 10) room = 2.6
+    if ([BRIDGE_S, GORGE_S].some((at) => Math.abs(gapS(at, i * STEP)) < BRIDGE_END + 10)) room = 2.6
     if (Math.abs(gapS(JUMP_S, i * STEP)) < 22) room = 2.2
     limit[i] = room
   }
@@ -226,9 +226,10 @@ export function createProgress() {
   return { value: 0, lastS: null }
 }
 
-export function resetProgress(tracker, s) {
+// `midLap`: lap 1 is already under way at s, instead of s being just behind the start line.
+export function resetProgress(tracker, s, midLap = false) {
   tracker.lastS = s
-  tracker.value = s > L / 2 ? s - L : s
+  tracker.value = !midLap && s > L / 2 ? s - L : s
 }
 
 export function advanceProgress(tracker, s) {
@@ -293,9 +294,9 @@ export function placeRacer(racer, pose) {
   observe(racer.body, racer.vehicle, racer.me)
 }
 
-export function startRacer(racer, pose) {
+export function startRacer(racer, pose, midLap = false) {
   placeRacer(racer, pose)
-  resetProgress(racer.progress, racer.me.s)
+  resetProgress(racer.progress, racer.me.s, midLap)
   racer.finished = false
   racer.finishTime = null
   racer.respawns = 0
@@ -403,7 +404,7 @@ function planTraffic(racer, others, lineLat) {
   return { w: bestW, lat: bestLat, speedCap, blockedAhead, lo, hi }
 }
 
-function nearestFree(racer, others, s) {
+function nearestFree(others, s) {
   for (let back = 0; back < 8; back++) {
     const at = s - back * 9
     let free = true
@@ -415,11 +416,17 @@ function nearestFree(racer, others, s) {
   return s - 72
 }
 
-export function respawnRacer(racer, others, reason) {
-  const at = nearestFree(racer, others, racer.me.s - 4)
+// On the racing line at s, or further back if another truck is there.
+export function freePose(others, s) {
+  const at = nearestFree(others, s)
   const p = trackPoint(at, sample(line, at))
-  placeRacer(racer, { x: p.x, y: terrainHeight(p.x, p.z) + 0.05, z: p.z, yaw: p.yaw })
-  lowerPace(racer, at + 30, 60, 0.9)
+  return { x: p.x, y: terrainHeight(p.x, p.z) + 0.05, z: p.z, yaw: p.yaw, s: at }
+}
+
+export function respawnRacer(racer, others, reason) {
+  const pose = freePose(others, racer.me.s - 4)
+  placeRacer(racer, pose)
+  lowerPace(racer, pose.s + 30, 60, 0.9)
   racer.respawns++
   racer.note = reason
 }

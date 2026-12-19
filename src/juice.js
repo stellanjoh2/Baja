@@ -3,6 +3,7 @@ import { float, instancedDynamicBufferAttribute, mix, mx_noise_float, smoothstep
 import { GATES, groundColorAt, onPavement, terrainHeight, WATER_LEVEL } from './track.js'
 import { outputFor } from './slowmoAudio.js'
 import { aoVeil } from './aoMarks.js'
+import { createGravelSpray } from './gravelSpray.js'
 
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
 const POOL = 3000
@@ -11,7 +12,8 @@ const WIND_URL = '/sounds/desert-wind.opus'
 const NITRO_URL = '/sounds/nitro.opus'
 const START_URL = '/sounds/v8-engine-start.opus'
 const MUSIC_URL = '/sounds/soundtrack.opus'
-const LAND_URL = '/sounds/landing.opus'
+// Trimmed so the hit is at the very start of the file.
+const LAND_URL = '/sounds/wheel-landing.wav'
 const BUMP_URLS = ['/sounds/car-bump-1.opus', '/sounds/car-bump-2.opus']
 const ENGINE_URL = '/sounds/engine-run.opus'
 const GRAVEL_URL = '/sounds/gravel.opus'
@@ -39,7 +41,9 @@ const START_HOLD = 10
 const START_FADE = 3
 // Loud parts of the song land about 6 dB under one car on the gas.
 const MUSIC_LEVEL = 0.42 * 10 ** (9 / 20)
-const LAND_LEVEL = 1.74
+// Per axle. Front and rear each play their own hit, the rear a little deeper.
+const LAND_LEVEL = 1.5
+const LAND_REAR_RATE = 0.88
 const BUMP_LEVEL = 1.9
 // Bumps between two rivals: full volume nearby, silent past HEAR.
 const BUMP_NEAR = 12
@@ -104,6 +108,7 @@ export function createJuice(scene) {
   dust.frustumCulled = false
   dust.renderOrder = 2
   scene.add(dust)
+  const gravel = createGravelSpray(scene)
 
   // The sprites are unlit, so ground albedo is scaled by the light flat sunlit ground receives (setLight).
   const light = [0.77, 0.48, 0.24]
@@ -408,7 +413,9 @@ export function createJuice(scene) {
     if (step > 0) {
       if (sample.impact > 2.5) landingBurst(sample)
       tireDust(step, sample, emit)
+      gravel.spray(step, sample, sample.nitro)
     }
+    gravel.update(step)
 
     alive = 0
     for (let i = 0; i < POOL; i++) {
@@ -582,15 +589,19 @@ export function createJuice(scene) {
     }
   }
 
-  function landing(impact) {
-    if (!landSample.buffer) {
-      thump(impact)
-      return
-    }
-    if (muted) return
-    const hard = clamp((impact - 2.5) / 12, 0, 1)
-    // Big drops play a little lower so they sound heavier.
-    playSample(landSample.buffer, LAND_LEVEL * (0.25 + 0.75 * hard), (1.12 - hard * 0.22) * rand(0.96, 1.04))
+  // One axle touching down after a jump. impact: how fast it was dropping, in m/s.
+  function landing(impact, rear) {
+    if (!nodes || muted || !ctx) return
+    try {
+      if (!landSample.buffer) {
+        thump(impact)
+        return
+      }
+      const hard = clamp((impact - 1.5) / 11, 0, 1)
+      // Big drops play a little lower so they sound heavier.
+      const rate = (1.06 - hard * 0.12) * (rear ? LAND_REAR_RATE : 1) * rand(0.98, 1.02)
+      playSample(landSample.buffer, LAND_LEVEL * (0.2 + 0.8 * hard), rate)
+    } catch (err) {}
   }
 
   // strength: closing speed in m/s. Position is only used when the player is not involved.
@@ -1268,7 +1279,6 @@ export function createJuice(scene) {
         musicGain.gain.setTargetAtTime(music, now, 0.25)
       }
       nodes.master.gain.setTargetAtTime(muted ? 0 : 0.2, now, 0.02)
-      if (sample.impact > 2.5) landing(sample.impact)
     } catch (err) {}
   }
 
@@ -1317,6 +1327,7 @@ export function createJuice(scene) {
     resume,
     beep,
     bump,
+    landing,
     crackle,
     engineStart,
     startLine,
@@ -1409,6 +1420,7 @@ export function createJuice(scene) {
       if (step <= 0) return
       if (sample.impact > 2.5) landingBurst(sample)
       tireDust(step, sample, emitState)
+      gravel.spray(step, sample, sample.nitro, 0.5)
     },
     setMuted,
     setMusicOn,
@@ -1419,6 +1431,7 @@ export function createJuice(scene) {
       light[0] = rgb[0]
       light[1] = rgb[1]
       light[2] = rgb[2]
+      gravel.setLight(rgb)
     },
     count,
   }
