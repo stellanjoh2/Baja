@@ -1,4 +1,5 @@
-// Dev views over the picture: wireframe (F4) and the frame and triangle counter (F).
+// Views over the picture: wireframe (F4, dev) and the frame and triangle counter (F, Show FPS in the
+// settings, or ?fps in the address, so a phone can show it too).
 import * as THREE from 'three/webgpu'
 import { actions } from './input.js'
 
@@ -54,10 +55,17 @@ export function createDebugView({ renderer, scene, getCamera, onWireframe }) {
     if (!statsOn && !wireframeOn) return
     const { tris, meshes } = countWorldPolys(scene)
     const draw = renderer.info.render.drawCalls
-    wireHud.textContent = `${wireframeOn ? 'WIREFRAME  F4\n' : ''}${statsRate}\n${tris.toLocaleString()} tris · ${meshes} meshes\n${draw} draw calls`
+    const gl = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2'
+    const { width, height } = renderer.domElement
+    wireHud.textContent = `${wireframeOn ? 'WIREFRAME  F4\n' : ''}${statsRate}\n${gl} · ${width}×${height} px\n${tris.toLocaleString()} tris · ${meshes} meshes · ${draw} draws`
   }
   actions.toggleStats = () => {
     statsOn = !statsOn
+    resetStats()
+  }
+  function setStats(on) {
+    if (statsOn === !!on) return
+    statsOn = !!on
     resetStats()
   }
   actions.toggleWireframe = () => {
@@ -78,6 +86,7 @@ export function createDebugView({ renderer, scene, getCamera, onWireframe }) {
 
   return {
     refreshStats,
+    setStats,
     get wireframe() {
       return wireframeOn
     },

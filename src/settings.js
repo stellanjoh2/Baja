@@ -2,7 +2,9 @@
 // The settings screen in hud.js is built from SECTIONS, so a setting added here shows up there by itself.
 // What each one does is wired in src/game/applySettings.js. See docs/ui-guide.md, Settings.
 
-const STORAGE_KEY = 'bounce-club-settings-v1'
+const STORAGE_KEY = 'bounce-club-settings-v2'
+// v1 saved Show HUD off, the old default, for everyone who opened the settings. v2 takes v1 without it.
+const OLD_KEY = 'bounce-club-settings-v1'
 
 // type: 'toggle' (on/off), 'slider' (min, max, step, unit) or 'choice' (options: [value, label]).
 // Sliders in % are stored as 0..100. needs: a toggle that has to be on for this one to matter (shown dimmed).
@@ -18,6 +20,8 @@ export const SECTIONS = [
         options: [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] },
       { key: 'brightness', label: 'Brightness', type: 'slider', min: 50, max: 150, step: 5, unit: '%', default: 100 },
       { key: 'colour', label: 'Colour', type: 'slider', min: 0, max: 150, step: 5, unit: '%', default: 100 },
+      { key: 'showFps', label: 'Show FPS', type: 'toggle', default: false,
+        hint: 'Frame rate, renderer and resolution. Also ?fps in the address' },
     ],
   },
   {
@@ -56,10 +60,11 @@ export const SECTIONS = [
     id: 'hud',
     label: 'HUD',
     items: [
-      // Off by default, as the game has always started: H shows it, and the choice is kept.
-      { key: 'hud', label: 'Show HUD', type: 'toggle', default: false, hint: 'Also H while racing' },
+      { key: 'hud', label: 'Show HUD', type: 'toggle', default: true, hint: 'Also H while racing' },
       { key: 'uiMotion', label: 'Interface animations', type: 'toggle', default: true,
         hint: 'Screen wipes, pop-ins and count-ups' },
+      { key: 'touchControls', label: 'Touch controls', type: 'choice', default: 'auto',
+        options: [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], hint: 'Auto shows them on touch screens' },
       { key: 'hudScale', label: 'HUD size', type: 'slider', min: 70, max: 150, step: 5, unit: '%', default: 100 },
       { key: 'units', label: 'Speed in', type: 'choice', default: 'kmh', options: [['kmh', 'km/h'], ['mph', 'mph']] },
       { key: 'hudPosition', label: 'Position', type: 'toggle', default: true },
@@ -71,7 +76,7 @@ export const SECTIONS = [
       { key: 'hudNitro', label: 'Nitro bar', type: 'toggle', default: true },
       { key: 'hudLights', label: 'Start lights', type: 'toggle', default: true },
       { key: 'hudCallouts', label: 'Callouts', type: 'toggle', default: true },
-      { key: 'hudStatus', label: 'Status line', type: 'toggle', default: true, hint: 'Controller and camera info' },
+      { key: 'hudStatus', label: 'Status line', type: 'toggle', default: true, hint: 'Messages such as a reset' },
     ],
   },
   {
@@ -101,7 +106,11 @@ function valid(item, value) {
 function load() {
   const out = { ...DEFAULTS }
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')
+    let saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')
+    if (!saved) {
+      saved = JSON.parse(localStorage.getItem(OLD_KEY) ?? 'null')
+      if (saved) delete saved.hud
+    }
     if (saved) for (const [key, value] of Object.entries(saved)) if (ITEMS[key] && valid(ITEMS[key], value)) out[key] = value
   } catch {}
   return out

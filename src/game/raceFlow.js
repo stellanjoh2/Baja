@@ -5,7 +5,7 @@ import { PLAYER_SLOT } from '../rivals.js'
 import { CENTERLINE, gridPose, nearestOnTrack, START_POINTS } from '../track.js'
 import { settings } from '../settings.js'
 import { startCam } from './applySettings.js'
-import { actions } from './input.js'
+import { actions, cycleCamera } from './input.js'
 import { game, REPLAY_CAMS, REPLAY_LABELS, setPaused } from './state.js'
 
 const MAP_LINE = [...CENTERLINE, CENTERLINE[0]]
@@ -104,6 +104,10 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   }
   actions.skipRaceIntro = () => skipIntro(race)
   game.hud.setMenuVisible(true)
+  // Touch buttons: pause, the next camera, and GAS skips the intro flight as W does.
+  game.hud.touch.on('pause', () => setPaused(true))
+  game.hud.touch.on('camera', cycleCamera)
+  game.hud.touch.on('gas', () => actions.skipRaceIntro?.())
 
   function updateReadout({ hudFree, replayLive }) {
     const pad = car.input.padName ? `Controller: ${car.input.padName}` : 'No controller — click the page, then press a button'
@@ -119,7 +123,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     const lookHint = document.pointerLockElement ? '' : ' · click to look around'
     const placeHint = import.meta.env.DEV ? ' · M move' : ''
     const note = performance.now() < car.resetNoteUntil ? `\n${car.resetNote}` : ''
-    if (!hudFree) game.hud.setStatus(`${pad}\n${air} · ${view} · ${backend}${lookHint}${placeHint}${note}`)
+    // Players see only messages meant for them (a reset); the full readout is for developers.
+    if (!hudFree) game.hud.setStatus(import.meta.env.DEV ? `${pad}\n${air} · ${view} · ${backend}${lookHint}${placeHint}${note}` : note.trim())
     const startLabel = countdownLabel(race)
     if (startLabel !== lastStartLabel) {
       if (startLabel) juice.beep(startLabel === 'GO')

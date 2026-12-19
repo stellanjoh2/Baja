@@ -159,11 +159,14 @@
       /* Slow-motion crash cam: the HUD steps aside. */
       .crash-cam .hud { opacity: 0; }
 
+      /* Top centre, clear of the race readout's corners. */
       .wire-hud {
         display: none;
         position: fixed;
-        left: 16px;
-        top: 16px;
+        left: 50%;
+        top: 8px;
+        transform: translateX(-50%);
+        text-align: center;
         z-index: 30;
         padding: 10px 12px;
         background: rgba(10, 10, 10, 0.72);

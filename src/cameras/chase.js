@@ -112,7 +112,8 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
       if (event.button !== 0) return
       draggingLook = true
       canvas.setPointerCapture(event.pointerId)
-      if (document.pointerLockElement !== canvas) canvas.requestPointerLock()
+      // A finger drags to look around; only a mouse is captured (phones have no pointer lock).
+      if (event.pointerType === 'mouse' && document.pointerLockElement !== canvas) canvas.requestPointerLock()
     })
     window.addEventListener('pointerup', () => { draggingLook = false })
     window.addEventListener('pointermove', (event) => {

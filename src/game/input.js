@@ -3,6 +3,18 @@ import { clamp } from '../track/math.js'
 import { game, PLAY_CAMS, REPLAY_CAMS, setPaused } from './state.js'
 
 export const keys = new Set()
+
+// C, the gamepad's View button and the touch camera button: the next driving camera, or in auto-race the next
+// broadcast camera.
+export function cycleCamera() {
+  if (game.autoRace) {
+    game.replayCam = (game.replayCam + 1) % REPLAY_CAMS.length
+    game.replayCamT = 0
+  } else {
+    game.playCam = (game.playCam + 1) % PLAY_CAMS.length
+    if (PLAY_CAMS[game.playCam] === 'high' || PLAY_CAMS[game.playCam] === 'close') game.cameraSnap = true
+  }
+}
 let tunerToggledAt = -Infinity
 let unlockPausedAt = -Infinity
 
@@ -45,15 +57,7 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyH' && !event.repeat) game.hud?.toggle()
   // Leave the browser's own find shortcut alone.
   if (event.code === 'KeyF' && !event.repeat && !event.metaKey && !event.ctrlKey) actions.toggleStats?.()
-  if (event.code === 'KeyC' && !event.repeat) {
-    if (game.autoRace) {
-      game.replayCam = (game.replayCam + 1) % REPLAY_CAMS.length
-      game.replayCamT = 0
-    } else {
-      game.playCam = (game.playCam + 1) % PLAY_CAMS.length
-      if (PLAY_CAMS[game.playCam] === 'high' || PLAY_CAMS[game.playCam] === 'close') game.cameraSnap = true
-    }
-  }
+  if (event.code === 'KeyC' && !event.repeat) cycleCamera()
   if (event.code === 'KeyP') tunerToggledAt = performance.now()
   if (event.code === 'F3') {
     event.preventDefault()
@@ -99,6 +103,121 @@ document.addEventListener('pointerlockchange', () => {
   unlockPausedAt = performance.now()
 })
 window.addEventListener('keyup', (event) => keys.delete(event.code))
+
+// ---------- Gamepad outside the driving ----------
+// Start pauses and resumes, View changes camera. On a menu, card or the settings, the d-pad or left stick moves
+// between buttons, A presses, B goes back, and the bumpers change settings tabs. Driving itself is in readInput.
+const PAD = { a: 0, b: 1, lb: 4, rb: 5, view: 8, start: 9, up: 12, down: 13, left: 14, right: 15 }
+const held = new Set()
+let repeatAt = 0
+let lastDir = ''
+
+// The layer on top, if one is up: its root element.
+function topLayer() {
+  return document.querySelector('.settings.on:not(.is-leaving)')
+    ?? document.querySelector('.pause.on:not(.is-leaving)')
+    ?? document.querySelector('.finish.on:not(.is-leaving)')
+    ?? document.querySelector('.menu:not(.is-hidden):not(.is-leaving)')
+}
+// Up and down skip the tabs that aren't chosen: left and right change tab.
+function choices(layer) {
+  return [...layer.querySelectorAll('button, input[type=range]')].filter((el) => el.offsetParent !== null && !el.disabled
+    && !el.matches('.settings-tab:not([aria-selected="true"])'))
+}
+function moveFocus(layer, step) {
+  const list = choices(layer)
+  if (!list.length) return
+  const at = list.indexOf(document.activeElement)
+  const next = at < 0 ? list[0] : list[(at + step + list.length) % list.length]
+  next.focus({ preventScroll: true })
+  next.scrollIntoView({ block: 'nearest' })
+  document.documentElement.classList.add('pad-nav')
+}
+function nudge(layer, dir) {
+  const el = document.activeElement
+  if (layer.contains(el) && el.matches('input[type=range]')) {
+    if (dir > 0) el.stepUp()
+    else el.stepDown()
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    return
+  }
+  if (layer.contains(el) && el.matches('.settings-tab')) {
+    const tabs = [...layer.querySelectorAll('.settings-tab')]
+    const tab = tabs[(tabs.indexOf(el) + dir + tabs.length) % tabs.length]
+    tab.click()
+    tab.focus({ preventScroll: true })
+    return
+  }
+  moveFocus(layer, dir)
+}
+function switchTab(layer, dir) {
+  const tabs = [...layer.querySelectorAll('.settings-tab')]
+  if (!tabs.length) return
+  const at = tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true')
+  tabs[(at + dir + tabs.length) % tabs.length].click()
+}
+
+function pollPad(now) {
+  requestAnimationFrame(pollPad)
+  let pad = null
+  for (const candidate of navigator.getGamepads?.() ?? []) if (candidate) pad = candidate
+  if (!pad || !game.hud) return
+  const pressed = (i) => !!pad.buttons[i]?.pressed
+  const tapped = (i) => {
+    const on = pressed(i)
+    const was = held.has(i)
+    if (on) held.add(i)
+    else held.delete(i)
+    return on && !was
+  }
+  const ax = pad.axes[0] ?? 0
+  const ay = pad.axes[1] ?? 0
+  const dir = pressed(PAD.up) || ay < -0.6 ? 'up' : pressed(PAD.down) || ay > 0.6 ? 'down'
+    : pressed(PAD.left) || ax < -0.6 ? 'left' : pressed(PAD.right) || ax > 0.6 ? 'right' : ''
+  // A direction fires once, then repeats while held.
+  let step = ''
+  if (dir && (dir !== lastDir || now >= repeatAt)) {
+    step = dir
+    repeatAt = now + (dir !== lastDir ? 380 : 110)
+  }
+  lastDir = dir
+  const a = tapped(PAD.a)
+  const b = tapped(PAD.b)
+  const lb = tapped(PAD.lb)
+  const rb = tapped(PAD.rb)
+  const start = tapped(PAD.start)
+  const view = tapped(PAD.view)
+  if (game.photo?.on || game.placeMode) return
+
+  const layer = topLayer()
+  const inSettings = !!game.hud.settingsOpen?.()
+  if (start) {
+    if (inSettings) game.hud.closeSettings()
+    else setPaused(!game.paused)
+    return
+  }
+  if (!layer) {
+    if (view) cycleCamera()
+    return
+  }
+  if (step === 'up') moveFocus(layer, -1)
+  else if (step === 'down') moveFocus(layer, 1)
+  else if (step === 'left') nudge(layer, -1)
+  else if (step === 'right') nudge(layer, 1)
+  if (inSettings && (lb || rb)) switchTab(layer, rb ? 1 : -1)
+  if (a) {
+    const el = document.activeElement
+    if (layer.contains(el) && !el.matches('input[type=range]')) el.click()
+    else moveFocus(layer, 0)
+  }
+  if (b) {
+    if (inSettings) game.hud.closeSettings()
+    else if (game.paused) setPaused(false)
+  }
+}
+requestAnimationFrame(pollPad)
+// The pad's focus ring goes away once the mouse is back.
+window.addEventListener('pointermove', () => document.documentElement.classList.remove('pad-nav'))
 window.addEventListener('blur', () => keys.clear())
 
 export function readInput() {
@@ -140,8 +259,18 @@ export function readInput() {
     if (pad.buttons[0]?.pressed || pad.buttons[5]?.pressed) nitro = true
   }
 
-  if (keys.has('KeyW')) pitch = -1
-  if (keys.has('KeyS')) pitch = 1
+  // Touch controls (touchControls.js). NITRO also drives, since one thumb can't hold both.
+  const touch = game.hud?.touch?.state
+  if (touch) {
+    if (touch.steer) steer = touch.steer
+    if (touch.gas || touch.nitro) throttle = 1
+    if (touch.brake) brake = 1
+    if (touch.drift) handbrake = true
+    if (touch.nitro) nitro = true
+  }
+
+  if (keys.has('KeyW') || touch?.gas || touch?.nitro) pitch = -1
+  if (keys.has('KeyS') || touch?.brake) pitch = 1
 
   return { steer: clamp(steer, -1, 1), throttle, brake, handbrake, nitro, pitch: clamp(pitch, -1, 1), reset, padName }
 }

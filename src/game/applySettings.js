@@ -38,7 +38,10 @@ export function startCam() {
   return Math.max(0, PLAY_CAMS.indexOf(settings.camera))
 }
 
-export function connectSettings({ sun, juice, refreshLook, fitView }) {
+// ?fps in the address shows the counter whatever the setting says.
+const FPS_IN_URL = new URLSearchParams(location.search).has('fps')
+
+export function connectSettings({ sun, juice, refreshLook, fitView, debug }) {
   function apply(key) {
     const all = key == null
     if (all || LOOK_KEYS.has(key)) refreshLook()
@@ -61,6 +64,7 @@ export function connectSettings({ sun, juice, refreshLook, fitView }) {
       // Only on a change: turning music on starts it, and that should not happen on every volume nudge.
       if (juice.isMusicOn() !== settings.music) juice.setMusicOn(settings.music)
     }
+    if (all || key === 'showFps') debug.setStats(settings.showFps || FPS_IN_URL)
     if (all || key === 'camera') {
       game.playCam = startCam()
       game.cameraSnap = true

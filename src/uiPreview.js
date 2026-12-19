@@ -73,10 +73,26 @@ const STATES = {
     racing()
     hud.transition(() => {})
   },
+  // Touch controls, forced on for the preview (the setting is left alone).
+  'Touch: racing': () => {
+    racing()
+    forceTouch(true)
+  },
+  'Touch: lights': () => {
+    racing({ phase: 'countdown', lights: { red: 2, go: false } })
+    forceTouch(true)
+  },
   'HUD off': () => {
     racing()
     hud.setOff(true)
   },
+}
+
+let touchForced = false
+function forceTouch(on) {
+  if (on) document.documentElement.classList.add('is-touch')
+  else if (touchForced) document.documentElement.classList.remove('is-touch')
+  touchForced = on
 }
 
 const bar = document.createElement('div')
@@ -92,6 +108,7 @@ const buttons = Object.keys(STATES).map((name) => {
 
 function show(name) {
   hud.closeSettings()
+  forceTouch(false)
   hud.setOff(false)
   STATES[name]()
   buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.textContent === name)))

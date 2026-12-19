@@ -130,7 +130,7 @@ async function main() {
   })
   tuner.addTab('PHOTOMODE', game.photo.page, game.photo.enter)
   // The player's settings, now that everything they reach is built. Applies the saved ones once.
-  connectSettings({ sun: sky.sun, juice, refreshLook: () => applyLook(tuner.settings), fitView })
+  connectSettings({ sun: sky.sun, juice, refreshLook: () => applyLook(tuner.settings), fitView, debug })
   actions.closePanel = tuner.close
   actions.stowPanel = tuner.toggleStowed
   chase.listen()
@@ -231,7 +231,6 @@ async function main() {
 
     flow.updateReadout({ hudFree, replayLive })
 
-    if (globalThis.__reflCam) { const c = globalThis.__reflCam; camera.position.set(...c.p); camera.up.set(0, 1, 0); camera.lookAt(...c.l); camera.fov = 50; camera.updateProjectionMatrix() } // TEMP-REFL-DEBUG
     props.lensFlare.update(dt)
     // Radial blur and the cool tint are the driving lens. Broadcast cuts, freecam, and the start shots stay clean.
     const playerCam = !game.placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2 && !crashView

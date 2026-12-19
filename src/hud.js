@@ -1,6 +1,7 @@
 import './hud.css'
 import { CREAM, YELLOW, css } from './palette.js'
 import { onSettings, resetSettings, SECTIONS, setSetting, settings } from './settings.js'
+import { createTouchControls } from './touchControls.js'
 import { uiSound } from './uiSound.js'
 
 const START_KEY = 'madcup-debug-start'
@@ -63,11 +64,14 @@ export function createHud(startNames = []) {
   menuSettingsBtn.type = 'button'
 
   // Index into startNames, or -1 for the start line. Kept through reloads of this tab.
+  // The picker is a developer tool: builds always start at the line.
   let startIndex = -1
-  try { startIndex = startNames.indexOf(sessionStorage.getItem(START_KEY)) } catch {}
-  add('div', 'starts-label', menu, 'Start from (debug)')
+  if (import.meta.env.DEV) try { startIndex = startNames.indexOf(sessionStorage.getItem(START_KEY)) } catch {}
+  const devStarts = import.meta.env.DEV ? startNames : []
+  if (devStarts.length) add('div', 'starts-label', menu, 'Start from (debug)')
   const starts = add('div', 'starts', menu)
-  const startBtns = ['Start line', ...startNames].map((name, i) => {
+  starts.hidden = !devStarts.length
+  const startBtns = ['Start line', ...devStarts].map((name, i) => {
     const btn = add('button', 'start-opt', starts, name)
     btn.type = 'button'
     btn.addEventListener('click', () => pickStart(i - 1))
@@ -76,7 +80,7 @@ export function createHud(startNames = []) {
   function pickStart(index) {
     startIndex = index
     startBtns.forEach((btn, i) => btn.setAttribute('aria-pressed', String(i - 1 === index)))
-    try { sessionStorage.setItem(START_KEY, startNames[index] ?? '') } catch {}
+    if (import.meta.env.DEV) try { sessionStorage.setItem(START_KEY, startNames[index] ?? '') } catch {}
   }
   pickStart(startIndex)
   stagger(menu)
@@ -211,6 +215,11 @@ export function createHud(startNames = []) {
   }
   fitUi()
   window.addEventListener('resize', fitUi)
+
+  // Touch controls: inside the HUD so they share its scale, shown by hud.css only while racing in touch mode.
+  const touch = createTouchControls(root)
+  const coarse = matchMedia('(pointer: coarse)')
+  coarse.addEventListener?.('change', () => applyHudSettings())
 
   const status = add('div', 'status', root)
   const calloutEl = add('div', 'callout', root)
@@ -426,6 +435,9 @@ export function createHud(startNames = []) {
   let lastKmh = 0
   function applyHudSettings() {
     document.documentElement.classList.toggle('ui-calm', !settings.uiMotion)
+    const touchOn = settings.touchControls === 'on' || (settings.touchControls === 'auto' && coarse.matches)
+    document.documentElement.classList.toggle('is-touch', touchOn)
+    if (!touchOn) touch.release()
     root.classList.toggle('is-off', !settings.hud)
     for (const [key, cls] of Object.entries(PARTS)) root.classList.toggle(cls, !settings[key])
     document.documentElement.style.setProperty('--hud-size', String(settings.hudScale / 100))
@@ -516,8 +528,12 @@ export function createHud(startNames = []) {
   const last = { place: '', lap: '', best: '', live: false, full: true }
   let pauseShown = false
 
+  root.classList.add('in-menu')
+
   return {
     transition,
+    // The touch controls' state (read by game/input.js) and their buttons' handlers.
+    touch,
     startIndex() {
       return startIndex
     },
@@ -549,6 +565,8 @@ export function createHud(startNames = []) {
     },
     setMenuVisible(visible) {
       dock.classList.toggle('is-hidden', !!visible)
+      root.classList.toggle('in-menu', !!visible)
+      if (visible) touch.release()
       clearTimeout(menu.leaveTimer)
       if (visible) {
         if (!menu.classList.contains('is-hidden') && !menu.classList.contains('is-leaving')) return
@@ -590,13 +608,17 @@ export function createHud(startNames = []) {
       finishSub.textContent = sub ?? ''
       const changed = title !== finishTarget
       finishTarget = title
-      if (!was) startFinish()
+      if (!was) {
+        touch.release()
+        startFinish()
+      }
       else if (changed && !countRaf) finishTitle.textContent = title
     },
     setPaused(visible) {
       visible = !!visible
       if (visible !== pauseShown) (visible ? uiSound.open : uiSound.close)()
       pauseShown = visible
+      if (visible) touch.release()
       layer(pause, visible, 200)
     },
     // Always in km/h; shown in the unit the settings ask for.

@@ -148,6 +148,7 @@
 .menu .btn + .btn { margin-top: 14px; }
 .starts-label { margin: 28px 0 10px; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(246, 236, 210, 0.75); }
 .starts { display: flex; flex-wrap: wrap; gap: 8px; }
+.starts[hidden] { display: none; }
 .start-opt {
   appearance: none;
   border: 3px solid var(--ink);
@@ -869,6 +870,105 @@
   .pause.on { backdrop-filter: none; }
   .finish-ribbon { height: 70px; margin-top: -35px; background-size: 24px 24px; }
 }
+
+/* ---------- Touch ----------
+   Touch controls (touchControls.js), shown while racing when html has .is-touch (Touch controls in the
+   settings: On, or Auto on a touch screen). Steering stick under the left thumb, GAS, BRAKE, NITRO and DRIFT
+   under the right, PAUSE and CAMERA at the top centre. The HUD moves out of their way: the minimap to the top
+   left under the place, speed and nitro to the bottom centre. */
+/* Thumbs don't shrink with the screen: the controls never go below their real size (the HUD's zoom of 0.8 on
+   a tablet is undone; above 1 they grow with it). */
+.touch { zoom: calc(max(1, var(--ui, 1)) / var(--ui, 1)); }
+.touch { position: absolute; inset: 0; z-index: 3; display: none; touch-action: none; -webkit-user-select: none; user-select: none; }
+html.is-touch .hud:not(.in-menu):not(.is-finished) .touch { display: block; }
+.touch .stick-zone, .touch .tbtn, .touch .touch-top, .touch .touch-top * { pointer-events: auto; }
+.stick-zone { position: absolute; left: 0; top: 28%; bottom: 0; width: 42%; touch-action: none; }
+/* Resting spot bottom left; a thumb puts it where it lands. */
+.stick {
+  position: absolute;
+  left: calc(var(--edge-x) + 70px);
+  top: calc(100% - var(--edge-y) - 70px);
+  width: 140px;
+  height: 140px;
+  margin: -70px 0 0 -70px;
+  box-sizing: border-box;
+  border: 4px solid rgba(20, 18, 16, 0.75);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(20, 18, 16, 0.15) 40%, rgba(20, 18, 16, 0.4) 100%);
+  opacity: 0.75;
+  transition: opacity 0.15s;
+}
+.stick.is-held { opacity: 1; }
+/* The two arrows either side. */
+.stick::before, .stick::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  margin-top: -9px;
+  border: 9px solid transparent;
+}
+.stick::before { left: 6px; border-right: 12px solid var(--cream); border-left-width: 0; }
+.stick::after { right: 6px; border-left: 12px solid var(--cream); border-right-width: 0; }
+.stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 62px;
+  height: 62px;
+  margin: -31px 0 0 -31px;
+  box-sizing: border-box;
+  border: 4px solid var(--ink);
+  border-radius: 50%;
+  background: var(--gloss-cream);
+  box-shadow: 0 4px 0 var(--ink);
+}
+.tbtn, .tbtn-sm {
+  -webkit-tap-highlight-color: transparent;
+  appearance: none;
+  box-sizing: border-box;
+  border: 4px solid var(--ink);
+  border-radius: 50%;
+  padding: 0;
+  font: var(--bubble);
+  letter-spacing: 0.06em;
+  box-shadow: 0 5px 0 var(--ink), 0 8px 16px rgba(0, 0, 0, 0.3);
+  touch-action: none;
+  transition: transform 0.06s, box-shadow 0.06s, filter 0.06s;
+}
+.tbtn { position: absolute; display: grid; place-items: center; opacity: 0.92; }
+.tbtn.is-down, .tbtn-sm:active { transform: translateY(4px) scale(0.94); box-shadow: 0 1px 0 var(--ink); filter: brightness(1.15); }
+.t-gas { right: var(--edge-x); bottom: var(--edge-y); width: 108px; height: 108px; background: var(--gloss); color: var(--ink); font-size: 22px; }
+.t-brake { right: calc(var(--edge-x) + 122px); bottom: var(--edge-y); width: 80px; height: 80px; background: var(--gloss-dark); color: var(--cream); font-size: 14px; }
+.t-nitro { right: calc(var(--edge-x) + 14px); bottom: calc(var(--edge-y) + 124px); width: 80px; height: 80px; background: linear-gradient(to bottom, #ffd08a, #f39a2c 55%, #d9560b); color: var(--ink); font-size: 14px; }
+.t-drift { right: calc(var(--edge-x) + 112px); bottom: calc(var(--edge-y) + 100px); width: 70px; height: 70px; background: var(--gloss-dark); color: var(--cream); font-size: 13px; }
+.touch-top { position: absolute; top: var(--edge-y); left: 50%; display: flex; gap: 10px; transform: translateX(-50%); }
+.tbtn-sm { width: 52px; height: 52px; background: var(--gloss-dark); color: var(--cream); font-size: 13px; }
+.t-pause { font-size: 18px; letter-spacing: -0.05em; }
+/* The HUD around the controls. */
+html.is-touch .dock { top: var(--edge-y); }
+html.is-touch .dock-left { position: absolute; left: 0; top: 124px; }
+html.is-touch .gauges { position: absolute; left: 50%; bottom: 0; align-items: center; transform: translateX(-50%); }
+html.is-touch .dock:not(.is-hidden) .gauges { animation-name: from-below; }
+@keyframes from-below { from { transform: translate(-50%, 120px); opacity: 0; } }
+html.is-touch .status { bottom: calc(var(--edge-y) + 130px); }
+html.is-touch .countdown { padding-top: 140px; }
+html.is-touch .pause-hint, html.is-touch .settings-hint { display: none; }
+html.is-touch .wire-hud { top: 76px; }
+@media (max-height: 500px) {
+  html.is-touch .dock-left { top: 82px; }
+  html.is-touch .status { bottom: calc(var(--edge-y) + 84px); }
+  html.is-touch .countdown { padding-top: 76px; }
+  html.is-touch .wire-hud { top: 66px; }
+  .stick { width: 120px; height: 120px; margin: -60px 0 0 -60px; left: calc(var(--edge-x) + 60px); top: calc(100% - var(--edge-y) - 60px); }
+  .t-gas { width: 92px; height: 92px; font-size: 19px; }
+  .t-brake { right: calc(var(--edge-x) + 104px); width: 70px; height: 70px; }
+  .t-nitro { right: calc(var(--edge-x) + 10px); bottom: calc(var(--edge-y) + 104px); width: 70px; height: 70px; }
+  .t-drift { right: calc(var(--edge-x) + 96px); bottom: calc(var(--edge-y) + 84px); width: 62px; height: 62px; }
+  .tbtn-sm { width: 46px; height: 46px; }
+}
+
+/* Gamepad on a menu or card: the chosen control gets a ring (game/input.js adds .pad-nav). */
+html.pad-nav :is(.hud, .pause, .settings) :is(button, input):focus { outline: 4px solid var(--cream); outline-offset: 4px; }
 
 /* Interface animations off, or reduced motion asked for: everything appears and goes at once. */
 .ui-calm :is(.hud, .pause, .settings, .wipe), .ui-calm :is(.hud, .pause, .settings, .wipe) *,
