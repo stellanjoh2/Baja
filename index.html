@@ -38,14 +38,87 @@
         letter-spacing: 0.04em;
         font-variant-numeric: tabular-nums;
       }
-      /* The logo sits above the loading text. A pseudo-element, since loading.js rewrites the text. */
+      /* The logo in the bottom-left corner. A pseudo-element, so loading.js never touches it. */
       #loading::before {
         content: '';
         width: clamp(220px, 32vw, 520px);
         aspect-ratio: 960 / 488;
-        margin: 0 0 10px -6px;
+        margin-left: -6px;
         background: url('/textures/logo.webp') left bottom / contain no-repeat;
       }
+      #loading.is-done { opacity: 0; transition: opacity 0.35s ease-out; }
+      /* Loading bar in the bottom-right corner, drawn like the logo: a fat black outline, glossy
+         yellow running down to an orange underside, a cream checker. */
+      .load {
+        position: absolute;
+        right: 36px;
+        bottom: 32px;
+        width: clamp(220px, 30vw, 460px);
+      }
+      .load-label {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        margin: 0 6px 8px;
+        font: italic 900 clamp(14px, 1.5vw, 20px) / 1 ui-sans-serif, system-ui, sans-serif;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #f6ecd2;
+        -webkit-text-stroke: 5px #141210;
+        paint-order: stroke fill;
+        text-shadow: 0 3px 0 #141210;
+      }
+      .load-pct { color: #ffd21f; font-size: 1.3em; }
+      .load-bar {
+        position: relative;
+        height: clamp(22px, 2.4vw, 32px);
+        border: 5px solid #141210;
+        border-radius: 999px;
+        overflow: hidden;
+        /* A faint chequer in the empty part, the finish still to come. */
+        background:
+          repeating-conic-gradient(#3a322b 0 25%, #2c2621 0 50%) 0 0 / 14px 14px;
+        box-shadow: 0 4px 0 #141210, 0 8px 18px rgba(0, 0, 0, 0.45), inset 0 3px 6px rgba(0, 0, 0, 0.5);
+      }
+      .load-fill {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        background: linear-gradient(to bottom, #fff27a 0%, #ffd21f 30%, #f6b40c 62%, #ee8a0e 80%, #d9560b 100%);
+        box-shadow: inset 0 -3px 0 rgba(150, 50, 0, 0.35);
+        /* Slides in from the left; transform keeps it smooth while the page is busy building. */
+        transform: translateX(-100%);
+        transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      /* The gloss streak along the top. */
+      .load-fill::before {
+        content: '';
+        position: absolute;
+        left: 10px;
+        right: 12px;
+        top: 14%;
+        height: 26%;
+        border-radius: 999px;
+        background: linear-gradient(to bottom, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.25));
+      }
+      /* Cream chequer riding on the leading edge, as on the logo. */
+      .load-fill::after {
+        content: '';
+        position: absolute;
+        right: 9px;
+        top: 50%;
+        width: 18px;
+        height: 12px;
+        transform: translateY(-50%) skewX(-14deg);
+        background: repeating-conic-gradient(#f6ecd2 0 25%, transparent 0 50%) 0 0 / 12px 12px;
+        border-radius: 2px;
+      }
+      #loading.is-error { align-items: stretch; overflow: auto; }
+      #loading.is-error .load { position: static; width: auto; }
+      #loading.is-error .load-label { display: block; white-space: pre-wrap; font: 600 13px/1.4 ui-monospace, monospace;
+        -webkit-text-stroke: 0; text-shadow: none; text-transform: none; }
+      #loading.is-error .load-bar, #loading.is-error .load-pct { display: none; }
       .hud.is-off .dock,
       .hud.is-off .race,
       .hud.is-off .callout,
@@ -627,7 +700,12 @@
     </style>
   </head>
   <body>
-    <div id="loading">Loading…</div>
+    <div id="loading">
+      <div class="load">
+        <div class="load-label"><span class="load-stage">Loading</span><span class="load-pct">0%</span></div>
+        <div class="load-bar"><div class="load-fill"></div></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
