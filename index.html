@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>BOUNCE CLUB™</title>
     <link rel="preload" as="image" href="/textures/loading.jpg" fetchpriority="high" />
+    <link rel="preload" as="image" href="/textures/logo.webp" fetchpriority="high" />
     <style>
       /* Same values as src/palette.js. */
       :root { --yellow: #f2ba16; --magenta: #e21678; }
@@ -24,7 +25,9 @@
         z-index: 30;
         box-sizing: border-box;
         display: flex;
-        align-items: flex-end;
+        flex-direction: column;
+        justify-content: flex-end;
+        align-items: flex-start;
         padding: 32px 36px;
         /* The shade under the text keeps it readable on the sand. */
         background:
@@ -34,6 +37,14 @@
         font: 700 18px/1.4 ui-sans-serif, system-ui;
         letter-spacing: 0.04em;
         font-variant-numeric: tabular-nums;
+      }
+      /* The logo sits above the loading text. A pseudo-element, since loading.js rewrites the text. */
+      #loading::before {
+        content: '';
+        width: clamp(220px, 32vw, 520px);
+        aspect-ratio: 960 / 488;
+        margin: 0 0 10px -6px;
+        background: url('/textures/logo.webp') left bottom / contain no-repeat;
       }
       .hud.is-off .dock,
       .hud.is-off .race,
