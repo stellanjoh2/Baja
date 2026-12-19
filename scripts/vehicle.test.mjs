@@ -261,6 +261,34 @@ await scenario('boost in a turn keeps turning', () => 0, (t) => input({
   expect(s.minUp > 0.9, `up ${s.minUp}`)
 }, 5.2)
 
+// A tap starts the drift and throttle carries it. It used to either die at once or spin to a stop.
+for (const [name, side, held, bumps] of [
+  ['tap drift right', 1, 0.15, 0], ['tap drift left', -1, 0.15, 0],
+  ['longer pull still drifts', 1, 0.4, 0], ['tap drift over bumps', -1, 0.15, 0.06],
+]) {
+  await scenario(name, (x, z) => bumps * Math.sin(z * 0.85 + x * 0.6), (t) => input({
+    throttle: 1,
+    steer: t > 2 ? side : 0,
+    handbrake: t > 2.1 && t < 2.1 + held,
+  }), (s) => {
+    const slide = s.samples.filter((sample) => sample.t > 3.1)
+    const angles = slide.map((sample) => sample.slip * side)
+    expect(Math.min(...angles) > 0.3, `slide closed to ${Math.min(...angles).toFixed(2)}`)
+    expect(Math.max(...angles) < 0.75, `slide opened to ${Math.max(...angles).toFixed(2)}`)
+    expect(s.end.speed > s.at(3.1).speed + 0.3, `speed ${s.at(3.1).speed.toFixed(1)} -> ${s.end.speed.toFixed(1)}`)
+    expect(s.minUp > 0.9, `up ${s.minUp}`)
+  }, 4.4)
+}
+
+await scenario('countersteer ends the drift straight', () => 0, (t) => input({
+  throttle: 1,
+  steer: t > 2 && t < 3 ? 1 : t >= 3 && t < 3.5 ? -1 : 0,
+  handbrake: t > 2.1 && t < 2.3,
+}), (s) => {
+  expect(Math.abs(s.end.slip) < 0.06, `slip ${s.end.slip}`)
+  expect(Math.abs(s.end.yawRate) < 0.15, `yaw rate ${s.end.yawRate}`)
+}, 4.8)
+
 await scenario('brake lamps then reverse', () => 0, (t) => input({
   throttle: t < 2 ? 1 : t >= 7 ? 1 : 0,
   brake: t >= 2.5 && t < 7 ? 1 : 0,

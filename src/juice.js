@@ -1,12 +1,18 @@
 import * as THREE from 'three/webgpu'
-import { float, instancedDynamicBufferAttribute, mix, mx_noise_float, smoothstep, uv, vec3 } from 'three/tsl'
+import { cameraViewMatrix, float, floor, instancedDynamicBufferAttribute, mix, mod, mx_noise_float, positionGeometry, smoothstep, texture, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { GATES, groundColorAt, onPavement, terrainHeight, WATER_LEVEL } from './track.js'
 import { outputFor } from './slowmoAudio.js'
 import { aoVeil } from './aoMarks.js'
 import { createGravelSpray } from './gravelSpray.js'
+import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from './puffs.js'
 
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
 const POOL = 2250
+// A puff ends once its fade is down to this share of full, instead of staying on at full size unseen.
+const FADE_END = 0.02
+// Puffs at the lens fade out; one alone can cover the screen. Distance over puff size.
+const LENS_GONE = 0.04
+const LENS_CLEAR = 0.25
 const WIND = { x: 0.7, z: 0.35 }
 const WIND_URL = '/sounds/desert-wind.opus'
 const NITRO_URL = '/sounds/nitro.opus'
@@ -99,18 +105,25 @@ export function createJuice(scene) {
   const tintAttr = new THREE.InstancedBufferAttribute(tints, 3)
 
   const material = aoVeil(new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false }))
-  material.positionNode = instancedDynamicBufferAttribute(offsetAttr)
-  material.scaleNode = instancedDynamicBufferAttribute(sizeAttr)
-  material.rotationNode = instancedDynamicBufferAttribute(spinAttr)
+  const offset = instancedDynamicBufferAttribute(offsetAttr)
+  const size = instancedDynamicBufferAttribute(sizeAttr)
   const shade = instancedDynamicBufferAttribute(shadeAttr)
-  const centered = uv().sub(0.5)
-  const radial = float(1).sub(smoothstep(float(0.1), float(0.5), centered.length()))
-  const lumps = mx_noise_float(vec3(centered.mul(4.5), shade.mul(37))).mul(0.5).add(0.5)
-  const puff = radial.mul(radial).mul(mix(float(0.45), float(1.1), lumps))
-  material.colorNode = instancedDynamicBufferAttribute(tintAttr).mul(mix(float(0.85), float(1.15), shade))
-  material.opacityNode = puff.mul(instancedDynamicBufferAttribute(alphaAttr)).clamp(0, 1)
+  const depth = cameraViewMatrix.mul(vec4(offset, 1)).z.negate()
+  const lens = smoothstep(float(LENS_GONE), float(LENS_CLEAR), depth.div(size.max(0.001)))
+  material.positionNode = offset
+  // Zero size once fully faded, so it draws no pixels at all.
+  material.scaleNode = size.mul(lens.greaterThan(0).select(float(1), float(0)))
+  material.rotationNode = instancedDynamicBufferAttribute(spinAttr)
+  // Everything but the texture read is per puff, so it runs per corner, not per pixel.
+  const shape = floor(shade.mul(PUFF_SHAPES)).min(PUFF_SHAPES - 1)
+  const tile = vec2(mod(shape, PUFF_ACROSS), floor(shape.div(PUFF_ACROSS)))
+  const puffUv = varying(positionGeometry.xy.div(PUFF_SPAN).add(0.5).add(tile).div(PUFF_ACROSS))
+  const puffAlpha = varying(instancedDynamicBufferAttribute(alphaAttr).mul(lens).mul(PUFF_GAIN))
+  material.colorNode = varying(instancedDynamicBufferAttribute(tintAttr).mul(mix(float(0.85), float(1.15), shade)))
+  material.opacityNode = texture(puffTexture(), puffUv).r.mul(puffAlpha).clamp(0, 1)
 
   const dust = new THREE.Sprite(material)
+  dust.geometry = puffGeometry()
   dust.count = POOL
   dust.frustumCulled = false
   dust.renderOrder = 2
@@ -459,7 +472,14 @@ export function createJuice(scene) {
 
       const age = 1 - m.life / m.max
       const fadeIn = clamp(age / 0.08, 0, 1)
-      const fadeOut = (1 - age) * (1 - age)
+      const fadeOut = ((1 - age) * (1 - age) - FADE_END) / (1 - FADE_END)
+      if (fadeOut <= 0) {
+        m.life = 0
+        offsets[p + 1] = -999
+        sizes[i] = 0
+        alphas[i] = 0
+        continue
+      }
       const grow = 1 - (1 - age) * (1 - age) * (1 - age)
       offsets[p] = m.x
       offsets[p + 1] = m.y + grow * m.size1 * 0.25

@@ -11,6 +11,7 @@ two KTX2 modes; the small one (ETC1S) visibly smears the normal maps.
 
 Models: the versions with their first textures are in originals/models/full_size_textures. A model
 in public/models without KTX2 inside is a new build, so it is copied there first.
+Run scripts/shrink_textures.py afterwards: it makes the 256 px versions the game ships with.
 Loose textures: the .ktx2 goes next to the .jpg, and the game loads the .ktx2 (src/loaders.js).
 """
 import io

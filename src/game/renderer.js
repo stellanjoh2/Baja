@@ -20,6 +20,11 @@ export async function createRenderer() {
   renderer.shadowMap.enabled = true
   document.body.prepend(renderer.domElement)
   await renderer.init()
+  // Dev only: ?tex=256 in the address tries the game with smaller textures (textureCap.js).
+  if (import.meta.env.DEV) {
+    const cap = Number(new URLSearchParams(location.search).get('tex'))
+    if (cap >= 4) (await import('./textureCap.js')).capTextures(renderer, cap)
+  }
   startTextures(renderer)
   const backend = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2'
 

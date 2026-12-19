@@ -23,7 +23,7 @@ const SIDE = 8.6
 function checkerMap() {
   const cols = 8
   const rows = 4
-  const cell = 64
+  const cell = 32
   const canvas = document.createElement('canvas')
   canvas.width = cols * cell
   canvas.height = rows * cell

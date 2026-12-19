@@ -119,7 +119,7 @@ function slopeNr(tex, flat, tile, weight) {
 // Half `slot` of the two-tile patch atlas. Repeat is done by hand, so the mip level
 // comes from the unwrapped coordinate; a half-texel inset keeps bilinear off the seam.
 function sampleAtlas(at, slot, dx = null, dy = null) {
-  const inset = 0.5 / 2048
+  const inset = 0.5 / 256 // the atlas is 256 px wide (scripts/shrink_textures.py)
   const u = fract(at.x).mul(0.5 - 2 * inset).add(slot * 0.5 + inset)
   const half = vec2(0.5, 1)
   const scaled = at.mul(half)

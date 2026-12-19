@@ -29,6 +29,8 @@ const runs = {
   'corner fast': [flat, 6, (t, v) => ({ throttle: v < 22 ? 1 : 0.3, steer: t > 3.5 ? 1 : 0 })],
   slalom: [flat, 8, (t, v) => ({ throttle: v < 18 ? 1 : 0, steer: t > 3 ? Math.sign(Math.sin((t - 3) * 4)) : 0 })],
   'brake in turn': [flat, 6, (t) => (t < 3 ? { throttle: 1 } : { steer: 1, brake: t > 3.6 ? 1 : 0 })],
+  'power drift': [flat, 6, (t) => (t < 3 ? { throttle: 1 } : { steer: 1, throttle: 1, handbrake: t > 3.1 && t < 3.3 })],
+  'drift on bumps': [(x, z) => 0.06 * Math.sin(z * 0.85 + x * 0.6), 6, (t) => (t < 3 ? { throttle: 1 } : { steer: 1, throttle: 1, handbrake: t > 3.1 && t < 3.3 })],
   handbrake: [flat, 6, (t) => (t < 3 ? { throttle: 1 } : { steer: 1, throttle: 0.6, handbrake: t < 3.8 })],
   'bumps flat out': [bumps, 7, () => ({ throttle: 1 })],
   'bumps full lock': [bumps, 9, (t, v) => ({ throttle: v < 6 ? 0.7 : 0, steer: t > 4 ? Math.sign(Math.sin(t * 2)) : 0 })],
