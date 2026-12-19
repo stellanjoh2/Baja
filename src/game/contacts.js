@@ -1,0 +1,101 @@
+// Truck bumps, objects hit and fences broken: the sound and the camera thump for each.
+import { forEachShellContact } from '../vehicle.js'
+import { clamp } from '../track/math.js'
+
+export function createContacts({ world, car, truckBodies, juice, chase }) {
+  const { body } = car
+  const kickCam = chase.kick
+  // Truck-on-truck bumps: velocities from before the step give the closing speed the contact removed.
+  const BUMP_REARM = 0.25
+  const preStepVel = truckBodies.map(() => ({ x: 0, y: 0, z: 0 }))
+  const lastBump = new Map()
+  const lastObjectBump = new Map()
+  let touchingPairs = new Set()
+  let touchingObjects = new Set()
+  let bumpClock = 0
+
+  function beforeStep() {
+    truckBodies.forEach((b, i) => {
+      const v = b.linvel()
+      preStepVel[i].x = v.x
+      preStepVel[i].y = v.y
+      preStepVel[i].z = v.z
+    })
+  }
+
+  function detectBumps(dt) {
+    bumpClock += dt
+    const touchingNow = new Set()
+    forEachShellContact(world, truckBodies, (i, j) => {
+      const key = i * truckBodies.length + j
+      touchingNow.add(key)
+      if (touchingPairs.has(key) || bumpClock - (lastBump.get(key) ?? -Infinity) < BUMP_REARM) return
+      const a = preStepVel[i]
+      const b = preStepVel[j]
+      const closing = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+      if (closing < 1) return
+      lastBump.set(key, bumpClock)
+      const pa = truckBodies[i].translation()
+      const pb = truckBodies[j].translation()
+      juice.bump(closing, (pa.x + pb.x) / 2, (pa.z + pb.z) / 2, i === 0)
+      if (i === 0) {
+        const right = bodyRight()
+        const side = (pb.x - pa.x) * right.x + (pb.z - pa.z) * right.z
+        kickCam(clamp((closing - 1) / 8, 0, 1.25), Math.sign(side) || 1)
+      }
+    })
+    touchingPairs = touchingNow
+    detectObjectHits()
+  }
+
+  function noteFenceBreak(who, speed, x, z) {
+    juice.bump(speed * 0.6, x, z, who === 0)
+    if (who === 0) kickCam(clamp(speed / 30, 0.15, 0.8), Math.random() < 0.5 ? -1 : 1)
+  }
+
+  function bodyRight() {
+    const q = body.rotation()
+    return {
+      x: 1 - 2 * (q.y * q.y + q.z * q.z),
+      z: 2 * (q.x * q.z - q.w * q.y),
+    }
+  }
+
+  // Hull is the first collider. Shells only meet other trucks, so barriers,
+  // rocks and walls show up here. Ground contacts point up and are ignored.
+  function detectObjectHits() {
+    const hull = body.collider(0)
+    const pre = preStepVel[0]
+    const post = body.linvel()
+    const dvx = post.x - pre.x
+    const dvz = post.z - pre.z
+    const hitSpeed = Math.hypot(dvx, dvz)
+    const touchingNow = new Set()
+    let struck = false
+    world.contactPairsWith(hull, (other) => {
+      if (other.parent()?.handle === body.handle) return
+      const handle = other.handle
+      touchingNow.add(handle)
+      if (struck || touchingObjects.has(handle)) return
+      if (bumpClock - (lastObjectBump.get(handle) ?? -Infinity) < BUMP_REARM) return
+      world.contactPair(hull, other, (manifold) => {
+        if (struck || Math.abs(manifold.normal().y) > 0.55 || hitSpeed < 1.5) return
+        struck = true
+        lastObjectBump.set(handle, bumpClock)
+        const right = bodyRight()
+        const side = dvx * right.x + dvz * right.z
+        kickCam(clamp((hitSpeed - 1.5) / 8, 0, 1.25), Math.sign(side) || 1)
+      })
+    })
+    touchingObjects = touchingNow
+  }
+
+  return {
+    beforeStep,
+    detectBumps,
+    noteFenceBreak,
+    get clock() {
+      return bumpClock
+    },
+  }
+}

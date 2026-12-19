@@ -1,0 +1,175 @@
+// Sky, fog, sun and shadows, and applyLook, which puts the tuner's settings into all of them.
+import * as THREE from 'three/webgpu'
+import { EXRLoader } from 'three/addons/loaders/EXRLoader.js'
+import {
+  equirectUV,
+  float,
+  fog,
+  mix,
+  positionWorldDirection,
+  rangeFogFactor,
+  smoothstep,
+  texture,
+  uniform,
+  vec2,
+} from 'three/tsl'
+import { setFoliageHue, setPalmBrightness, setWind } from '../flora.js'
+import { LOOK } from '../look.js'
+import { setAsphaltSun, terrainHeight } from '../track.js'
+import { setTruckBrightness, SHADOW_LAYER } from '../truck.js'
+import { createWater } from '../water.js'
+import { game } from './state.js'
+
+// Cosine-weighted mean radiance of the upper hemisphere of an equirect HDRI.
+// Times environmentIntensity, this is what an upward-facing Lambert surface gets per unit albedo.
+// HDRLoader keeps row 0 at the zenith. EXRLoader keeps row 0 at the nadir (flipY off).
+function upwardDiffuse(hdri, step = 4) {
+  const { data, width, height } = hdri.image
+  const read = data instanceof Uint16Array ? THREE.DataUtils.fromHalfFloat : (v) => v
+  const rowOf = hdri.flipY === false ? (y) => height - 1 - y : (y) => y
+  const sum = [0, 0, 0]
+  let weight = 0
+  for (let y = 0; y < height / 2; y += step) {
+    const elev = Math.PI / 2 - ((y + 0.5) / height) * Math.PI
+    const w = Math.sin(elev) * Math.cos(elev)
+    const row = rowOf(y)
+    for (let x = 0; x < width; x += step) {
+      const i = (row * width + x) * 4
+      for (let c = 0; c < 3; c++) sum[c] += read(data[i + c]) * w
+      weight += w
+    }
+  }
+  return sum.map((v) => v / weight)
+}
+
+export async function createSky({ renderer, scene, debug }) {
+  const hdri = await new EXRLoader().loadAsync('/textures/hdri/tanku_env.exr')
+  hdri.mapping = THREE.EquirectangularReflectionMapping
+  // scene.background skips fog — blend the HDRI into fog color toward the horizon.
+  // Opacity scales that blend and the mesh fog, so 0 is clear and 1 is the full haze.
+  const fogSky = uniform(new THREE.Color(LOOK.fogColor))
+  const fogNear = uniform(LOOK.fogNear)
+  const fogFar = uniform(LOOK.fogFar)
+  const fogOpacity = uniform(LOOK.fogOpacity)
+  scene.fogNode = fog(fogSky, rangeFogFactor(fogNear, fogFar).mul(fogOpacity))
+  // Brightness multiplies the old sky (0.18) and lighting (0.28) gains together.
+  const skyIntensity = uniform(LOOK.hdriBrightness * 0.18)
+  const hdriTurn = uniform(0)
+  const skyUV = equirectUV()
+  const skySample = texture(hdri, vec2(skyUV.x.sub(hdriTurn).fract(), skyUV.y)).rgb.mul(skyIntensity)
+  const skyClear = smoothstep(float(-0.02), float(0.42), positionWorldDirection.y)
+  const wireMix = uniform(0)
+  const wireBg = uniform(new THREE.Color(0x2a2a2a))
+  // The sky as the background draws it, looked up along any direction (the water's mirror).
+  const skyAt = (dir) => {
+    const uv = equirectUV(dir)
+    const sky = texture(hdri, vec2(uv.x.sub(hdriTurn).fract(), uv.y)).rgb.mul(skyIntensity)
+    return mix(fogSky, sky, mix(float(1), smoothstep(float(-0.02), float(0.42), dir.y), fogOpacity))
+  }
+  scene.backgroundNode = mix(mix(fogSky, skySample, mix(float(1), skyClear, fogOpacity)), wireBg, wireMix)
+  scene.backgroundIntensity = 1
+  scene.environment = hdri
+  scene.environmentIntensity = LOOK.hdriBrightness * 0.28
+  const skyDiffuse = upwardDiffuse(hdri)
+
+  // The ranges sit past the old clip, still short of where the fog hides them.
+  const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 900)
+  camera.position.set(0, 5, -12)
+  // Camera children (the sun flare) only draw when the camera is in the scene.
+  scene.add(camera)
+  const hemi = new THREE.HemisphereLight()
+  scene.add(hemi)
+  const sun = new THREE.DirectionalLight()
+  sun.castShadow = true
+  sun.shadow.mapSize.set(2560, 2560)
+  sun.shadow.camera.near = 0.5
+  sun.shadow.camera.far = 142
+  sun.shadow.camera.left = -65
+  sun.shadow.camera.right = 65
+  sun.shadow.camera.top = 65
+  sun.shadow.camera.bottom = -65
+  sun.shadow.bias = -0.0004
+  // The trucks cast through merged meshes that no other camera draws (truck.js).
+  sun.shadow.camera.layers.enable(SHADOW_LAYER)
+  scene.add(sun, sun.target)
+  const water = createWater(scene, sun, skyAt)
+  const SUN_DISTANCE = 65
+  const SUN_OFFSET = new THREE.Vector3()
+  const sunDir = new THREE.Vector3()
+  const SHADOW_TEXEL = (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x
+  const sunViewInverse = new THREE.Matrix4()
+  const sunView = new THREE.Matrix4()
+
+  // Filled in by whoever makes them. applyLook skips what isn't there yet.
+  const made = { juice: null, grade: null, lensFlare: null, truckModel: null, vistas: null }
+  function applyLook(s) {
+    if (made.truckModel) setTruckBrightness(made.truckModel, s.carBrightness)
+    setPalmBrightness(s.palmBrightness)
+    setFoliageHue(s.foliageHue)
+    setWind(s.wind)
+    renderer.toneMappingExposure = s.exposure
+    sun.color.set(s.sunColor)
+    sun.intensity = s.sunIntensity
+    sun.shadow.intensity = s.sunShadowOpacity
+    if (made.lensFlare) {
+      made.lensFlare.intensity = s.flareIntensity
+      made.lensFlare.scale = s.flareScale
+    }
+    SUN_OFFSET.setFromSphericalCoords(
+      SUN_DISTANCE,
+      THREE.MathUtils.degToRad(90 - s.sunElevation),
+      THREE.MathUtils.degToRad(s.sunAzimuth),
+    )
+    sunDir.copy(SUN_OFFSET).normalize()
+    sunViewInverse.lookAt(SUN_OFFSET, new THREE.Vector3(), new THREE.Vector3(0, 1, 0))
+    sunView.copy(sunViewInverse).invert()
+    water.setSun(SUN_OFFSET, s.sunColor)
+    water.setColor(s.waterColor)
+    setAsphaltSun(SUN_OFFSET)
+    hemi.color.set(s.skyColor)
+    hemi.groundColor.set(s.groundColor)
+    hemi.intensity = s.hemiIntensity
+    scene.fog.color.set(s.fogColor)
+    fogSky.value.set(s.fogColor)
+    scene.fog.near = s.fogNear
+    scene.fog.far = Math.max(s.fogFar, s.fogNear + 1)
+    fogNear.value = scene.fog.near
+    fogFar.value = scene.fog.far
+    fogOpacity.value = debug.wireframe ? 0 : s.fogOpacity
+    wireMix.value = debug.wireframe ? 1 : 0
+    skyIntensity.value = s.hdriBrightness * 0.18
+    hdriTurn.value = THREE.MathUtils.degToRad(s.hdriRotation) / (Math.PI * 2)
+    scene.environmentRotation.y = THREE.MathUtils.degToRad(s.hdriRotation)
+    scene.environmentIntensity = s.hdriBrightness * 0.28
+    if (made.vistas) made.vistas.rotation.y = THREE.MathUtils.degToRad(s.vistaRotation)
+    made.grade?.apply(debug.wireframe ? { ...s, bloomStrength: 0, aoStrength: 0 } : s)
+    // Diffuse light on flat sunlit ground, matching three's Lambert (albedo / π per light).
+    const up = Math.max(Math.sin(THREE.MathUtils.degToRad(s.sunElevation)), 0)
+    const sunC = new THREE.Color(s.sunColor)
+    const skyC = new THREE.Color(s.skyColor)
+    const sunK = (s.sunIntensity * up) / Math.PI
+    const hemiK = s.hemiIntensity / Math.PI
+    made.juice.setLight(['r', 'g', 'b'].map((c, i) => sunC[c] * sunK + skyC[c] * hemiK + skyDiffuse[i] * scene.environmentIntensity))
+  }
+
+  const tmpA = new THREE.Vector3()
+  const tmpB = new THREE.Vector3()
+    // Moving the shadow camera by less than a texel makes every shadow edge crawl.
+  function followShadows(subject) {
+    tmpA.copy(subject)
+    // The shadow map covers about 65 m around its center. Photos taken away from the truck bring it along.
+    if (game.photo.on && Math.hypot(camera.position.x - tmpA.x, camera.position.z - tmpA.z) > 45) {
+      camera.getWorldDirection(tmpB).setY(0).normalize()
+      tmpA.copy(camera.position).addScaledVector(tmpB, 35)
+      tmpA.y = terrainHeight(tmpA.x, tmpA.z)
+    }
+    tmpA.applyMatrix4(sunView)
+    tmpA.x = Math.round(tmpA.x / SHADOW_TEXEL) * SHADOW_TEXEL
+    tmpA.y = Math.round(tmpA.y / SHADOW_TEXEL) * SHADOW_TEXEL
+    tmpA.applyMatrix4(sunViewInverse)
+    sun.target.position.copy(tmpA)
+    sun.position.copy(tmpA).add(SUN_OFFSET)
+  }
+
+  return { camera, sun, sunDir, water, skyAt, made, applyLook, followShadows }
+}

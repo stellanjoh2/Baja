@@ -1,0 +1,107 @@
+// What the trucks look and sound like each frame: their place between two physics steps, wheels,
+// flames, dust, engine sound, and the gauges.
+import * as THREE from 'three/webgpu'
+import { groundColorAt, onPavement } from '../track.js'
+import { CORNERS, poseWheels } from '../truck.js'
+import { clamp } from '../track/math.js'
+import { game } from './state.js'
+
+export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props }) {
+  const { model, truck, body, vehicle, nitro, velocity, forward, suspension } = car
+  const { crowd, heli } = props
+  const wheels = truck.wheels
+  const hearDir = new THREE.Vector3()
+  const tmpA = new THREE.Vector3()
+  // Physics runs at a fixed 60 Hz but the display may not, so visuals blend the
+  // last two physics states instead of showing whichever step happened to land.
+  const prevPos = new THREE.Vector3()
+  const prevQuat = new THREE.Quaternion()
+  const prevVel = new THREE.Vector3()
+  const currPos = new THREE.Vector3()
+  const currQuat = new THREE.Quaternion()
+  const currVel = new THREE.Vector3()
+  const tireContacts = CORNERS.map((corner) => ({
+    x: 0, y: 0, z: 0, grounded: false, paved: false, slip: 0, front: wheels[corner].front, color: [0, 0, 0],
+  }))
+
+  function captureState(pos, quat, vel) {
+    const t = body.translation()
+    const r = body.rotation()
+    const v = body.linvel()
+    pos.set(t.x, t.y, t.z)
+    quat.set(r.x, r.y, r.z, r.w)
+    vel.set(v.x, v.y, v.z)
+  }
+
+  function syncVisuals(steerVisual, alpha) {
+    captureState(currPos, currQuat, currVel)
+    model.position.lerpVectors(prevPos, currPos, alpha)
+    model.quaternion.slerpQuaternions(prevQuat, currQuat, alpha)
+    velocity.lerpVectors(prevVel, currVel, alpha)
+    poseWheels(truck, vehicle, steerVisual, suspension)
+  }
+
+  // Called before every physics step, so there is something to blend from.
+  function rememberStep() {
+    captureState(prevPos, prevQuat, prevVel)
+  }
+
+  function update(dt, simDt, alpha) {
+    syncVisuals(car.steerAngle, alpha)
+    rivals.sync(alpha, simDt, juice)
+    driverHeads.forEach((head, i) => head.update(simDt, racers[i], racers))
+    crowd.update(simDt, model.position.x, model.position.z, game.paused || game.hud.isMuted())
+    props.updateShore(simDt)
+    forward.set(0, 0, 1).applyQuaternion(model.quaternion)
+    car.nitroVisual = truck.flame.update(!game.paused && nitro.active, game.paused ? dt : simDt, game.paused ? null : {
+      throttle: car.input.throttle,
+      speed: Math.max(0, forward.dot(velocity)),
+    })
+    if (truck.flame.bang) juice.crackle(model.position.x, model.position.z, truck.flame.bang, truck.flame.tip)
+    if (truck.flame.soot > 0) {
+      juice.exhaust(simDt, truck.flame.pipes, truck.flame.sootEmit, truck.flame.soot, velocity, forward)
+    }
+    truck.lamps.update(vehicle.braking, vehicle.reversing, dt)
+    car.kmh = Math.abs(forward.dot(velocity)) * 3.6
+    car.lateral = forward.z * velocity.x - forward.x * velocity.z
+    CORNERS.forEach((corner, i) => {
+      const spec = wheels[corner]
+      const contact = tireContacts[i]
+      spec.wheel.getWorldPosition(tmpA)
+      contact.x = tmpA.x
+      contact.y = tmpA.y - spec.radius
+      contact.z = tmpA.z
+      contact.grounded = vehicle.wheelIsInContact(i)
+      contact.slip = vehicle.wheelSlip(i)
+      contact.paved = onPavement(contact.x, contact.y, contact.z)
+      groundColorAt(contact.x, contact.z, contact.color)
+    })
+    juice.rotorWash(simDt, heli)
+    camera.getWorldDirection(hearDir)
+    const replayHear = game.autoRace && !game.placeMode && !document.body.classList.contains('hud-free')
+      && (race.phase === 'racing' || race.phase === 'finished')
+    juice.update(game.paused ? dt : simDt, {
+      paused: game.paused,
+      wheels: tireContacts,
+      velocity,
+      impact: car.landingImpact,
+      position: model.position,
+      speed: game.paused ? 0 : forward.dot(velocity),
+      slip: game.paused ? 0 : clamp(Math.abs(car.lateral) / 10, 0, 1),
+      airborne: car.grounded === 0,
+      heading: forward,
+      throttle: game.paused ? 0 : car.input.throttle,
+      handbrake: game.paused ? false : car.input.handbrake,
+      nitro: game.paused ? 0 : car.nitroVisual,
+      rivals: rivals.list,
+      spatial: replayHear,
+      listen: { x: camera.position.x, z: camera.position.z, fx: hearDir.x, fz: hearDir.z },
+    })
+    car.landingImpact = 0
+    game.hud.setNitro(nitro.amount, nitro.active)
+    game.hud.setSpeed(car.kmh)
+    game.hud.setBars(suspension)
+  }
+
+  return { rememberStep, update }
+}

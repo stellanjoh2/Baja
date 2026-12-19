@@ -1,0 +1,55 @@
+// The renderer, its size, and the three.js Inspector.
+import * as THREE from 'three/webgpu'
+import { actions } from './input.js'
+import { game } from './state.js'
+
+export async function createRenderer() {
+  const renderer = new THREE.WebGPURenderer({ antialias: true })
+  const MAX_RENDER_WIDTH = 1920
+  const MAX_RENDER_HEIGHT = 1080
+  const fitRenderer = () => {
+    // Photo mode can crop the view to a picture format, and renders larger for the frame it saves.
+    const { w, h } = game.photo?.frame() ?? { w: innerWidth, h: innerHeight }
+    renderer.setPixelRatio(game.photo?.pixelRatio(w, h) ?? Math.min(devicePixelRatio, 2, MAX_RENDER_WIDTH / w, MAX_RENDER_HEIGHT / h))
+    renderer.setSize(w, h)
+    renderer.domElement.style.margin = `${(innerHeight - h) / 2}px 0 0 ${(innerWidth - w) / 2}px`
+  }
+  fitRenderer()
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.shadowMap.enabled = true
+  document.body.prepend(renderer.domElement)
+  await renderer.init()
+  const backend = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2'
+
+  // F5, dev only: the three.js Inspector (live fps, CPU and GPU time per pass, draw calls,
+  // memory, frame timeline). Loaded on first use. Hidden, it is detached from the renderer
+  // and GPU timestamps are off, so it costs nothing while you are not looking at it.
+  if (import.meta.env.DEV) {
+    const idle = renderer.inspector
+    let inspector = null
+    let loading = false
+    actions.toggleInspector = async () => {
+      // The first load can take a few seconds; extra presses meanwhile would toggle it straight back off.
+      if (loading) return
+      if (!inspector) {
+        loading = true
+        try {
+          const { Inspector } = await import('three/addons/inspector/Inspector.js')
+          inspector = new Inspector()
+        } finally {
+          loading = false
+        }
+      }
+      if (renderer.inspector !== inspector) {
+        renderer.inspector = inspector
+        inspector.setVisible(true)
+      } else {
+        inspector.setVisible(false)
+        renderer.inspector = idle
+        renderer.backend.trackTimestamp = false
+      }
+    }
+  }
+
+  return { renderer, backend, fitRenderer }
+}

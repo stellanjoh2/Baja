@@ -1,0 +1,78 @@
+// Loads the truck and puts the player and the rivals on the road. `car` is the player's truck
+// and everything the rest of the game asks about it.
+import * as THREE from 'three/webgpu'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { createProgress, createRacer } from '../ai.js'
+import { seatDrivers } from '../driver.js'
+import { YELLOW } from '../palette.js'
+import { createRivals } from '../rivals.js'
+import { paintTruck, rigTruck, setTruckBrightness } from '../truck.js'
+import { createNitro, createTruckBody, createVehicle } from '../vehicle.js'
+
+export async function createTrucks({ world, scene, sky, tuner }) {
+  const gltf = await new GLTFLoader().loadAsync('/baja_truck.glb')
+  const model = gltf.scene
+  // Clone before the player's rig starts moving hubs and arms; rivals read rest poses from the clone.
+  const rivals = createRivals(world, scene, model)
+  // After the rivals: their clones are repainted from the original paint material.
+  paintTruck(model, YELLOW)
+  scene.add(model)
+  const truck = rigTruck(model)
+  sky.made.truckModel = model
+  setTruckBrightness(model, tuner.settings.carBrightness)
+  const driverHeads = await seatDrivers(model, rivals.list)
+  const driverActor = model.getObjectByName('Driver')
+  const driverEyes = driverActor?.getObjectByName('Eyes') ?? null
+
+  const body = createTruckBody(world)
+  const vehicle = createVehicle(world, body, truck.corners)
+  const truckBodies = [body, ...rivals.list.map((r) => r.body)]
+  const nitro = createNitro(1)
+  const playerRacer = createRacer(world, body, vehicle, {
+    name: 'Auto',
+    color: YELLOW,
+    pace: 1.2,
+    nitroChance: 0.9,
+    bias: 0,
+  })
+  const playerView = { isPlayer: true, progress: 0 }
+  const playerProgress = createProgress()
+  // Everyone on the road, player first, for the drivers (and the fps camera) to look at.
+  const racers = [{ model, progress: playerProgress }, ...rivals.list.map((r) => ({ model: r.model, progress: r.racer.progress }))]
+
+  const car = {
+    model,
+    truck,
+    body,
+    vehicle,
+    nitro,
+    racer: playerRacer,
+    view: playerView,
+    progress: playerProgress,
+    driverActor,
+    driverEyes,
+    suspension: [0, 0, 0, 0],
+    // As drawn this frame, between two physics steps.
+    velocity: new THREE.Vector3(),
+    forward: new THREE.Vector3(),
+    kmh: 0,
+    lateral: 0,
+    nitroVisual: 0,
+    // The pedals and steering of the last physics step.
+    input: null,
+    steerAngle: 0,
+    grounded: 0,
+    airTime: 0,
+    hasLanded: false,
+    landingImpact: 0,
+    // Where the truck last had the road under it; crashes put it back here.
+    roadS: 0,
+    // Where this race started: one of START_POINTS, or null for the start line.
+    startPoint: null,
+    finishPlace: 0,
+    // Why the truck was last reset, for the status line.
+    resetNote: '',
+    resetNoteUntil: 0,
+  }
+  return { car, rivals, racers, truckBodies, driverHeads }
+}

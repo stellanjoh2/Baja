@@ -1,0 +1,85 @@
+// Dev views over the picture: wireframe (F4) and the frame and triangle counter (F).
+import * as THREE from 'three/webgpu'
+import { actions } from './input.js'
+
+// `getCamera`, because the camera is made after this. `onWireframe` runs after a switch.
+export function createDebugView({ renderer, scene, getCamera, onWireframe }) {
+  // F4: force every mesh through one wire material so density reads clearly.
+  let wireframeOn = false
+  const wireMat = new THREE.MeshBasicNodeMaterial({ color: 0x44ffc4, fog: false, wireframe: true })
+  const wireSaved = new Map()
+  const wireHud = document.createElement('div')
+  wireHud.className = 'wire-hud'
+  document.body.append(wireHud)
+  function countWorldPolys(root) {
+    let tris = 0
+    let meshes = 0
+    root.traverseVisible((obj) => {
+      // Merged parts (mergeProp.js, truck.js) stay in the scene on no layer.
+      if (!obj.isMesh || !obj.geometry || !obj.layers.test(getCamera().layers)) return
+      const geo = obj.geometry
+      const pos = geo.attributes.position
+      if (!pos) return
+      const verts = geo.index ? geo.index.count : pos.count
+      const instances = obj.isInstancedMesh ? obj.count : 1
+      tris += (verts / 3) * instances
+      meshes++
+    })
+    return { tris: Math.round(tris), meshes }
+  }
+  // F: the same counter over the normal picture. The wireframe view always shows it.
+  // Text updates twice a second: readable, and the scene walk stays off most frames.
+  let statsOn = false
+  let statsFrames = 0
+  let statsSince = performance.now()
+  let statsRate = ''
+  function resetStats() {
+    statsFrames = 0
+    statsSince = performance.now()
+    statsRate = '-- fps'
+    wireHud.classList.toggle('is-on', statsOn || wireframeOn)
+    drawStats()
+  }
+  function refreshStats() {
+    if (!statsOn && !wireframeOn) return
+    statsFrames++
+    const span = performance.now() - statsSince
+    if (span < 500) return
+    statsRate = `${Math.round((statsFrames * 1000) / span)} fps · ${(span / statsFrames).toFixed(1)} ms`
+    statsFrames = 0
+    statsSince += span
+    drawStats()
+  }
+  function drawStats() {
+    if (!statsOn && !wireframeOn) return
+    const { tris, meshes } = countWorldPolys(scene)
+    const draw = renderer.info.render.drawCalls
+    wireHud.textContent = `${wireframeOn ? 'WIREFRAME  F4\n' : ''}${statsRate}\n${tris.toLocaleString()} tris · ${meshes} meshes\n${draw} draw calls`
+  }
+  actions.toggleStats = () => {
+    statsOn = !statsOn
+    resetStats()
+  }
+  actions.toggleWireframe = () => {
+    wireframeOn = !wireframeOn
+    if (wireframeOn) {
+      scene.traverse((obj) => {
+        if (!obj.isMesh || wireSaved.has(obj)) return
+        wireSaved.set(obj, obj.material)
+        obj.material = wireMat
+      })
+    } else {
+      for (const [obj, mat] of wireSaved) obj.material = mat
+      wireSaved.clear()
+    }
+    onWireframe()
+    resetStats()
+  }
+
+  return {
+    refreshStats,
+    get wireframe() {
+      return wireframeOn
+    },
+  }
+}

@@ -1,0 +1,160 @@
+// Everything that stands, floats or flies around the track: built once here, in this order, and moved each frame.
+import RAPIER from '@dimforge/rapier3d-compat'
+import { createBalloons } from '../balloons.js'
+import { addStartBarriers } from '../barriers.js'
+import { createBeach } from '../beach.js'
+import { createBeachfront } from '../beachfront.js'
+import { createBillboards } from '../billboards.js'
+import { addCones } from '../cones.js'
+import { createCrowd } from '../crowd.js'
+import { createDocks } from '../dock.js'
+import { createDrone } from '../drone.js'
+import { addFences } from '../fences.js'
+import { createFishingBoats } from '../fishingBoat.js'
+import { createFlag } from '../flag.js'
+import { advanceWind, createFlora } from '../flora.js'
+import { createFoodTruck } from '../foodTruck.js'
+import { createHelicopter } from '../helicopter.js'
+import { createJetskis } from '../jetski.js'
+import { createSunLensFlare } from '../lensFlare.js'
+import { createLighthouse } from '../lighthouse.js'
+import { addPaddock } from '../paddock.js'
+import { createParkedCars } from '../parkedCars.js'
+import { createPlane } from '../plane.js'
+import { createPowerLine } from '../powerline.js'
+import { MAP_INTRO } from '../race.js'
+import { createRings } from '../rings.js'
+import { addRoadBarriers } from '../roadBarriers.js'
+import { createSeagulls } from '../seagulls.js'
+import { buildWorld } from '../track.js'
+import { createTvVan } from '../tvVan.js'
+import { addVillas } from '../villas.js'
+import { createVistas } from '../vistas.js'
+import { createYacht } from '../yacht.js'
+import { showLoading } from './loading.js'
+import { clamp } from '../track/math.js'
+import { game } from './state.js'
+import { cineClock, poleSubject } from '../cameras/intro.js'
+
+export async function buildProps({ world, scene, camera, sky, juice, refreshLook }) {
+  const { skyAt, sunDir, water } = sky
+  showLoading('Building track')
+  buildWorld(world, scene, RAPIER)
+  addPaddock(world, scene, RAPIER)
+  addVillas(world, scene, RAPIER)
+  const startBarriers = addStartBarriers(world, scene, RAPIER)
+  addRoadBarriers(world, scene, RAPIER)
+  const fences = addFences(world, scene, RAPIER)
+  const cones = addCones(world, scene, RAPIER)
+  showLoading('Placing crowd')
+  const crowd = await createCrowd(scene)
+  showLoading('Planting')
+  createFlora(scene, crowd.spots)
+  showLoading('Loading props')
+  const heli = await createHelicopter(scene)
+  if (import.meta.env.DEV) globalThis.__baja.heli = heli
+  const drone = await createDrone(scene)
+  const plane = await createPlane(scene)
+  const balloons = await createBalloons(scene)
+  const seagulls = await createSeagulls(scene)
+  createLighthouse(scene)
+  await createBeach(scene)
+  const rings = await createRings(scene)
+  await createPowerLine(scene)
+  sky.made.lensFlare = await createSunLensFlare({ camera, RAPIER, world, sunDir })
+  sky.made.vistas = createVistas(scene, skyAt)
+  refreshLook()
+  createYacht(scene)
+  await createDocks(scene)
+  const beachfront = await createBeachfront(scene)
+  await createFishingBoats(scene)
+  const jetskis = await createJetskis(scene)
+  const flag = await createFlag(scene, world, RAPIER)
+  await createFoodTruck(scene, world, RAPIER)
+  await createBillboards(scene, world, RAPIER)
+  await createParkedCars(scene, world, RAPIER)
+  await createTvVan(scene, world, RAPIER)
+  const armAudio = () => {
+    juice.resume()
+    crowd.resume()
+    heli.resume()
+    seagulls.resume()
+  }
+  window.addEventListener('pointerdown', armAudio)
+  window.addEventListener('keydown', armAudio)
+
+  function updateShore(simDt) {
+    beachfront.update(simDt)
+    rings.update(simDt)
+  }
+
+  // The helicopter also needs to know what the opening shots are looking at.
+  function updateAir(dt, simDt, { car, race, rivals, racers, shots }) {
+    const { model, velocity, forward } = car
+    const { counting, introBlend, cineShot } = shots
+    let pack = null
+    const pole = introBlend ? poleSubject(rivals.list) : null
+    if (pole) pack = pole
+    else if (counting && cineShot >= 2) {
+      let px = model.position.x
+      let py = model.position.y
+      let pz = model.position.z
+      let n = 1
+      for (const r of rivals.list) {
+        px += r.model.position.x
+        py += r.model.position.y
+        pz += r.model.position.z
+        n++
+      }
+      pack = { x: px / n, y: py / n, z: pz / n }
+    }
+    balloons.update(simDt)
+    plane.update(simDt)
+    jetskis.update(simDt)
+    seagulls.update(simDt, {
+      listenX: camera.position.x,
+      listenZ: camera.position.z,
+      silent: game.hud.isMuted(),
+    })
+    flag.update(simDt)
+    advanceWind(simDt)
+    water.advance(simDt)
+    heli.update(game.paused ? dt : simDt, {
+      paused: game.paused,
+      silent: game.hud.isMuted(),
+      follow: race.phase === 'racing' || race.phase === 'countdown' || race.phase === 'finished',
+      racing: race.phase === 'racing',
+      progress: car.progress.value,
+      racers,
+      speed: Math.hypot(velocity.x, velocity.z),
+      s: car.view.s,
+      carX: model.position.x,
+      carY: model.position.y,
+      carZ: model.position.z,
+      listenX: camera.position.x,
+      listenZ: camera.position.z,
+      cineShot: introBlend ? 5 : cineShot,
+      cineU: introBlend ? clamp(1 - race.intro / MAP_INTRO, 0, 1) : cineShot ? clamp(cineShot - race.countdown, 0, 1) : 0,
+      cineTime: cineClock(race),
+      pack,
+      yaw: Math.atan2(forward.x, forward.z),
+    })
+  }
+
+  function updateDrone(dt, simDt, { car, race, counting }) {
+    const { model, velocity, forward } = car
+    drone.update(game.paused ? dt : simDt, {
+      paused: game.paused,
+      live: (race.phase === 'racing' || race.phase === 'finished') && !counting,
+      carX: model.position.x,
+      carY: model.position.y,
+      carZ: model.position.z,
+      velX: velocity.x,
+      velY: velocity.y,
+      velZ: velocity.z,
+      yaw: Math.atan2(forward.x, forward.z),
+    })
+  }
+
+  return { startBarriers, fences, cones, crowd, heli, drone, plane, lensFlare: sky.made.lensFlare, updateShore, updateAir, updateDrone }
+}
