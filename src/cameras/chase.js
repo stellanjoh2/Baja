@@ -107,26 +107,44 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
 
   // Added once photo mode has its own pointer listeners.
   function listen() {
+    // The pointer dragging the view, and where it was: a finger has no pointer lock, and some phones leave
+    // movementX at 0 for touch, so the drag is measured from its own positions. Other fingers (on the touch
+    // controls) don't turn the view.
+    let lookId = null
+    let lastX = 0
+    let lastY = 0
     canvas.addEventListener('pointerdown', (event) => {
       if (game.placeMode || game.photo.on) return
-      if (event.button !== 0) return
+      if (event.button !== 0 || lookId !== null) return
       draggingLook = true
+      lookId = event.pointerId
+      lastX = event.clientX
+      lastY = event.clientY
       canvas.setPointerCapture(event.pointerId)
-      // A finger drags to look around; only a mouse is captured (phones have no pointer lock).
       if (event.pointerType === 'mouse' && document.pointerLockElement !== canvas) canvas.requestPointerLock()
     })
-    window.addEventListener('pointerup', () => { draggingLook = false })
+    const endLook = (event) => {
+      if (event.pointerId !== lookId) return
+      draggingLook = false
+      lookId = null
+    }
+    window.addEventListener('pointerup', endLook)
+    window.addEventListener('pointercancel', endLook)
     window.addEventListener('pointermove', (event) => {
       if (game.placeMode || game.photo.on) return
       const locked = document.pointerLockElement === canvas
-      if (!locked && !draggingLook) return
+      if (!locked && !(draggingLook && event.pointerId === lookId)) return
+      const dx = locked ? event.movementX : event.clientX - lastX
+      const dy = locked ? event.movementY : event.clientY - lastY
+      lastX = event.clientX
+      lastY = event.clientY
       if (freeCam.on) {
         freeCam.turn(event)
         return
       }
       lookIdle = 0
-      rig.orbitYaw = clamp(rig.orbitYaw - event.movementX * 0.0022, -2.4, 2.4)
-      rig.orbitPitch = clamp(rig.orbitPitch - event.movementY * 0.0014, -0.32, 0.4)
+      rig.orbitYaw = clamp(rig.orbitYaw - dx * 0.0022, -2.4, 2.4)
+      rig.orbitPitch = clamp(rig.orbitPitch - dy * 0.0014, -0.32, 0.4)
     })
   }
 

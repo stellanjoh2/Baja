@@ -137,30 +137,31 @@ Today all four trucks are the same model with the same handling. Do you want:
 
 ## 6. Controls [Built]
 
-| Action | Keyboard | Gamepad |
-|---|---|---|
-| Throttle | W | Right trigger |
-| Brake / reverse | S | Left trigger |
-| Steer | A / D, ← / → | Left stick |
-| Handbrake (drift) | Space | X / Square |
-| Nitro | Shift | A / Cross, or right bumper |
-| Pitch in the air | W / S | Left stick up / down |
-| Reset truck | R | Y / Triangle |
-| Change camera | C | (none yet) |
-| Look around | Mouse (click to capture) | (none yet) |
-| Pause | Esc | (none yet) |
-| Hide HUD | H | (none yet) |
-| Photo mode | P | (none yet) |
+| Action | Keyboard | Gamepad | Touch |
+|---|---|---|---|
+| Throttle | W | Right trigger | GAS |
+| Brake / reverse | S | Left trigger | BRAKE |
+| Steer | A / D, ← / → | Left stick | Stick under the left thumb |
+| Handbrake (drift) | Space | X / Square | DRIFT |
+| Nitro | Shift | A / Cross, or right bumper | NITRO (drives too) |
+| Pitch in the air | W / S | Left stick up / down | GAS / BRAKE |
+| Reset truck | R | Y / Triangle | Pause, RESET CAR |
+| Change camera | C | View / Back | CAM |
+| Look around | Mouse (click to capture) | (none yet) | Drag the picture |
+| Pause | Esc | Start | II |
+| Hide HUD | H | (none yet) | Settings, HUD |
+| Photo mode | P | (none yet) | (none) |
+| Menus | Mouse, Tab | D-pad or stick, A press, B back, bumpers change tab | Tap |
 
-Any driving key on the menu starts a race. W skips the intro flight.
+Any driving key on the menu starts a race. W, or tapping GAS, skips the intro flight. Touch controls show on touch
+screens (or always or never, in the settings), with the HUD moved around them: see docs/ui-guide.md.
 
 **[Built] Settings** (main menu and pause): video (resolution, shadows, brightness, colour), every screen effect
 on or off, sound and five volume levels, the HUD (on or off, size, km/h or mph, each part on its own) and the
 camera (starting view, field of view, shake, crash slow-motion, intro flight). Saved in the browser.
 See docs/ui-guide.md, section 6a.
 
-**[Proposed]** Give the gamepad Start (pause), Back/View (camera) and the right stick (look around), so a race can
-be played start to finish without the keyboard.
+**[Proposed]** The right stick for looking around on the gamepad.
 
 Developer keys (F, F3, F4, F5, M and the tuning panel) are tools for the team, not part of the game.
 

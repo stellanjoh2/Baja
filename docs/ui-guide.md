@@ -138,7 +138,8 @@ other racing games have taught them to.
 - **Bottom left, the minimap:** cream road with an ink outline, rivals as coloured dots, the player as a
   yellow arrow.
 - **Bottom right, the speedometer and nitro bar.**
-- **Bottom middle:** the small developer status line (controller, wheels down, camera, graphics backend).
+- **Bottom middle:** the small status line. Players see only messages for them (a reset); dev builds add the
+  developer readout (controller, wheels down, camera, graphics backend). The menu's debug start points are dev only too.
 - **Suspension gauges** (FL, FR, RL, RR): developer builds only, beside the minimap. Players don't see them.
 
 Edge gaps are `--edge-x` and `--edge-y` (40 and 28 px at the baseline). The loading screen keeps 5% of the
@@ -185,7 +186,33 @@ Check a change at 1280×720, 1600×900, 3840×2160 and 814×380.
 
 Below 500 px of height, a media query at the end of `hud.css` makes everything a size down: smaller buttons,
 speed, place, minimap (120 px) and cards, and the start lights move closer to the top. Check every change at
-814×380 (an iPhone 14 Pro Max on its side) as well as at desktop size. Touch controls don't exist yet (section 9).
+814×380 (an iPhone 14 Pro Max on its side) as well as at desktop size.
+
+### Touch controls
+
+`src/touchControls.js`, built by `hud.js` inside the HUD, styled in the **Touch** section of `hud.css`. They show
+while racing when `html` has `.is-touch`: **Touch controls** in the settings is On, or Auto on a touch screen
+(`pointer: coarse`). The preview page has *Touch: racing* and *Touch: lights*.
+
+| Part | Where | Does |
+|---|---|---|
+| Stick | Left 42% of the screen, below the top quarter; rests bottom left | Centres where the thumb lands, steers by the sideways slide (56 px to full lock, small dead zone) |
+| GAS | Bottom right, 108 px, gloss yellow | Throttle; also skips the intro flight, as W does |
+| BRAKE | Left of GAS, 80 px, dark | Brake and reverse |
+| NITRO | Above GAS, 80 px, orange | Nitro, and drives too (one thumb can't hold both) |
+| DRIFT | Between, 70 px, dark | Handbrake |
+| II, CAM | Top centre, 52 px | Pause; next camera |
+
+Around them the HUD moves: the minimap goes to the top left under the place, speed and nitro to the bottom
+centre, the status line above them, the start lights lower. Dragging the picture itself turns the view.
+**Thumbs don't shrink:** the controls never go below their real size, whatever the interface scale.
+
+### Gamepad on menus
+
+`game/input.js` (`pollPad`): on the menu, a card or the settings, the d-pad or left stick moves between buttons
+(up and down skip the tabs that aren't chosen; left and right change tab or nudge a slider), A presses, B goes
+back, the bumpers change settings tab. Start pauses and resumes, View changes camera. The chosen control gets a
+cream ring (`html.pad-nav`), gone again when the mouse moves.
 
 ---
 
@@ -212,7 +239,8 @@ the HUD's elements.
 `src/settings.js` lists every setting in `SECTIONS`: Video, Effects, Sound, HUD, Camera. Each has a key, a
 label, a kind (`toggle`, `slider` or `choice`), a default, and for a slider its range and unit. `needs` names
 a switch that must be on for the setting to matter; its row is dimmed while that switch is off. The values
-are saved in `localStorage` under `bounce-club-settings-v1` as soon as they change.
+are saved in `localStorage` under `bounce-club-settings-v2` as soon as they change (older v1 saves are taken
+over, without their Show HUD).
 
 Read them from `settings`; change them only with `setSetting(key, value)`; hear about changes with
 `onSettings(fn)`. **To add one,** add a line to `SECTIONS` (the screen gets its row by itself), then make it do
@@ -221,10 +249,10 @@ the file that uses it (the cameras read camera shake and crash shots straight fr
 
 | Tab | Settings | Done by |
 |---|---|---|
-| Video | Render resolution 50–100%, shadows, shadow detail (1024, 2048 or 2560 px map), brightness, colour | `renderer.js`, `applySettings.js` |
+| Video | Render resolution 50–100%, shadows, shadow detail (1024, 2048 or 2560 px map), brightness, colour, show FPS (also `?fps` in the address) | `renderer.js`, `applySettings.js` |
 | Effects | Bloom, ambient occlusion, sun flare, lens dirt, tilt-shift, vignette, chromatic aberration, nitro blur, distance haze, swaying plants | `playerLook()` puts them over the tuner's look; `main.js` for nitro blur |
 | Sound | Sound, master, music on and volume, engines, effects, world (crowd, wind, helicopter, seagulls), menu sounds | `juice.js` buses and `slowmoAudio.js` `setVolume` |
-| HUD | Show HUD (off by default, as before; H flips it), interface animations, HUD size 70–150%, km/h or mph, and each part on its own: position, lap, times, best lap, minimap, speedometer, nitro, start lights, callouts, status line | `hud.js`: `no-<part>` classes, `--hud-size` |
+| HUD | Show HUD (H flips it), interface animations, touch controls (Auto, On, Off), HUD size 70–150%, km/h or mph, and each part on its own: position, lap, times, best lap, minimap, speedometer, nitro, start lights, callouts, status line | `hud.js`: `no-<part>` classes, `--hud-size` |
 | Camera | Starting camera, field of view −10° to +20°, camera shake, slow-motion crash shots, race intro flight | `raceFlow.js`, `main.js`, `chase.js`, `fps.js`, `crash.js` |
 
 Switching shadows on or off rebuilds the lit shaders once, so that change can hitch for a moment.
@@ -306,9 +334,8 @@ every control in one place, by its kind. They follow Sound, Master volume, Effec
 1. **Font:** the system font stands in. A rounded heavy display face closer to the logo's letters would bring
    the interface much nearer to it. It would need a licence that allows the web (for example the SIL Open Font
    Licence).
-2. **Touch controls** for phones: none yet. They need a layout before anything is built.
-3. **The developer status line** and the menu's debug start points: hide them in player builds?
-4. **Suspension gauges:** hidden from players since 19 Dec 2026. Bring them back as a player feature?
-5. **The final logo** replaces `logo.webp` at the same size and shape (about 2:1).
-6. **Sound for the interface:** button clicks, the start lights and the loading bar have no sound design of
-   their own yet.
+2. **Touch controls:** built, but only tried with simulated touches. Try them on a real phone: sizes, the
+   stick's reach and the button spread may need tuning.
+3. **Suspension gauges:** hidden from players since 19 Dec 2026. Bring them back as a player feature?
+4. **The final logo** replaces `logo.webp` at the same size and shape (about 2:1).
+5. **Sound for the interface:** made in code for now (`uiSound.js`). Recorded sounds could replace them.

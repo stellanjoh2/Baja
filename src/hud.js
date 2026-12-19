@@ -55,7 +55,10 @@ export function createHud(startNames = []) {
   logo.src = '/textures/logo.webp'
   logo.alt = 'BOUNCE CLUB™'
   add('div', 'accent', menu)
-  add('p', null, menu, 'Three laps. Three rivals. Shift for nitro.')
+  // The control hint changes on touch screens (hud.css, Touch).
+  const tagline = add('p', null, menu, 'Three laps. Three rivals. ')
+  add('span', 'tag-keys', tagline, 'Shift for nitro.')
+  add('span', 'tag-touch', tagline, 'Hold NITRO to boost.')
   const playBtn = add('button', 'btn btn-go', menu, 'RACE')
   playBtn.type = 'button'
   const autoBtn = add('button', 'btn btn-alt', menu, 'AUTO-RACE')
