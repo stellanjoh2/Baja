@@ -81,7 +81,11 @@ function rand(a, b) {
   return a + Math.random() * (b - a)
 }
 
+// The volume channels under the master: see setVolumes.
+const BUSES = ['engine', 'sfx', 'music', 'world']
+
 export function createJuice(scene) {
+  const volumes = { engine: 1, sfx: 1, music: 1, world: 1 }
   const offsets = new Float32Array(POOL * 3)
   const sizes = new Float32Array(POOL)
   const alphas = new Float32Array(POOL)
@@ -513,6 +517,18 @@ export function createJuice(scene) {
     limiter.release.value = 0.15
     master.connect(limiter)
     limiter.connect(outputFor(context))
+    // One channel per kind of sound, under the master, for the volume settings.
+    const buses = {}
+    for (const name of BUSES) {
+      buses[name] = context.createGain()
+      buses[name].gain.value = volumes[name]
+      buses[name].connect(master)
+    }
+    // The engine start goes straight to the output, in front of the master (START_LEVEL), so it has its
+    // own gain that follows the engine volume and mute.
+    const crank = context.createGain()
+    crank.gain.value = muted ? 0 : volumes.engine
+    crank.connect(outputFor(context))
     const noise = context.createBuffer(1, context.sampleRate, context.sampleRate)
     const data = noise.getChannelData(0)
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
@@ -528,10 +544,10 @@ export function createJuice(scene) {
     slideGain.gain.value = 0
     slideSource.connect(slideFilter)
     slideFilter.connect(slideGain)
-    slideGain.connect(master)
+    slideGain.connect(buses.sfx)
     slideSource.start()
 
-    return { master, noise, slideFilter, slideGain }
+    return { master, noise, slideFilter, slideGain, buses, crank }
   }
 
   async function startWind() {
@@ -544,7 +560,7 @@ export function createJuice(scene) {
       const windGain = ctx.createGain()
       windGain.gain.value = muted ? 0 : WIND_LEVEL
       source.connect(windGain)
-      windGain.connect(nodes.master)
+      windGain.connect(nodes.buses.world)
       source.start()
       nodes.windGain = windGain
     } catch (err) {}
@@ -617,7 +633,7 @@ export function createJuice(scene) {
       source.connect(shaper)
       shaper.connect(gain)
     } else source.connect(gain)
-    gain.connect(nodes.master)
+    gain.connect(nodes.buses.sfx)
     source.start(now)
     bursts.push(gain)
     source.onended = () => {
@@ -691,7 +707,7 @@ export function createJuice(scene) {
       pan.pan.value = clamp(panAmt + rand(-0.05, 0.05), -0.8, 0.8)
       source.connect(gain)
       gain.connect(pan)
-      pan.connect(nodes.master)
+      pan.connect(nodes.buses.engine)
       source.start(now)
       bursts.push(gain)
       source.onended = () => {
@@ -734,7 +750,7 @@ export function createJuice(scene) {
       const gain = ctx.createGain()
       gain.gain.value = level
       source.connect(gain)
-      gain.connect(nodes.master)
+      gain.connect(nodes.buses.sfx)
       source.start()
       source.onended = () => {
         if (voice.source === source) {
@@ -811,7 +827,7 @@ export function createJuice(scene) {
       gain.gain.linearRampToValueAtTime(START_LEVEL, now + START_HOLD)
       gain.gain.linearRampToValueAtTime(0, now + START_HOLD + START_FADE)
       source.connect(gain)
-      gain.connect(outputFor(ctx))
+      gain.connect(nodes?.crank ?? outputFor(ctx))
       source.start()
       startStopAt = now + START_HOLD + START_FADE
       source.onended = () => {
@@ -883,7 +899,7 @@ export function createJuice(scene) {
       source.connect(filter)
       filter.connect(pan)
       pan.connect(gain)
-      gain.connect(nodes.master)
+      gain.connect(nodes.buses.world)
       source.onended = () => {
         if (startCrowdSource === source) {
           startCrowdSource = null
@@ -949,7 +965,7 @@ export function createJuice(scene) {
       gain.gain.setValueAtTime(0, now)
       gain.gain.linearRampToValueAtTime(muted || !musicOn ? 0 : MUSIC_LEVEL, now + 1.2)
       source.connect(gain)
-      gain.connect(nodes.master)
+      gain.connect(nodes.buses.music)
       source.start()
       musicSource = source
       musicGain = gain
@@ -1019,7 +1035,7 @@ export function createJuice(scene) {
     gain.gain.linearRampToValueAtTime(0, now + 0.18)
     source.connect(filter)
     filter.connect(gain)
-    gain.connect(nodes.master)
+    gain.connect(nodes.buses.sfx)
     source.start(now)
     source.stop(now + 0.2)
     bursts.push(gain)
@@ -1045,7 +1061,7 @@ export function createJuice(scene) {
       gain.gain.setValueAtTime(0.12, now + length - 0.06)
       gain.gain.linearRampToValueAtTime(0, now + length)
       osc.connect(gain)
-      gain.connect(nodes.master)
+      gain.connect(nodes.buses.sfx)
       osc.start(now)
       osc.stop(now + length + 0.02)
       osc.onended = () => {
@@ -1085,7 +1101,7 @@ export function createJuice(scene) {
     source.connect(filter)
     filter.connect(gain)
     gain.connect(pan)
-    pan.connect(nodes.master)
+    pan.connect(nodes.buses.engine)
     const offset = voice.phase % engineSample.buffer.duration
     source.start(now, offset)
     voice.source = source
@@ -1134,7 +1150,7 @@ export function createJuice(scene) {
     gain.gain.setValueAtTime(level, now + Math.max(attack + 0.02, dur - release))
     gain.gain.linearRampToValueAtTime(0, now + dur)
     source.connect(gain)
-    gain.connect(voice.pan || nodes.master)
+    gain.connect(voice.pan || nodes.buses.engine)
     source.start(now)
     source.stop(now + dur + 0.02)
     const rev = { source, gain, endAt: now + dur }
@@ -1203,7 +1219,7 @@ export function createJuice(scene) {
     source.connect(hip)
     hip.connect(gain)
     gain.connect(pan)
-    pan.connect(nodes.master)
+    pan.connect(nodes.buses.sfx)
     source.start(now, 0.2)
     gravelVoice.source = source
     gravelVoice.gain = gain
@@ -1325,12 +1341,22 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  // Volume settings, 0 to 1 each, on top of the mix's own levels. Master volume is in slowmoAudio.js.
+  function setVolumes(next) {
+    for (const name of BUSES) if (next[name] != null) volumes[name] = Math.max(0, Math.min(1, next[name]))
+    if (!nodes || !ctx) return
+    const now = ctx.currentTime
+    for (const name of BUSES) nodes.buses[name].gain.setTargetAtTime(volumes[name], now, 0.03)
+    nodes.crank.gain.setTargetAtTime(muted ? 0 : volumes.engine, now, 0.03)
+  }
+
   function setMuted(value) {
     muted = !!value
     if (!nodes) return
     try {
       const now = ctx.currentTime
       nodes.master.gain.setTargetAtTime(muted ? 0 : 0.2, now, 0.015)
+      nodes.crank.gain.setTargetAtTime(muted ? 0 : volumes.engine, now, 0.015)
       if (!muted) {
         if (musicGain) musicGain.gain.setTargetAtTime(musicOn ? MUSIC_LEVEL : 0, now, 0.05)
         return
@@ -1467,6 +1493,7 @@ export function createJuice(scene) {
     },
     setMuted,
     setMusicOn,
+    setVolumes,
     isMusicOn() {
       return musicOn
     },

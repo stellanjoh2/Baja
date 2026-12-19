@@ -695,7 +695,7 @@ async function createCheer(clusters) {
         const gain = ctx.createGain()
         gain.gain.value = 0
         source.connect(gain)
-        gain.connect(outputFor(ctx))
+        gain.connect(outputFor(ctx, 'world'))
         source.start()
         gains.push(gain)
       }
@@ -735,7 +735,7 @@ async function createCheer(clusters) {
         const gain = ctx.createGain()
         gain.gain.value = OUCH_LEVEL * fade * fade * (0.75 + Math.random() * 0.25)
         source.connect(gain)
-        gain.connect(outputFor(ctx))
+        gain.connect(outputFor(ctx, 'world'))
         voices++
         source.onended = () => {
           voices--
@@ -759,7 +759,7 @@ async function createCheer(clusters) {
         const gain = ctx.createGain()
         gain.gain.value = THUMP_LEVEL * fade * fade * (0.85 + Math.random() * 0.15)
         source.connect(gain)
-        gain.connect(outputFor(ctx))
+        gain.connect(outputFor(ctx, 'world'))
         thumpVoices++
         source.onended = () => {
           thumpVoices--
@@ -783,7 +783,7 @@ async function createCheer(clusters) {
         const gain = ctx.createGain()
         gain.gain.value = FLASH_LEVEL * fade * fade * (0.6 + Math.random() * 0.4)
         source.connect(gain)
-        gain.connect(outputFor(ctx))
+        gain.connect(outputFor(ctx, 'world'))
         clickVoices++
         source.onended = () => {
           clickVoices--

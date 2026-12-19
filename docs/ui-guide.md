@@ -20,13 +20,16 @@ built in this style, and everything else follows it.
 | `index.html` | The loading screen's markup and styles, inline so it shows before any script runs. Also the developer panels' styles (tuner, placer, photo mode, stats), which keep their own plainer look. |
 | `src/game/loading.js` | Drives the loading bar: the step names, how far each one is along, the fade out. |
 | `src/game/raceFlow.js` | Decides what the HUD shows during a race (place, lap, times, start lights, finish). |
+| `src/settings.js` | The settings: every one with its tab, kind, range and default, saved in the browser. The settings screen is built from it (section 6a). |
+| `src/game/applySettings.js` | What the look, shadow, resolution, sound and camera settings do to the game. |
 | `ui.html` + `src/uiPreview.js` | **Preview page, dev only.** Every screen with made-up data, no 3D world. Not in the build. |
 | `public/textures/logo.webp` | The logo, 960 px wide. The full-size file is in `originals/textures/logo_temp.png`, which git ignores. |
 
 ### The preview page
 
 Run `npx vite`, then open **http://localhost:5173/ui.html**. Buttons along the bottom switch screens: menu,
-each start light, racing, nitro on and low, a callout, paused, paused and muted, finished, HUD off.
+each start light, racing, nitro on and low, a callout, paused, each settings tab, finished, HUD off. The
+settings screens change the real saved settings, the same ones the game reads.
 **B** hides the buttons for a clean screenshot. The screen's name goes in the address (`ui.html#Paused`), so a
 link opens straight on it.
 
@@ -90,7 +93,8 @@ Every part has a fat ink outline, round ends and a hard shadow underneath, like 
 |---|---|---|---|
 | Main button | `.btn.btn-go` | Pill, `--gloss`, ink text, gloss streak along the top, 5 px ink shadow | Hover rises 2 px; pressed sinks 4 px onto its shadow; focus has a cream ring |
 | Second button | `.btn.btn-alt` | The same in `--gloss-cream` | As above |
-| Toggle, off | `.btn.is-off` | The same in `--gloss-dark` with cream text | Used for SOUND and MUSIC when off |
+| Switch | `.switch` | Small pill, 4 px ink border, a cream knob; `--gloss-dark` with OFF, `--gloss` with ON | Settings |
+| Slider | `.set-range` | The loading bar: chequer track, gloss fill up to the value, cream knob, value in gold beside it | Settings |
 | Chip | `.chip`, `.lap`, `.finish-kicker` | Small pill, `--gloss`, ink text | None |
 | Quiet chip | `.best`, `.nitro-key`, `.start-opt` | Small pill, `--gloss-dark`, cream text | `.start-opt` turns `--gloss` when chosen |
 | Bar | `.load-bar`, `.nitro-track`, `.bar` | Pill track with `--chequer`, filled with `--gloss` and a gloss streak | Nitro: brighter with a glow when burning, faded when low |
@@ -153,7 +157,7 @@ every screen:
 | 500 px high or less (phones on their side) | 1, with the phone sizes below |
 
 How: `fitUi()` in `hud.js` sets `--ui` to the smaller of height ÷ 900 and width ÷ 1600, on load and on every
-resize, and `hud.css` puts `zoom: var(--ui)` on `.hud` and `.pause`. On an ultrawide screen the height
+resize, and `hud.css` puts `zoom: var(--ui)` on `.hud`, `.pause` and `.settings`. On an ultrawide screen the height
 decides, so the HUD keeps its size and the extra width stays open. The minimap canvas draws at the screen's
 density times the scale, so it stays sharp.
 
@@ -170,8 +174,9 @@ Check a change at 1280×720, 1600×900, 3840×2160 and 814×380.
 | Screen | Where | Contents |
 |---|---|---|
 | **Loading** | Full screen, `index.html` | Bar with the current step and a percentage top left, logo bottom right. Fades out when the world is ready. |
-| **Menu** | Dark panel down the left side | Logo, chequer, tagline, RACE (main), AUTO-RACE (second), debug start points. Scrolls if the window is short. |
-| **Paused** | Centered card, on Esc | PAUSED, RESUME (main), SOUND, MUSIC, RESET CAR, RESTART RACE, MAIN MENU, a line of key hints. |
+| **Menu** | Dark panel down the left side | Logo, chequer, tagline, RACE (main), AUTO-RACE and SETTINGS (second), debug start points. Scrolls if the window is short. |
+| **Paused** | Centered card, on Esc | PAUSED, RESUME (main), SETTINGS, RESET CAR, RESTART RACE, MAIN MENU, a line of key hints. |
+| **Settings** | Centered card, 680 px, from the menu or pause | SETTINGS, a tab per section, a row per setting (name and hint left, control right), RESET TAB, a hint, BACK. Esc or a click outside goes back. The body scrolls; title, tabs and buttons stay. While it is open, the keys work its controls and drive nothing. |
 | **Finished** | Centered card | FINISH chip, total time, place and best lap, DRIVE AGAIN. The race HUD is hidden while it shows: results or HUD, never both. |
 
 ### Phones held sideways
@@ -195,8 +200,32 @@ the HUD's elements.
 | `setMinimap(points, x, z, yaw, others)` | `raceFlow.js`, each frame | Redraws the minimap canvas |
 | `callout(text)` | `simulate.js` | Pops a callout for 1.1 s |
 | `setPaused(bool)`, `setFinished(title, sub)` | `state.js`, `raceFlow.js` | Cards |
-| `setMuted`, `setMusicOn`, `setOff`, `toggle`, `flash` | various | Toggles, HUD on/off (H), a dark flash |
-| `onPlay`, `onAuto`, `onAgain`, `onResume`, `onResetCar`, `onRestart`, `onMenu`, `onMute`, `onMusic` | `raceFlow.js` | Button handlers |
+| `toggle()` | `input.js` (H) | Flips the Show HUD setting, which is saved |
+| `setOff(bool)`, `flash()` | preview page, various | Hides the race HUD for now without saving; a dark flash |
+| `openSettings(tab?)`, `closeSettings()`, `settingsOpen()` | buttons, `input.js` (Esc) | The settings screen |
+| `onPlay`, `onAuto`, `onAgain`, `onResume`, `onResetCar`, `onRestart`, `onMenu` | `raceFlow.js` | Button handlers |
+
+### 6a. Settings
+
+`src/settings.js` lists every setting in `SECTIONS`: Video, Effects, Sound, HUD, Camera. Each has a key, a
+label, a kind (`toggle`, `slider` or `choice`), a default, and for a slider its range and unit. `needs` names
+a switch that must be on for the setting to matter; its row is dimmed while that switch is off. The values
+are saved in `localStorage` under `bounce-club-settings-v1` as soon as they change.
+
+Read them from `settings`; change them only with `setSetting(key, value)`; hear about changes with
+`onSettings(fn)`. **To add one,** add a line to `SECTIONS` (the screen gets its row by itself), then make it do
+something: the HUD's own in `applyHudSettings()` in `hud.js`, the rest in `src/game/applySettings.js`, or in
+the file that uses it (the cameras read camera shake and crash shots straight from `settings`).
+
+| Tab | Settings | Done by |
+|---|---|---|
+| Video | Render resolution 50–100%, shadows, shadow detail (1024, 2048 or 2560 px map), brightness, colour | `renderer.js`, `applySettings.js` |
+| Effects | Bloom, ambient occlusion, sun flare, lens dirt, tilt-shift, vignette, chromatic aberration, nitro blur, distance haze, swaying plants | `playerLook()` puts them over the tuner's look; `main.js` for nitro blur |
+| Sound | Sound, master, music on and volume, engines, effects, world (crowd, wind, helicopter, seagulls) | `juice.js` buses and `slowmoAudio.js` `setVolume` |
+| HUD | Show HUD (off by default, as before; H flips it), HUD size 70–150%, km/h or mph, and each part on its own: position, lap, times, best lap, minimap, speedometer, nitro, start lights, callouts, status line | `hud.js`: `no-<part>` classes, `--hud-size` |
+| Camera | Starting camera, field of view −10° to +20°, camera shake, slow-motion crash shots, race intro flight | `raceFlow.js`, `main.js`, `chase.js`, `fps.js`, `crash.js` |
+
+Switching shadows on or off rebuilds the lit shaders once, so that change can hitch for a moment.
 
 `raceFlow.js` still passes `countdownLabel` to `setRace`, which ignores it. The start beeps still use it.
 

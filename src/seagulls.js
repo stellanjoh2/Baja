@@ -224,7 +224,7 @@ function createGullAudio(spots) {
       const buffer = await ctx.decodeAudioData(raw.slice(0))
       gain = ctx.createGain()
       gain.gain.value = 0
-      gain.connect(outputFor(ctx))
+      gain.connect(outputFor(ctx, 'world'))
       const restMs = buffer.duration * CRY_REST * 1000
       const play = () => {
         if (!gain || !ctx) return

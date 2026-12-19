@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { HEAD_MAX_RATE, HEAD_OMEGA, pickTruckAhead } from '../gaze.js'
 import { game } from '../game/state.js'
+import { settings } from '../settings.js'
 import { clamp } from '../track/math.js'
 import { damp } from './spring.js'
 
@@ -193,22 +194,30 @@ export function createFpsCam({ car, racers, camera }) {
       driverActor.parent.getWorldPosition(tmpB)
       camera.position.addScaledVector(up, tmpA.copy(camera.position).sub(tmpB).dot(up) * 0.05)
     }
-    const { rumble, rumbleX } = fpsHead
+    // Camera shake in the settings scales the whole head: bob, rumble and the knocks from hits.
+    const k = settings.shake / 100
+    const rumble = fpsHead.rumble * k
+    const rumbleX = fpsHead.rumbleX * k
+    const hy = fpsHead.y * k
+    const hx = fpsHead.x * k
+    const hz = fpsHead.z * k
+    const side = ramHead.side * k
+    const ahead = ramHead.ahead * k
     camera.position
-      .addScaledVector(up, fpsHead.y + rumble)
-      .addScaledVector(fpsRight, fpsHead.x + rumbleX + ramHead.side * RAM_SHIFT)
-      .addScaledVector(forward, fpsHead.z + ramHead.ahead * RAM_SHIFT)
+      .addScaledVector(up, hy + rumble)
+      .addScaledVector(fpsRight, hx + rumbleX + side * RAM_SHIFT)
+      .addScaledVector(forward, hz + ahead * RAM_SHIFT)
     look.copy(camera.position).addScaledVector(forward, 12).addScaledVector(up, -1.4)
     if (replayMode === 'fps') trackTruckAhead(dt)
     camera.lookAt(look)
     // The head nods with the fore-aft lag and tilts into the sideways one.
-    camera.rotateX(fpsHead.y * 0.5 - fpsHead.z * 0.9 + rumble * 1.5)
-    camera.rotateZ(-fpsHead.x * 1.6 + rumbleX * 1.2)
-    const rattle = ramHead.rattle * RAM_RATTLE
+    camera.rotateX(hy * 0.5 - hz * 0.9 + rumble * 1.5)
+    camera.rotateZ(-hx * 1.6 + rumbleX * 1.2)
+    const rattle = ramHead.rattle * RAM_RATTLE * k
     const t = ramHead.t
-    camera.rotateY(-ramHead.side * RAM_YAW + Math.sin(t * 47 + 0.6) * rattle * 0.5)
-    camera.rotateX(-ramHead.ahead * RAM_PITCH + (Math.sin(t * 58) * 0.6 + Math.sin(t * 37 + 1.1) * 0.4) * rattle)
-    camera.rotateZ(-ramHead.side * RAM_ROLL + Math.sin(t * 43 + 2) * rattle * 0.8)
+    camera.rotateY(-side * RAM_YAW + Math.sin(t * 47 + 0.6) * rattle * 0.5)
+    camera.rotateX(-ahead * RAM_PITCH + (Math.sin(t * 58) * 0.6 + Math.sin(t * 37 + 1.1) * 0.4) * rattle)
+    camera.rotateZ(-side * RAM_ROLL + Math.sin(t * 43 + 2) * rattle * 0.8)
     camera.fov = 60
     camera.updateProjectionMatrix()
   }

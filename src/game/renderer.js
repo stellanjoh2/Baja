@@ -1,6 +1,7 @@
 // The renderer, its size, and the three.js Inspector.
 import * as THREE from 'three/webgpu'
 import { startTextures } from '../loaders.js'
+import { settings } from '../settings.js'
 import { actions } from './input.js'
 import { game } from './state.js'
 
@@ -11,7 +12,9 @@ export async function createRenderer() {
   const fitRenderer = () => {
     // Photo mode can crop the view to a picture format, and renders larger for the frame it saves.
     const { w, h } = game.photo?.frame() ?? { w: innerWidth, h: innerHeight }
-    renderer.setPixelRatio(game.photo?.pixelRatio(w, h) ?? Math.min(devicePixelRatio, 2, MAX_RENDER_WIDTH / w, MAX_RENDER_HEIGHT / h))
+    // Render resolution in the settings scales the game's own; photo mode keeps its full size.
+    const scale = settings.renderScale / 100
+    renderer.setPixelRatio(game.photo?.pixelRatio(w, h) ?? Math.min(devicePixelRatio, 2, MAX_RENDER_WIDTH / w, MAX_RENDER_HEIGHT / h) * scale)
     renderer.setSize(w, h)
     renderer.domElement.style.margin = `${(innerHeight - h) / 2}px 0 0 ${(innerWidth - w) / 2}px`
   }

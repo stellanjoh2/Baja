@@ -20,6 +20,7 @@ import { setAsphaltSun, terrainHeight } from '../track.js'
 import { setTruckBrightness, SHADOW_LAYER } from '../truck.js'
 import { createWater } from '../water.js'
 import { setWoodLook } from '../wood.js'
+import { playerLook } from './applySettings.js'
 import { game } from './state.js'
 
 // The gain and turn fit this file to the look settings, which were tuned on an earlier sky:
@@ -107,13 +108,14 @@ export async function createSky({ renderer, scene, debug }) {
   const SUN_OFFSET = new THREE.Vector3()
   // Toward the sun in the sky picture, for the lens effects. The sunlight comes from SUN_OFFSET.
   const flareDir = new THREE.Vector3()
-  const SHADOW_TEXEL = (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x
   const sunViewInverse = new THREE.Matrix4()
   const sunView = new THREE.Matrix4()
 
   // Filled in by whoever makes them. applyLook skips what isn't there yet.
   const made = { juice: null, grade: null, lensFlare: null, truckModel: null, vistas: null }
-  function applyLook(s) {
+  // s: the tuner's look. The player's settings (brightness, effects switched off) go on top of it.
+  function applyLook(tunerLook) {
+    const s = playerLook(tunerLook)
     if (made.truckModel) setTruckBrightness(made.truckModel, s.carBrightness)
     setPalmBrightness(s.palmBrightness)
     setFoliageHue(s.foliageHue)
@@ -183,6 +185,8 @@ export async function createSky({ renderer, scene, debug }) {
       tmpA.y = terrainHeight(tmpA.x, tmpA.z)
     }
     tmpA.applyMatrix4(sunView)
+    // Shadow detail in the settings changes the map size, so the texel is worked out each time.
+    const SHADOW_TEXEL = (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x
     tmpA.x = Math.round(tmpA.x / SHADOW_TEXEL) * SHADOW_TEXEL
     tmpA.y = Math.round(tmpA.y / SHADOW_TEXEL) * SHADOW_TEXEL
     tmpA.applyMatrix4(sunViewInverse)

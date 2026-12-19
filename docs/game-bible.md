@@ -154,6 +154,11 @@ Today all four trucks are the same model with the same handling. Do you want:
 
 Any driving key on the menu starts a race. W skips the intro flight.
 
+**[Built] Settings** (main menu and pause): video (resolution, shadows, brightness, colour), every screen effect
+on or off, sound and five volume levels, the HUD (on or off, size, km/h or mph, each part on its own) and the
+camera (starting view, field of view, shake, crash slow-motion, intro flight). Saved in the browser.
+See docs/ui-guide.md, section 6a.
+
 **[Proposed]** Give the gamepad Start (pause), Back/View (camera) and the right stick (look around), so a race can
 be played start to finish without the keyboard.
 

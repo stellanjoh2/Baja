@@ -3,6 +3,8 @@ import { observe, resetProgress, startRacer } from '../ai.js'
 import { begin, countdownLabel, formatTime, skipIntro, startLights } from '../race.js'
 import { PLAYER_SLOT } from '../rivals.js'
 import { CENTERLINE, gridPose, nearestOnTrack, START_POINTS } from '../track.js'
+import { settings } from '../settings.js'
+import { startCam } from './applySettings.js'
 import { actions } from './input.js'
 import { game, REPLAY_CAMS, REPLAY_LABELS, setPaused } from './state.js'
 
@@ -40,12 +42,18 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     nitro.active = false
     car.finishPlace = 0
     resetProgress(playerProgress, observe(body, vehicle, playerView).s, !!car.startPoint)
+    if (!game.autoRace) {
+      game.playCam = startCam()
+      game.cameraSnap = true
+    }
     if (game.autoRace) {
       game.cameraHigh = true
       startRacer(playerRacer, grid, !!car.startPoint)
       playerRacer.input.padName = 'Auto-race'
     }
     intro.arm()
+    // Race intro flight off in the settings: straight to the grid, as if W had been pressed.
+    if (!settings.intro) skipIntro(race)
     heli.reset(playerProgress.value || 0)
     drone.reset()
     juice.engineStart()
@@ -54,16 +62,6 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   game.hud.onAuto(() => startRace(true))
   game.hud.onAgain(() => startRace(game.autoRace))
   game.hud.onResume(() => setPaused(false))
-  game.hud.onMute(() => {
-    const next = !game.hud.isMuted()
-    game.hud.setMuted(next)
-    juice.setMuted(next)
-  })
-  game.hud.onMusic(() => {
-    const next = !game.hud.isMusicOn()
-    game.hud.setMusicOn(next)
-    juice.setMusicOn(next)
-  })
   game.hud.onResetCar(() => {
     endCrash()
     resetCar('Reset')

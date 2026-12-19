@@ -3,6 +3,7 @@
 import * as THREE from 'three/webgpu'
 import { groundFace, terrainHeight } from '../track.js'
 import { game, PLAY_CAMS } from '../game/state.js'
+import { settings } from '../settings.js'
 import { clamp } from '../track/math.js'
 import { damp, dampFollow, smooth01 } from './spring.js'
 
@@ -80,6 +81,8 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
   // gain scales a landing's kick and its cap; hits stay at 1. A later hit
   // does not pull a landing that already exceeded the hit cap back down.
   function kickCam(intensity, rollSign, gain = 1) {
+    // Camera shake in the settings: 0 keeps the chase cam still on landings and hits.
+    intensity *= settings.shake / 100
     if (!(intensity > 0)) return
     const yCap = 3.28125 * gain
     const pitchCap = 1.328125 * gain

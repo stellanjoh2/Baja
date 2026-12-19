@@ -10,6 +10,7 @@ import { preloadAssets, releasePreload } from './preload.js'
 import { createRace } from './race.js'
 import { PLAYER_SLOT } from './rivals.js'
 import { gridPose, START_POINTS } from './track.js'
+import { settings } from './settings.js'
 import { createTuner } from './tuner.js'
 import { actions, keys, readInput } from './game/input.js'
 import { game, PLAY_CAMS, REPLAY_CAMS, setPaused } from './game/state.js'
@@ -20,6 +21,7 @@ import { createFpsCam } from './cameras/fps.js'
 import { createIntro } from './cameras/intro.js'
 import { createReplay } from './cameras/replay.js'
 import { createFreeCam, createTopCam } from './cameras/views.js'
+import { connectSettings } from './game/applySettings.js'
 import { createContacts } from './game/contacts.js'
 import { createDebugView } from './game/debugView.js'
 import { hideLoading, showLoadError, showLoading, showProgress } from './game/loading.js'
@@ -127,6 +129,8 @@ async function main() {
     },
   })
   tuner.addTab('PHOTOMODE', game.photo.page, game.photo.enter)
+  // The player's settings, now that everything they reach is built. Applies the saved ones once.
+  connectSettings({ sun: sky.sun, juice, refreshLook: () => applyLook(tuner.settings), fitView })
   actions.closePanel = tuner.close
   actions.stowPanel = tuner.toggleStowed
   chase.listen()
@@ -231,7 +235,13 @@ async function main() {
     props.lensFlare.update(dt)
     // Radial blur and the cool tint are the driving lens. Broadcast cuts, freecam, and the start shots stay clean.
     const playerCam = !game.placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2 && !crashView
-    grade.setNitro(game.paused || !playerCam ? 0 : car.nitroVisual)
+    grade.setNitro(game.paused || !playerCam || !settings.nitroBlur ? 0 : car.nitroVisual)
+    // Field of view in the settings: added to the driving cameras for this render only, as each sets its own every frame.
+    const fovAdd = playerCam && playView ? settings.fov : 0
+    if (fovAdd) {
+      camera.fov += fovAdd
+      camera.updateProjectionMatrix()
+    }
     try {
       grade.setSun(flareDir)
       grade.render()
@@ -239,6 +249,11 @@ async function main() {
     } catch (error) {
       game.hud.setStatus(error.message || String(error))
       return
+    } finally {
+      if (fovAdd) {
+        camera.fov -= fovAdd
+        camera.updateProjectionMatrix()
+      }
     }
     if (photoStep) game.paused = true
     debug.refreshStats()

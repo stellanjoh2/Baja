@@ -5,6 +5,7 @@ import { groundColorAt, onPavement } from '../track.js'
 import { CORNERS, poseWheels } from '../truck.js'
 import { clamp } from '../track/math.js'
 import { game } from './state.js'
+import { settings } from '../settings.js'
 
 export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props }) {
   const { model, truck, body, vehicle, nitro, velocity, forward, suspension } = car
@@ -50,7 +51,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     syncVisuals(car.steerAngle, alpha)
     rivals.sync(alpha, simDt, juice)
     driverHeads.forEach((head, i) => head.update(simDt, racers[i], racers))
-    crowd.update(simDt, model.position.x, model.position.z, game.paused || game.hud.isMuted())
+    crowd.update(simDt, model.position.x, model.position.z, game.paused || !settings.sound)
     props.updateShore(simDt)
     forward.set(0, 0, 1).applyQuaternion(model.quaternion)
     car.nitroVisual = truck.flame.update(!game.paused && nitro.active, game.paused ? dt : simDt, game.paused ? null : {

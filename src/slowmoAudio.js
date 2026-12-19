@@ -9,6 +9,14 @@ const LOWEST_RATE = 0.5
 const GLIDE = 0.05
 
 const outputs = new Map()
+// Volume settings: master scales every sound, world scales the systems that ask for the 'world' channel
+// (crowd, helicopter, seagulls). The game's own channels are in juice.js (setVolumes).
+const volume = { master: 1, world: 1 }
+const levels = new Map()
+
+function levelFor(channel) {
+  return volume.master * (channel === 'world' ? volume.world : 1)
+}
 const sources = new Set()
 let amount = 0
 let cents = 0
@@ -35,17 +43,34 @@ if (Base) {
   track(Base.prototype, 'createOscillator')
 }
 
-// Connect to this instead of ctx.destination.
-export function outputFor(ctx) {
+// Connect to this instead of ctx.destination. channel: 'world' for scenery sounds, else left out.
+export function outputFor(ctx, channel = 'game') {
   let out = outputs.get(ctx)
   if (out) return out
   out = ctx.createBiquadFilter()
   out.type = 'lowpass'
   out.frequency.value = cutoff()
   out.Q.value = 0.9
-  out.connect(ctx.destination)
+  const level = ctx.createGain()
+  level.gain.value = levelFor(channel)
+  out.connect(level)
+  level.connect(ctx.destination)
   outputs.set(ctx, out)
+  levels.set(ctx, { level, channel })
   return out
+}
+
+// master and world, 0 to 1. Either may be left out.
+export function setVolume(next) {
+  if (next.master != null) volume.master = Math.max(0, Math.min(1, next.master))
+  if (next.world != null) volume.world = Math.max(0, Math.min(1, next.world))
+  for (const [ctx, { level, channel }] of levels) {
+    if (ctx.state === 'closed') {
+      levels.delete(ctx)
+      continue
+    }
+    level.gain.setTargetAtTime(levelFor(channel), ctx.currentTime, 0.03)
+  }
 }
 
 // 0 is normal, 1 is fully slowed: an octave down and under water.

@@ -3,6 +3,7 @@
 // Keep it in step with hud.js: a new screen or HUD call gets a state here. See docs/ui-guide.md.
 import { createHud } from './hud.js'
 import { BLUE, GREEN, RED, css } from './palette.js'
+import { SECTIONS } from './settings.js'
 
 const hud = createHud(['Chicane', 'Ocean drive', 'Waterfront', 'Bridge', 'Beach loop'])
 hud.setOff(false)
@@ -57,12 +58,12 @@ const STATES = {
     racing()
     hud.setPaused(true)
   },
-  'Paused, muted': () => {
+  // The settings screen, one state per tab, over the pause card. Changes here are the real saved settings.
+  ...Object.fromEntries(SECTIONS.map((section, i) => [`Settings: ${section.label}`, () => {
     racing()
-    hud.setMuted(true)
-    hud.setMusicOn(false)
     hud.setPaused(true)
-  },
+    hud.openSettings(i)
+  }])),
   Finished: () => {
     racing({ phase: 'finished', position: '1st / 4' })
     hud.setFinished('3:07.42', '1st place · New best lap')
@@ -85,9 +86,8 @@ const buttons = Object.keys(STATES).map((name) => {
 })
 
 function show(name) {
+  hud.closeSettings()
   hud.setOff(false)
-  hud.setMuted(false)
-  hud.setMusicOn(true)
   STATES[name]()
   buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.textContent === name)))
   history.replaceState(null, '', `#${encodeURIComponent(name)}`)
@@ -98,6 +98,7 @@ window.addEventListener('hashchange', () => {
   if (name in STATES) show(name)
 })
 window.addEventListener('keydown', (event) => {
-  if (event.code === 'KeyB') bar.classList.toggle('is-hidden')
+  if (event.code === 'KeyB' && !hud.settingsOpen()) bar.classList.toggle('is-hidden')
+  if (event.code === 'Escape') hud.closeSettings()
 })
 show(decodeURIComponent(location.hash.slice(1)) in STATES ? decodeURIComponent(location.hash.slice(1)) : 'Menu')

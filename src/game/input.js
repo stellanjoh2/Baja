@@ -20,6 +20,12 @@ export const actions = {
 }
 
 window.addEventListener('keydown', (event) => {
+  // The settings screen takes the keys while it is open: Esc goes back, the rest work its controls
+  // (arrows move a slider) and none of them drive or start a race.
+  if (game.hud?.settingsOpen()) {
+    if (event.code === 'Escape' && !event.repeat) game.hud.closeSettings()
+    return
+  }
   keys.add(event.code)
   if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault()
   if (game.placeMode && (event.code === 'F3' || event.code === 'F4' || event.code === 'Escape')) {

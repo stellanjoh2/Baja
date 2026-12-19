@@ -190,7 +190,7 @@ function createHeliAudio() {
       gain = ctx.createGain()
       gain.gain.value = 0
       source.connect(gain)
-      gain.connect(outputFor(ctx))
+      gain.connect(outputFor(ctx, 'world'))
       source.start()
     } catch (err) {
       try {

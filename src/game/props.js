@@ -36,6 +36,7 @@ import { showLoading } from './loading.js'
 import { clamp } from '../track/math.js'
 import { game, REPLAY_CAMS } from './state.js'
 import { cineClock, poleSubject } from '../cameras/intro.js'
+import { settings } from '../settings.js'
 
 export async function buildProps({ world, scene, camera, sky, juice, refreshLook }) {
   const { skyAt, flareDir, water } = sky
@@ -116,14 +117,14 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     seagulls.update(simDt, {
       listenX: camera.position.x,
       listenZ: camera.position.z,
-      silent: game.hud.isMuted(),
+      silent: !settings.sound,
     })
     flag.update(simDt)
     advanceWind(simDt)
     water.advance(simDt)
     heli.update(game.paused ? dt : simDt, {
       paused: game.paused,
-      silent: game.hud.isMuted(),
+      silent: !settings.sound,
       follow: race.phase === 'racing' || race.phase === 'countdown' || race.phase === 'finished',
       racing: race.phase === 'racing',
       filming: game.autoRace && REPLAY_CAMS[game.replayCam] === 'heli',

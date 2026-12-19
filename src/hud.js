@@ -1,5 +1,6 @@
 import './hud.css'
 import { CREAM, YELLOW, css } from './palette.js'
+import { onSettings, resetSettings, SECTIONS, setSetting, settings } from './settings.js'
 
 const START_KEY = 'madcup-debug-start'
 // The outline colour of the interface (--ink in index.html).
@@ -27,6 +28,8 @@ export function createHud(startNames = []) {
   playBtn.type = 'button'
   const autoBtn = add('button', 'btn btn-alt', menu, 'AUTO-RACE')
   autoBtn.type = 'button'
+  const menuSettingsBtn = add('button', 'btn btn-alt', menu, 'SETTINGS')
+  menuSettingsBtn.type = 'button'
 
   // Index into startNames, or -1 for the start line. Kept through reloads of this tab.
   let startIndex = -1
@@ -79,10 +82,8 @@ export function createHud(startNames = []) {
   add('div', 'accent', pauseCard)
   const resumeBtn = add('button', 'btn btn-go', pauseCard, 'RESUME')
   resumeBtn.type = 'button'
-  const muteBtn = add('button', 'btn btn-alt', pauseCard, 'SOUND: ON')
-  muteBtn.type = 'button'
-  const musicBtn = add('button', 'btn btn-alt', pauseCard, 'MUSIC: ON')
-  musicBtn.type = 'button'
+  const pauseSettingsBtn = add('button', 'btn btn-alt', pauseCard, 'SETTINGS')
+  pauseSettingsBtn.type = 'button'
   const resetBtn = add('button', 'btn btn-alt', pauseCard, 'RESET CAR')
   resetBtn.type = 'button'
   const restartBtn = add('button', 'btn btn-alt', pauseCard, 'RESTART RACE')
@@ -98,7 +99,7 @@ export function createHud(startNames = []) {
   const gauges = add('div', 'gauges', dock)
   const speed = add('div', 'speed', gauges)
   const speedNum = add('span', 'speed-num', speed, '0')
-  add('span', 'speed-unit', speed, 'km/h')
+  const speedUnit = add('span', 'speed-unit', speed, 'km/h')
   const nitro = add('div', 'nitro', gauges)
   add('span', 'nitro-key', nitro, 'SHIFT')
   const nitroTrack = add('div', 'nitro-track', nitro)
@@ -146,10 +147,6 @@ export function createHud(startNames = []) {
   let resetFn = () => {}
   let restartFn = () => {}
   let menuFn = () => {}
-  let muteFn = () => {}
-  let musicFn = () => {}
-  let muted = false
-  let musicOn = true
   let flashGen = 0
   let calloutGen = 0
   playBtn.addEventListener('click', () => playFn())
@@ -159,18 +156,166 @@ export function createHud(startNames = []) {
   resetBtn.addEventListener('click', () => resetFn())
   restartBtn.addEventListener('click', () => restartFn())
   menuBtn.addEventListener('click', () => menuFn())
-  muteBtn.addEventListener('click', () => muteFn())
-  musicBtn.addEventListener('click', () => musicFn())
+  menuSettingsBtn.addEventListener('click', () => openSettings())
+  pauseSettingsBtn.addEventListener('click', () => openSettings())
 
-  function syncMuteLabel() {
-    muteBtn.textContent = muted ? 'SOUND: OFF' : 'SOUND: ON'
-    muteBtn.classList.toggle('is-off', muted)
+  // ---------- Settings screen ----------
+  // Built from SECTIONS in settings.js: a tab per section, a row per setting. Outside the HUD root, like
+  // the pause card, so it opens from the main menu and from pause alike.
+  const panel = add('div', 'settings', document.body)
+  const panelCard = add('div', 'settings-card', panel)
+  panelCard.setAttribute('role', 'dialog')
+  panelCard.setAttribute('aria-label', 'Settings')
+  const panelHead = add('div', 'settings-head', panelCard)
+  add('div', 'settings-title', panelHead, 'SETTINGS')
+  const tabs = add('div', 'settings-tabs', panelHead)
+  tabs.setAttribute('role', 'tablist')
+  const panelBody = add('div', 'settings-body', panelCard)
+  const panelFoot = add('div', 'settings-foot', panelCard)
+  const resetTabBtn = add('button', 'btn btn-alt btn-sm', panelFoot, 'RESET TAB')
+  resetTabBtn.type = 'button'
+  add('span', 'settings-hint', panelFoot, 'Saved as you change them · ESC back')
+  const backBtn = add('button', 'btn btn-go btn-sm', panelFoot, 'BACK')
+  backBtn.type = 'button'
+
+  // key -> a function that shows the setting's current value in its control.
+  const syncers = new Map()
+  const rows = []
+  const tabBtns = []
+  const pages = SECTIONS.map((section, i) => {
+    const tab = add('button', 'settings-tab', tabs, section.label)
+    tab.type = 'button'
+    tab.setAttribute('role', 'tab')
+    tab.addEventListener('click', () => showTab(i))
+    tabBtns.push(tab)
+    const page = add('div', 'settings-page', panelBody)
+    page.setAttribute('role', 'tabpanel')
+    for (const item of section.items) {
+      const row = add('div', 'set-row', page)
+      const text = add('div', 'set-text', row)
+      const id = `set-${item.key}`
+      const label = add('label', 'set-label', text, item.label)
+      label.htmlFor = id
+      if (item.hint) add('div', 'set-hint', text, item.hint)
+      rows.push({ row, item })
+      if (item.type === 'toggle') {
+        const btn = add('button', 'switch', row)
+        btn.type = 'button'
+        btn.id = id
+        add('span', 'switch-knob', btn)
+        const word = add('span', 'switch-word', btn)
+        btn.addEventListener('click', () => setSetting(item.key, !settings[item.key]))
+        syncers.set(item.key, () => {
+          const on = settings[item.key]
+          btn.setAttribute('aria-pressed', String(on))
+          word.textContent = on ? 'ON' : 'OFF'
+        })
+      } else if (item.type === 'slider') {
+        const wrap = add('div', 'set-slider', row)
+        const input = add('input', 'set-range', wrap)
+        input.type = 'range'
+        input.id = id
+        input.min = item.min
+        input.max = item.max
+        input.step = item.step
+        const out = add('output', 'set-value', wrap)
+        input.addEventListener('input', () => setSetting(item.key, Number(input.value)))
+        syncers.set(item.key, () => {
+          const v = settings[item.key]
+          input.value = String(v)
+          input.style.setProperty('--fill', `${((v - item.min) / (item.max - item.min)) * 100}%`)
+          out.textContent = `${v > 0 && item.min < 0 ? '+' : ''}${v}${item.unit ?? ''}`
+        })
+      } else {
+        const group = add('div', 'set-choice', row)
+        group.setAttribute('role', 'radiogroup')
+        group.id = id
+        const btns = item.options.map(([value, name]) => {
+          const btn = add('button', 'start-opt', group, name)
+          btn.type = 'button'
+          btn.addEventListener('click', () => setSetting(item.key, value))
+          return [value, btn]
+        })
+        syncers.set(item.key, () => {
+          for (const [value, btn] of btns) btn.setAttribute('aria-pressed', String(settings[item.key] === value))
+        })
+      }
+    }
+    return page
+  })
+
+  let tabIndex = 0
+  function showTab(i) {
+    tabIndex = i
+    pages.forEach((page, j) => page.classList.toggle('on', j === i))
+    tabBtns.forEach((tab, j) => tab.setAttribute('aria-selected', String(j === i)))
+    panelBody.scrollTop = 0
+  }
+  showTab(0)
+
+  function syncPanel() {
+    for (const sync of syncers.values()) sync()
+    // A setting that only matters while another one is on is dimmed while it is off.
+    for (const { row, item } of rows) row.classList.toggle('is-dim', !!item.needs && !settings[item.needs])
   }
 
-  function syncMusicLabel() {
-    musicBtn.textContent = musicOn ? 'MUSIC: ON' : 'MUSIC: OFF'
-    musicBtn.classList.toggle('is-off', !musicOn)
+  let settingsOpen = false
+  let reopenFocus = null
+  // tab: which section to open on, by index into SECTIONS; left out, the last one shown.
+  function openSettings(tab) {
+    settingsOpen = true
+    reopenFocus = document.activeElement
+    if (Number.isInteger(tab)) showTab(tab)
+    syncPanel()
+    panel.classList.add('on')
+    pause.classList.add('has-settings')
+    tabBtns[tabIndex].focus({ preventScroll: true })
   }
+  function closeSettings() {
+    if (!settingsOpen) return
+    settingsOpen = false
+    panel.classList.remove('on')
+    pause.classList.remove('has-settings')
+    reopenFocus?.focus?.({ preventScroll: true })
+  }
+  backBtn.addEventListener('click', closeSettings)
+  resetTabBtn.addEventListener('click', () => resetSettings(SECTIONS[tabIndex].id))
+  // A click on the dimmed backdrop, outside the card, closes it too.
+  panel.addEventListener('click', (event) => {
+    if (event.target === panel) closeSettings()
+  })
+
+  // ---------- What the HUD settings change ----------
+  // Each HUD part can be switched off on its own: a no-<part> class on the root hides it (hud.css).
+  const PARTS = {
+    hudPosition: 'no-pos',
+    hudLap: 'no-lap',
+    hudTimes: 'no-times',
+    hudBest: 'no-best',
+    hudMinimap: 'no-minimap',
+    hudSpeed: 'no-speed',
+    hudNitro: 'no-nitro',
+    hudLights: 'no-lights',
+    hudCallouts: 'no-callouts',
+    hudStatus: 'no-status',
+  }
+  let lastKmh = 0
+  function applyHudSettings() {
+    root.classList.toggle('is-off', !settings.hud)
+    for (const [key, cls] of Object.entries(PARTS)) root.classList.toggle(cls, !settings[key])
+    document.documentElement.style.setProperty('--hud-size', String(settings.hudScale / 100))
+    speedUnit.textContent = settings.units === 'mph' ? 'mph' : 'km/h'
+    showSpeed()
+  }
+  function showSpeed() {
+    const shown = settings.units === 'mph' ? lastKmh * 0.621371 : lastKmh
+    speedNum.textContent = String(Math.max(0, Math.round(shown)))
+  }
+  applyHudSettings()
+  onSettings(() => {
+    applyHudSettings()
+    if (settingsOpen) syncPanel()
+  })
 
   return {
     startIndex() {
@@ -188,12 +333,6 @@ export function createHud(startNames = []) {
     onMenu(fn) {
       menuFn = fn
     },
-    onMute(fn) {
-      muteFn = fn
-    },
-    onMusic(fn) {
-      musicFn = fn
-    },
     onPlay(fn) {
       playFn = fn
     },
@@ -203,29 +342,22 @@ export function createHud(startNames = []) {
     onAgain(fn) {
       againFn = fn
     },
-    setMuted(value) {
-      muted = !!value
-      syncMuteLabel()
-    },
-    isMuted() {
-      return muted
-    },
-    setMusicOn(value) {
-      musicOn = !!value
-      syncMusicLabel()
-    },
-    isMusicOn() {
-      return musicOn
+    openSettings,
+    closeSettings,
+    settingsOpen() {
+      return settingsOpen
     },
     setMenuVisible(visible) {
       menu.classList.toggle('is-hidden', !visible)
       dock.classList.toggle('is-hidden', !!visible)
     },
+    // Shows or hides the race HUD for now, without changing the saved setting. For the preview page.
     setOff(off) {
       root.classList.toggle('is-off', !!off)
     },
+    // H: flips the Show HUD setting, which is kept.
     toggle() {
-      root.classList.toggle('is-off')
+      setSetting('hud', !settings.hud)
     },
     setFinished(title, sub) {
       const show = title != null
@@ -238,8 +370,10 @@ export function createHud(startNames = []) {
     setPaused(visible) {
       pause.classList.toggle('on', !!visible)
     },
+    // Always in km/h; shown in the unit the settings ask for.
     setSpeed(kmhNumber) {
-      speedNum.textContent = String(Math.max(0, Math.round(kmhNumber)))
+      lastKmh = kmhNumber
+      showSpeed()
     },
     setBars(travels) {
       for (let i = 0; i < 4; i++) {

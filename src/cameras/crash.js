@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { setSlowmo } from '../slowmoAudio.js'
 import { terrainHeight } from '../track.js'
 import { game } from '../game/state.js'
+import { settings } from '../settings.js'
 import { clamp } from '../track/math.js'
 import { smooth01 } from './spring.js'
 
@@ -65,7 +66,7 @@ export function createCrashCam({ race, car, rivals, truckBodies, crowd, heli, ca
 
   // who is the truck's index in truckBodies; 0 is the player's.
   function noteCrowdHit(n, who, clock) {
-    if (crash.on || race.phase === 'countdown') return
+    if (crash.on || race.phase === 'countdown' || !settings.crashCam) return
     if (who > 0 && !game.autoRace) return
     const v = truckBodies[who].linvel()
     if (Math.hypot(v.x, v.z) < CRASH_MIN_SPEED) return
