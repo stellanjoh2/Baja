@@ -84,7 +84,7 @@ window.addEventListener('keydown', (event) => {
   // Before the menu check below, so the press that starts a race doesn't also skip its intro.
   if (event.code === 'KeyW' && !event.repeat && !game.placeMode) actions.skipRaceIntro?.()
   if (game.hud && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(event.code)) {
-    game.hud.setMenuVisible(false)
+    // The race start hides the menu, under the screen wipe.
     actions.startFromMenu?.()
   }
 })

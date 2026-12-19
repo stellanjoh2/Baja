@@ -49,6 +49,7 @@ export const SECTIONS = [
         hint: 'Bumps, landings, nitro, gravel, start lights' },
       { key: 'worldVolume', label: 'World', type: 'slider', min: 0, max: 100, step: 5, unit: '%', default: 100, needs: 'sound',
         hint: 'Crowd, wind, helicopter, seagulls' },
+      { key: 'uiSounds', label: 'Menu sounds', type: 'toggle', default: true, needs: 'sound' },
     ],
   },
   {
@@ -57,6 +58,8 @@ export const SECTIONS = [
     items: [
       // Off by default, as the game has always started: H shows it, and the choice is kept.
       { key: 'hud', label: 'Show HUD', type: 'toggle', default: false, hint: 'Also H while racing' },
+      { key: 'uiMotion', label: 'Interface animations', type: 'toggle', default: true,
+        hint: 'Screen wipes, pop-ins and count-ups' },
       { key: 'hudScale', label: 'HUD size', type: 'slider', min: 70, max: 150, step: 5, unit: '%', default: 100 },
       { key: 'units', label: 'Speed in', type: 'choice', default: 'kmh', options: [['kmh', 'km/h'], ['mph', 'mph']] },
       { key: 'hudPosition', label: 'Position', type: 'toggle', default: true },

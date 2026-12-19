@@ -21,6 +21,7 @@ built in this style, and everything else follows it.
 | `src/game/loading.js` | Drives the loading bar: the step names, how far each one is along, the fade out. |
 | `src/game/raceFlow.js` | Decides what the HUD shows during a race (place, lap, times, start lights, finish). |
 | `src/settings.js` | The settings: every one with its tab, kind, range and default, saved in the browser. The settings screen is built from it (section 6a). |
+| `src/uiSound.js` | The interface's sounds, made in code (section 6b). |
 | `src/game/applySettings.js` | What the look, shadow, resolution, sound and camera settings do to the game. |
 | `ui.html` + `src/uiPreview.js` | **Preview page, dev only.** Every screen with made-up data, no 3D world. Not in the build. |
 | `public/textures/logo.webp` | The logo, 960 px wide. The full-size file is in `originals/textures/logo_temp.png`, which git ignores. |
@@ -28,7 +29,8 @@ built in this style, and everything else follows it.
 ### The preview page
 
 Run `npx vite`, then open **http://localhost:5173/ui.html**. Buttons along the bottom switch screens: menu,
-each start light, racing, nitro on and low, a callout, paused, each settings tab, finished, HUD off. The
+each start light, racing, nitro on and low, a callout, paused, each settings tab, finished, the screen wipe,
+HUD off. The
 settings screens change the real saved settings, the same ones the game reads.
 **B** hides the buttons for a clean screenshot. The screen's name goes in the address (`ui.html#Paused`), so a
 link opens straight on it.
@@ -221,13 +223,47 @@ the file that uses it (the cameras read camera shake and crash shots straight fr
 |---|---|---|
 | Video | Render resolution 50–100%, shadows, shadow detail (1024, 2048 or 2560 px map), brightness, colour | `renderer.js`, `applySettings.js` |
 | Effects | Bloom, ambient occlusion, sun flare, lens dirt, tilt-shift, vignette, chromatic aberration, nitro blur, distance haze, swaying plants | `playerLook()` puts them over the tuner's look; `main.js` for nitro blur |
-| Sound | Sound, master, music on and volume, engines, effects, world (crowd, wind, helicopter, seagulls) | `juice.js` buses and `slowmoAudio.js` `setVolume` |
-| HUD | Show HUD (off by default, as before; H flips it), HUD size 70–150%, km/h or mph, and each part on its own: position, lap, times, best lap, minimap, speedometer, nitro, start lights, callouts, status line | `hud.js`: `no-<part>` classes, `--hud-size` |
+| Sound | Sound, master, music on and volume, engines, effects, world (crowd, wind, helicopter, seagulls), menu sounds | `juice.js` buses and `slowmoAudio.js` `setVolume` |
+| HUD | Show HUD (off by default, as before; H flips it), interface animations, HUD size 70–150%, km/h or mph, and each part on its own: position, lap, times, best lap, minimap, speedometer, nitro, start lights, callouts, status line | `hud.js`: `no-<part>` classes, `--hud-size` |
 | Camera | Starting camera, field of view −10° to +20°, camera shake, slow-motion crash shots, race intro flight | `raceFlow.js`, `main.js`, `chase.js`, `fps.js`, `crash.js` |
 
 Switching shadows on or off rebuilds the lit shaders once, so that change can hitch for a moment.
 
 `raceFlow.js` still passes `countdownLabel` to `setRace`, which ignores it. The start beeps still use it.
+
+### 6b. Motion and sound
+
+Every screen plays in and out. The motion is in the **Motion** section at the end of `hud.css`; the timing in
+`hud.js` (`layer`, `transition`, the results sequence); the sounds in `src/uiSound.js`.
+
+| Moment | What plays |
+|---|---|
+| Loading → menu | The bar fills, flies up out of its corner, the logo pops and fades (`index.html`, `loading.js`). `bounce:ready` then plays the menu in: panel slides, logo drops and bounces, the column follows. The logo bobs and RACE glints while you wait. |
+| Menu ↔ race | **Screen wipe** (`hud.transition(fn)`): an ink band with a chequer edge crosses right to left, the logo shows while it covers, `fn` runs under it, the band carries on off screen. Used for RACE, AUTO-RACE, DRIVE AGAIN, RESTART RACE, MAIN MENU and driving off the menu. The menu waits under the wipe and plays in as it is uncovered. |
+| Pause | Game blurs and dims, card pops up, buttons follow one by one. Leaving is a quick drop. Whomp sounds in and out. |
+| Settings | Card rises over the menu or pause card (which steps back). The yellow tab pill slides between tabs, the page slides in from the tab's side, rows follow. Switches fade to yellow under a springy knob; slider values pop. |
+| Countdown | The light gantry drops in; each lamp punches as it lights. |
+| Race HUD | Each corner slides in from its own edge as the race starts (and when H shows it). Place, lap and best lap pop when they change; nitro flashes when full again and blinks when low. Callouts slam in big and tilted, then float up and fade. |
+| Results | Chequered ribbon unrolls, the card drops and slams down with confetti, the time counts up from zero and pops, then the place line and DRIVE AGAIN. |
+
+**Rules for motion**
+
+1. Arrivals use `--ease-out`, or `--ease-back` for things that pop. Leaving uses `--ease-in` and is faster
+   than arriving (about 0.2 s against 0.45 s).
+2. Groups arrive one after another: `stagger()` in `hud.js` numbers the children (`--i`), the delay is that
+   times 25–55 ms. Keep a whole group under about 0.8 s.
+3. An entrance animation ends with `backwards`, not `both`: a finished animation that holds its transform
+   blocks the hover and press movement of buttons.
+4. Show and hide a layer with `layer(el, show, ms)`, which plays `.is-leaving` before taking `.on` away. A cut
+   that changes the whole screen goes under `transition()`.
+5. Nothing waits for an animation to be usable: buttons work from the first frame, and Esc works mid-motion.
+6. **Interface animations** off in the settings (`.ui-calm`) or the system's reduced motion makes every change
+   instant. Check a new animation with it off.
+
+**Sounds** are made in `uiSound.js` from oscillators and noise, nothing loaded: hover, confirm (main buttons),
+select (second buttons), back, switch on and off, tick (tabs, chips, sliders, the count-up), pause in and out,
+the wipe's whoosh, the results slam and a ding when the time lands. `hud.js` plays hover and click sounds for
+every control in one place, by its kind. They follow Sound, Master volume, Effects volume and **Menu sounds**.
 
 ---
 

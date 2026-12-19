@@ -58,21 +58,23 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     drone.reset()
     juice.engineStart()
   }
-  game.hud.onPlay(() => startRace(false))
-  game.hud.onAuto(() => startRace(true))
-  game.hud.onAgain(() => startRace(game.autoRace))
+  // Starting, restarting and leaving go through the screen wipe (hud.js transition), which hides the cut.
+  const wipeTo = (fn) => game.hud.transition(fn)
+  game.hud.onPlay(() => wipeTo(() => startRace(false)))
+  game.hud.onAuto(() => wipeTo(() => startRace(true)))
+  game.hud.onAgain(() => wipeTo(() => startRace(game.autoRace)))
   game.hud.onResume(() => setPaused(false))
   game.hud.onResetCar(() => {
     endCrash()
     resetCar('Reset')
     setPaused(false)
   })
-  game.hud.onRestart(() => {
+  game.hud.onRestart(() => wipeTo(() => {
     const again = game.autoRace
     race.phase = 'menu'
     startRace(again)
     setPaused(false)
-  })
+  }))
   function returnToMenu() {
     endCrash()
     game.autoRace = false
@@ -93,9 +95,12 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     drone.reset()
     juice.stopMusic()
   }
-  game.hud.onMenu(returnToMenu)
+  game.hud.onMenu(() => wipeTo(returnToMenu))
   actions.startFromMenu = () => {
-    if (race.phase === 'menu') startRace(false)
+    if (race.phase !== 'menu') return
+    wipeTo(() => {
+      if (race.phase === 'menu') startRace(false)
+    })
   }
   actions.skipRaceIntro = () => skipIntro(race)
   game.hud.setMenuVisible(true)

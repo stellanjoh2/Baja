@@ -1,6 +1,7 @@
 import './hud.css'
 import { CREAM, YELLOW, css } from './palette.js'
 import { onSettings, resetSettings, SECTIONS, setSetting, settings } from './settings.js'
+import { uiSound } from './uiSound.js'
 
 const START_KEY = 'madcup-debug-start'
 // The outline colour of the interface (--ink in index.html).
@@ -16,9 +17,39 @@ export function createHud(startNames = []) {
     return node
   }
 
+  // ---------- Motion ----------
+  // Screens play in and out (hud.css, Motion). Interface animations off in the settings, or the system's
+  // reduced motion, makes every change instant.
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  const calm = () => !settings.uiMotion || reducedMotion.matches
+  // Restarts a CSS animation by taking its class off and putting it back.
+  function replay(el, cls) {
+    el.classList.remove(cls)
+    void el.offsetWidth
+    el.classList.add(cls)
+  }
+  // A layer shown with .on. Hiding plays its exit (is-leaving) for ms before it goes.
+  function layer(el, show, ms) {
+    clearTimeout(el.leaveTimer)
+    if (show) {
+      el.classList.remove('is-leaving')
+      el.classList.add('on')
+      return
+    }
+    if (!el.classList.contains('on')) return
+    if (calm()) {
+      el.classList.remove('on', 'is-leaving')
+      return
+    }
+    el.classList.add('is-leaving')
+    el.leaveTimer = setTimeout(() => el.classList.remove('on', 'is-leaving'), ms)
+  }
+  // Children of a staggered group get their place in line, for their delay in hud.css.
+  const stagger = (parent) => [...parent.children].forEach((child, i) => child.style.setProperty('--i', i))
+
   const root = add('div', 'hud is-off', document.body)
 
-  const menu = add('div', 'menu', root)
+  const menu = add('div', 'menu is-in', root)
   const logo = add('img', null, add('h1', null, menu))
   logo.src = '/textures/logo.webp'
   logo.alt = 'BOUNCE CLUB™'
@@ -48,6 +79,11 @@ export function createHud(startNames = []) {
     try { sessionStorage.setItem(START_KEY, startNames[index] ?? '') } catch {}
   }
   pickStart(startIndex)
+  stagger(menu)
+  // The menu plays in again as the loading screen leaves (loading.js), so it isn't spent behind it.
+  window.addEventListener('bounce:ready', () => {
+    if (!menu.classList.contains('is-hidden')) replay(menu, 'is-in')
+  })
 
   const countdown = add('div', 'countdown', root)
   const gantry = add('div', 'lights', countdown)
@@ -67,6 +103,8 @@ export function createHud(startNames = []) {
   const bestV = add('span', 'best-v', bestEl, '—')
 
   const finish = add('div', 'finish', root)
+  add('div', 'finish-ribbon', finish)
+  const confetti = add('div', 'confetti', finish)
   const finishCard = add('div', 'finish-card', finish)
   add('div', 'accent', finishCard)
   add('div', 'finish-kicker', finishCard, 'FINISH')
@@ -91,6 +129,44 @@ export function createHud(startNames = []) {
   const menuBtn = add('button', 'btn btn-alt', pauseCard, 'MAIN MENU')
   menuBtn.type = 'button'
   add('div', 'pause-hint', pauseCard, 'ESC\u00a0resume · R\u00a0reset\u00a0car · H\u00a0hud · F\u00a0fps · F3\u00a0hide · F4\u00a0wire')
+  stagger(pauseCard)
+
+  // The screen wipe between menu and race: an ink band with chequered edges sweeps across, the logo
+  // shows while it covers, and the band carries on off the other side.
+  const wipe = add('div', 'wipe', document.body)
+  add('div', 'wipe-band', wipe)
+  const wipeLogo = add('img', 'wipe-logo', wipe)
+  wipeLogo.src = '/textures/logo.webp'
+  wipeLogo.alt = ''
+  let wiping = false
+  // Runs fn once the screen is covered, so the cut it makes (a camera jump, a menu) is never seen.
+  function transition(fn) {
+    if (wiping) return
+    if (calm()) {
+      fn()
+      return
+    }
+    wiping = true
+    document.body.classList.add('ui-wiping')
+    wipe.classList.remove('is-out')
+    replay(wipe, 'is-in')
+    uiSound.whoosh()
+    setTimeout(() => {
+      try {
+        fn()
+      } finally {
+        setTimeout(() => {
+          wipe.classList.remove('is-in')
+          replay(wipe, 'is-out')
+          document.body.classList.remove('ui-wiping')
+          setTimeout(() => {
+            wipe.classList.remove('is-out')
+            wiping = false
+          }, 560)
+        }, 160)
+      }
+    }, 360)
+  }
 
   // Bottom of the screen: minimap left, speedometer and nitro right. The suspension gauges are a
   // developer readout, shown beside the minimap in dev builds only.
@@ -159,6 +235,25 @@ export function createHud(startNames = []) {
   menuSettingsBtn.addEventListener('click', () => openSettings())
   pauseSettingsBtn.addEventListener('click', () => openSettings())
 
+  // Sounds for every control, in one place: hover over anything pressable, and a click by its kind.
+  const PRESSABLE = '.btn, .start-opt, .settings-tab, .switch, .set-range'
+  let hovered = null
+  document.addEventListener('pointerover', (event) => {
+    const el = event.target.closest?.(PRESSABLE)
+    if (el === hovered) return
+    hovered = el
+    if (el && el.closest('.hud, .pause, .settings')) uiSound.hover()
+  })
+  document.addEventListener('click', (event) => {
+    const el = event.target.closest?.(PRESSABLE)
+    if (!el || !el.closest('.hud, .pause, .settings')) return
+    if (el === backBtn) uiSound.back()
+    else if (el.classList.contains('btn-go')) uiSound.confirm()
+    else if (el.classList.contains('switch')) uiSound.toggle(el.getAttribute('aria-pressed') !== 'true')
+    else if (el.classList.contains('btn')) uiSound.select()
+    else if (!el.classList.contains('set-range')) uiSound.tick()
+  }, { capture: true })
+
   // ---------- Settings screen ----------
   // Built from SECTIONS in settings.js: a tab per section, a row per setting. Outside the HUD root, like
   // the pause card, so it opens from the main menu and from pause alike.
@@ -170,6 +265,8 @@ export function createHud(startNames = []) {
   add('div', 'settings-title', panelHead, 'SETTINGS')
   const tabs = add('div', 'settings-tabs', panelHead)
   tabs.setAttribute('role', 'tablist')
+  // The yellow pill behind the chosen tab, sliding from one to the next.
+  const tabInk = add('div', 'tab-ink', tabs)
   const panelBody = add('div', 'settings-body', panelCard)
   const panelFoot = add('div', 'settings-foot', panelCard)
   const resetTabBtn = add('button', 'btn btn-alt btn-sm', panelFoot, 'RESET TAB')
@@ -178,6 +275,7 @@ export function createHud(startNames = []) {
   const backBtn = add('button', 'btn btn-go btn-sm', panelFoot, 'BACK')
   backBtn.type = 'button'
 
+  let settingsOpen = false
   // key -> a function that shows the setting's current value in its control.
   const syncers = new Map()
   const rows = []
@@ -219,7 +317,11 @@ export function createHud(startNames = []) {
         input.max = item.max
         input.step = item.step
         const out = add('output', 'set-value', wrap)
-        input.addEventListener('input', () => setSetting(item.key, Number(input.value)))
+        input.addEventListener('input', () => {
+          setSetting(item.key, Number(input.value))
+          uiSound.tick()
+          if (!calm()) replay(out, 'pop')
+        })
         syncers.set(item.key, () => {
           const v = settings[item.key]
           input.value = String(v)
@@ -241,17 +343,31 @@ export function createHud(startNames = []) {
         })
       }
     }
+    stagger(page)
     return page
   })
 
   let tabIndex = 0
+  function placeTabInk(animate) {
+    const tab = tabBtns[tabIndex]
+    tabInk.classList.toggle('is-still', !animate)
+    tabInk.style.transform = `translate(${tab.offsetLeft}px, ${tab.offsetTop}px)`
+    tabInk.style.width = `${tab.offsetWidth}px`
+    tabInk.style.height = `${tab.offsetHeight}px`
+  }
   function showTab(i) {
+    // The new page slides in from the side of the tab it came from.
+    panel.style.setProperty('--dir', i >= tabIndex ? 1 : -1)
     tabIndex = i
     pages.forEach((page, j) => page.classList.toggle('on', j === i))
     tabBtns.forEach((tab, j) => tab.setAttribute('aria-selected', String(j === i)))
     panelBody.scrollTop = 0
+    if (settingsOpen) placeTabInk(true)
   }
   showTab(0)
+  window.addEventListener('resize', () => {
+    if (settingsOpen) placeTabInk(false)
+  })
 
   function syncPanel() {
     for (const sync of syncers.values()) sync()
@@ -259,7 +375,6 @@ export function createHud(startNames = []) {
     for (const { row, item } of rows) row.classList.toggle('is-dim', !!item.needs && !settings[item.needs])
   }
 
-  let settingsOpen = false
   let reopenFocus = null
   // tab: which section to open on, by index into SECTIONS; left out, the last one shown.
   function openSettings(tab) {
@@ -267,18 +382,27 @@ export function createHud(startNames = []) {
     reopenFocus = document.activeElement
     if (Number.isInteger(tab)) showTab(tab)
     syncPanel()
-    panel.classList.add('on')
+    layer(panel, true)
     pause.classList.add('has-settings')
+    menu.classList.add('has-settings')
+    placeTabInk(false)
     tabBtns[tabIndex].focus({ preventScroll: true })
   }
   function closeSettings() {
     if (!settingsOpen) return
     settingsOpen = false
-    panel.classList.remove('on')
+    layer(panel, false, 220)
     pause.classList.remove('has-settings')
+    menu.classList.remove('has-settings')
     reopenFocus?.focus?.({ preventScroll: true })
   }
   backBtn.addEventListener('click', closeSettings)
+  // Esc goes back too (input.js), with the same sound as BACK.
+  const escSettings = () => {
+    if (!settingsOpen) return
+    uiSound.back()
+    closeSettings()
+  }
   resetTabBtn.addEventListener('click', () => resetSettings(SECTIONS[tabIndex].id))
   // A click on the dimmed backdrop, outside the card, closes it too.
   panel.addEventListener('click', (event) => {
@@ -301,6 +425,7 @@ export function createHud(startNames = []) {
   }
   let lastKmh = 0
   function applyHudSettings() {
+    document.documentElement.classList.toggle('ui-calm', !settings.uiMotion)
     root.classList.toggle('is-off', !settings.hud)
     for (const [key, cls] of Object.entries(PARTS)) root.classList.toggle(cls, !settings[key])
     document.documentElement.style.setProperty('--hud-size', String(settings.hudScale / 100))
@@ -317,7 +442,82 @@ export function createHud(startNames = []) {
     if (settingsOpen) syncPanel()
   })
 
+  // ---------- Results ----------
+  // The card lands in steps (hud.css): a chequered ribbon unrolls, the card drops and slams, the time counts
+  // up from zero, then the place line and DRIVE AGAIN. Confetti on the landing.
+  let finishTarget = ''
+  let countRaf = 0
+  const finishTimers = []
+  const parseTime = (text) => {
+    const m = /^(\d+):(\d{2})\.(\d{2})$/.exec(text ?? '')
+    return m ? Number(m[1]) * 60 + Number(m[2]) + Number(m[3]) / 100 : null
+  }
+  const showTime = (sec) => {
+    const total = Math.round(sec * 100)
+    return `${Math.floor(total / 6000)}:${String(Math.floor((total % 6000) / 100)).padStart(2, '0')}.${String(total % 100).padStart(2, '0')}`
+  }
+  function countUp() {
+    cancelAnimationFrame(countRaf)
+    const end = parseTime(finishTarget)
+    countRaf = 0
+    if (end == null || calm()) {
+      finishTitle.textContent = finishTarget
+      return
+    }
+    const start = performance.now()
+    const DURATION = 950
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / DURATION)
+      // Fast at first, settling onto the real time (ease out cubic).
+      const k = 1 - (1 - t) ** 3
+      finishTitle.textContent = t < 1 ? showTime(end * k) : finishTarget
+      if (t < 1) {
+        uiSound.tick()
+        countRaf = requestAnimationFrame(step)
+      } else {
+        countRaf = 0
+        replay(finishTitle, 'pop')
+        uiSound.ding()
+      }
+    }
+    countRaf = requestAnimationFrame(step)
+  }
+  const CONFETTI = ['var(--gold)', 'var(--cream)', '#ee8a0e', '#fff27a', 'var(--ink)']
+  function burstConfetti() {
+    confetti.replaceChildren()
+    for (let i = 0; i < 36; i++) {
+      const bit = add('i', null, confetti)
+      const a = (i / 36) * Math.PI * 2 + Math.random() * 0.3
+      const r = 220 + Math.random() * 260
+      bit.style.setProperty('--x', `${Math.cos(a) * r}px`)
+      bit.style.setProperty('--y', `${Math.sin(a) * r * 0.7 - 80}px`)
+      bit.style.setProperty('--r', `${Math.round(Math.random() * 720 - 360)}deg`)
+      bit.style.setProperty('--d', `${Math.round(Math.random() * 120)}ms`)
+      bit.style.background = CONFETTI[i % CONFETTI.length]
+    }
+  }
+  function startFinish() {
+    finishTimers.forEach(clearTimeout)
+    finishTimers.length = 0
+    layer(finish, true)
+    if (calm()) {
+      finishTitle.textContent = finishTarget
+      return
+    }
+    finishTitle.textContent = '0:00.00'
+    finishTimers.push(setTimeout(() => {
+      uiSound.slam()
+      burstConfetti()
+    }, 520))
+    finishTimers.push(setTimeout(countUp, 560))
+  }
+
+  // Race readout bumps: the place, lap and best lap pop when they change, the nitro bar when it is full.
+  const last = { place: '', lap: '', best: '', live: false, full: true }
+  let pauseShown = false
+
   return {
+    transition,
     startIndex() {
       return startIndex
     },
@@ -343,13 +543,29 @@ export function createHud(startNames = []) {
       againFn = fn
     },
     openSettings,
-    closeSettings,
+    closeSettings: escSettings,
     settingsOpen() {
       return settingsOpen
     },
     setMenuVisible(visible) {
-      menu.classList.toggle('is-hidden', !visible)
       dock.classList.toggle('is-hidden', !!visible)
+      clearTimeout(menu.leaveTimer)
+      if (visible) {
+        if (!menu.classList.contains('is-hidden') && !menu.classList.contains('is-leaving')) return
+        menu.classList.remove('is-hidden', 'is-leaving')
+        replay(menu, 'is-in')
+        return
+      }
+      if (menu.classList.contains('is-hidden')) return
+      if (calm()) {
+        menu.classList.add('is-hidden')
+        return
+      }
+      menu.classList.add('is-leaving')
+      menu.leaveTimer = setTimeout(() => {
+        menu.classList.remove('is-leaving')
+        menu.classList.add('is-hidden')
+      }, 300)
     },
     // Shows or hides the race HUD for now, without changing the saved setting. For the preview page.
     setOff(off) {
@@ -359,16 +575,29 @@ export function createHud(startNames = []) {
     toggle() {
       setSetting('hud', !settings.hud)
     },
+    // Called every frame while the race is finished; only the first call plays the results in.
     setFinished(title, sub) {
       const show = title != null
-      finish.classList.toggle('on', show)
+      const was = root.classList.contains('is-finished')
       root.classList.toggle('is-finished', show)
-      if (!show) return
-      finishTitle.textContent = title
+      if (!show) {
+        if (!was) return
+        cancelAnimationFrame(countRaf)
+        finishTimers.forEach(clearTimeout)
+        layer(finish, false, 260)
+        return
+      }
       finishSub.textContent = sub ?? ''
+      const changed = title !== finishTarget
+      finishTarget = title
+      if (!was) startFinish()
+      else if (changed && !countRaf) finishTitle.textContent = title
     },
     setPaused(visible) {
-      pause.classList.toggle('on', !!visible)
+      visible = !!visible
+      if (visible !== pauseShown) (visible ? uiSound.open : uiSound.close)()
+      pauseShown = visible
+      layer(pause, visible, 200)
     },
     // Always in km/h; shown in the unit the settings ask for.
     setSpeed(kmhNumber) {
@@ -385,6 +614,9 @@ export function createHud(startNames = []) {
     },
     setNitro(amount, active) {
       nitroFill.style.width = `${Math.max(0, Math.min(1, amount)) * 100}%`
+      const full = amount >= 0.999
+      if (full && !last.full && !calm()) replay(nitro, 'is-full')
+      last.full = full
       nitro.classList.toggle('is-on', !!active)
       nitro.classList.toggle('is-low', !active && amount < 0.2)
     },
@@ -401,11 +633,21 @@ export function createHud(startNames = []) {
       })
       const live = phase === 'racing' || phase === 'finished'
       race.classList.toggle('on', live)
-      if (!live) return
+      if (!live) {
+        last.live = false
+        return
+      }
       lapEl.textContent = lap ?? ''
       raceTimeEl.textContent = raceTime ?? ''
       lapTimeEl.textContent = lapTime ?? ''
       bestV.textContent = bestText ?? '—'
+      // Only changes during a race pop, not the first values as the HUD comes in.
+      if (last.live && !calm()) {
+        if (place !== last.place) replay(posEl, 'bump')
+        if (lap !== last.lap) replay(lapEl, 'bump')
+        if (bestText !== last.best) replay(bestEl, 'bump')
+      }
+      Object.assign(last, { place, lap, best: bestText, live: true })
     },
     setStatus(text) {
       status.textContent = text ?? ''
@@ -413,7 +655,7 @@ export function createHud(startNames = []) {
     callout(text) {
       const gen = ++calloutGen
       calloutEl.textContent = text
-      calloutEl.classList.add('on')
+      replay(calloutEl, 'on')
       setTimeout(() => {
         if (gen !== calloutGen) return
         calloutEl.classList.remove('on')

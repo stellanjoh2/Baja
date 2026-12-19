@@ -38,12 +38,18 @@ export function showProgress(done, total) {
   if (total > 0) setBar((done / total) * FILES_SHARE)
 }
 
+// The bar finishes filling, then the screen plays its way out (index.html, is-done). 'bounce:ready' on
+// window tells the interface to play the menu in underneath.
 export function hideLoading() {
   if (!loadingEl) return
   setBar(1)
-  loadingEl.classList.add('is-done')
   loadingEl.style.pointerEvents = 'none'
-  setTimeout(() => loadingEl.remove(), 400)
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+  setTimeout(() => {
+    loadingEl.classList.add('is-done')
+    window.dispatchEvent(new Event('bounce:ready'))
+    setTimeout(() => loadingEl.remove(), calm ? 0 : 800)
+  }, calm ? 0 : 380)
 }
 
 export function showLoadError(error) {

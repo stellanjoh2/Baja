@@ -68,6 +68,11 @@ const STATES = {
     racing({ phase: 'finished', position: '1st / 4' })
     hud.setFinished('3:07.42', '1st place · New best lap')
   },
+  // Plays the screen wipe that covers race starts, restarts and the way back to the menu.
+  Wipe: () => {
+    racing()
+    hud.transition(() => {})
+  },
   'HUD off': () => {
     racing()
     hud.setOff(true)
