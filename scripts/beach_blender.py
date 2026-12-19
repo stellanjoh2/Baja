@@ -16,9 +16,9 @@ import bpy
 from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(HERE, '..', '..', 'models', 'lowpoly_toon_characters_free_demo_animations.glb')
+SRC = os.path.join(HERE, '..', 'originals', 'models', 'lowpoly_toon_characters_free_demo_animations.glb')
 OUT = os.path.join(HERE, '..', 'public', 'models', 'beach_kit.glb')
-BLEND = os.path.join(HERE, '..', '..', 'beach_kit.blend')
+BLEND = os.path.join(HERE, '..', 'originals', 'beach_kit.blend')
 PREVIEW = os.path.join(HERE, '_beach_preview.png')
 PREVIEW_SIDE = os.path.join(HERE, '_beach_side.png')
 

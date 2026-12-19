@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, '..', 'public', 'models', 'stylized_food_truck.glb')
-TEX = os.path.join(HERE, '..', '..', 'textures')
+TEX = os.path.join(HERE, '..', 'originals', 'textures')
 
 # src/palette.js
 CREAM = (0xf4, 0xef, 0xe2)

@@ -14,7 +14,7 @@ from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'public', 'models', 'power_line.glb')
-BLEND = os.path.join(HERE, '..', '..', 'power_line.blend')
+BLEND = os.path.join(HERE, '..', 'originals', 'power_line.blend')
 
 # Meters. The game places wires from these same attachment heights.
 POLE_H = 10.45

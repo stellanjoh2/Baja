@@ -18,9 +18,9 @@ from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODELS = os.path.join(HERE, '..', 'public', 'models')
-TEX = os.path.abspath(os.path.join(HERE, '..', '..', 'textures'))
+TEX = os.path.abspath(os.path.join(HERE, '..', 'originals', 'textures'))
 OUT = os.path.join(MODELS, 'tv_van.glb')
-BLEND = os.path.join(HERE, '..', '..', 'tv_van.blend')
+BLEND = os.path.join(HERE, '..', 'originals', 'tv_van.blend')
 
 SWATCH = {n: i for i, n in enumerate(['charcoal', 'steel', 'body', 'dish', 'red', 'orange', 'teal'])}
 ROOF = 2.38

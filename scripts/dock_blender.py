@@ -22,10 +22,11 @@ import bpy
 from mathutils import Euler, Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "/Users/stellanjohansson/Cursor/Baja/prototype/scripts"
-ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-CHAR = os.path.join(ROOT, "models", "lowpoly_toon_characters_free_demo_animations.glb")
-GLB = os.path.join(ROOT, "prototype", "public", "models", "dock_kit.glb")
-BLEND = os.path.join(ROOT, "dock.blend")
+ROOT = os.path.abspath(os.path.join(HERE, ".."))
+ORIGINALS = os.path.join(ROOT, "originals")
+CHAR = os.path.join(ORIGINALS, "models", "lowpoly_toon_characters_free_demo_animations.glb")
+GLB = os.path.join(ROOT, "public", "models", "dock_kit.glb")
+BLEND = os.path.join(ORIGINALS, "dock.blend")
 
 LENGTH = 4.0
 PLANK_H = 1.12

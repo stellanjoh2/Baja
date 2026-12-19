@@ -1,6 +1,6 @@
 """Builds the inflatable start arch, its ballast, guy ropes and three feather flags, then exports GLB.
 
-Run inside Blender (replaces the open file with an empty one, saves start_arch.blend at the repo root):
+Run inside Blender (replaces the open file with an empty one, saves start_arch.blend in originals/):
     exec(open('/path/to/prototype/scripts/start_arch_blender.py').read())
 Paint the atlas first with start_arch_texture.py.
 """
@@ -245,7 +245,7 @@ def main():
     for i, flag in enumerate(flags):
         flag.location = (-12.5 - i * 1.6, 0, 0)
     add_preview()
-    blend = os.path.abspath(os.path.join(HERE, '..', '..', 'start_arch.blend'))
+    blend = os.path.abspath(os.path.join(HERE, '..', 'originals', 'start_arch.blend'))
     bpy.ops.wm.save_as_mainfile(filepath=blend)
     print('built', blend)
 

@@ -19,7 +19,7 @@ Pieces
     Fence_Post                   rail post with a slanted cut top
     Fence_Post_Picket            taller picket-run post with a pointed top
 
-Run headless (writes fence.blend at the repo root and public/models/fence_kit.glb):
+Run headless (writes fence.blend in originals/ and public/models/fence_kit.glb):
     /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup \
         --python prototype/scripts/fence_blender.py
 """
@@ -36,9 +36,10 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 sys.path.insert(0, HERE)
 import dock_blender as dock  # noqa: E402  (shared wood textures and material)
 
-ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-GLB = os.path.join(ROOT, "prototype", "public", "models", "fence_kit.glb")
-BLEND = os.path.join(ROOT, "fence.blend")
+ROOT = os.path.abspath(os.path.join(HERE, ".."))
+ORIGINALS = os.path.join(ROOT, "originals")
+GLB = os.path.join(ROOT, "public", "models", "fence_kit.glb")
+BLEND = os.path.join(ORIGINALS, "fence.blend")
 
 # Must match src/fences.js.
 SEG = 3.0

@@ -14,7 +14,7 @@ import numpy as np
 from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(HERE, '..', '..', 'sounds', 'free_pack_rocks_stylized.glb')
+SRC = os.path.join(HERE, '..', 'originals', 'sounds', 'free_pack_rocks_stylized.glb')
 OUT = os.path.join(HERE, '..', 'public', 'models', 'rocks_small.glb')
 TEX_SIZE = 1024
 

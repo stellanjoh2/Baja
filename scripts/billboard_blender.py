@@ -18,7 +18,7 @@ from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'public', 'models', 'billboard.glb')
-BLEND = os.path.join(HERE, '..', '..', 'billboard.blend')
+BLEND = os.path.join(HERE, '..', 'originals', 'billboard.blend')
 
 # Meters. 16:9 face.
 ART_W = 9.6
@@ -41,7 +41,7 @@ FACE_Y = -PANEL_D / 2   # front skin of the panel box
 
 
 # ambientCG Metal022 (CC0) color map, cut to 128x128: the steel is far from the cab.
-RUST_TEX = os.path.join(HERE, '..', '..', 'textures', 'billboard_rust_128.jpg')
+RUST_TEX = os.path.join(HERE, '..', 'originals', 'textures', 'billboard_rust_128.jpg')
 # Meters of steel per texture repeat.
 RUST_TILE = 1.6
 RUSTY = {'Billboard_Steel', 'Billboard_Grate', 'Billboard_Panel'}

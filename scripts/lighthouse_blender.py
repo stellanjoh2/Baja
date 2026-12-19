@@ -14,7 +14,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(HERE, '..', '..', 'models', 'lighthouse.glb')
+SRC = os.path.join(HERE, '..', 'originals', 'models', 'lighthouse.glb')
 OUT = os.path.join(HERE, '..', 'public', 'models', 'lighthouse.glb')
 TEX_SIZE = 512
 # Fraction of faces kept per source mesh; tiny meshes (door, windows) are left alone.
