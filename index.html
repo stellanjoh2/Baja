@@ -27,7 +27,7 @@
         display: flex;
         flex-direction: column;
         justify-content: flex-end;
-        align-items: flex-start;
+        align-items: flex-end;
         padding: 32px 36px;
         /* The shade under the text keeps it readable on the sand. */
         background:
@@ -38,21 +38,21 @@
         letter-spacing: 0.04em;
         font-variant-numeric: tabular-nums;
       }
-      /* The logo in the bottom-left corner. A pseudo-element, so loading.js never touches it. */
+      /* The logo in the bottom-right corner. A pseudo-element, so loading.js never touches it. */
       #loading::before {
         content: '';
         width: clamp(220px, 32vw, 520px);
         aspect-ratio: 960 / 488;
-        margin-left: -6px;
-        background: url('/textures/logo.webp') left bottom / contain no-repeat;
+        margin-right: -6px;
+        background: url('/textures/logo.webp') right bottom / contain no-repeat;
       }
       #loading.is-done { opacity: 0; transition: opacity 0.35s ease-out; }
-      /* Loading bar in the bottom-right corner, drawn like the logo: a fat black outline, glossy
+      /* Loading bar in the top-left corner, drawn like the logo: a fat black outline, glossy
          yellow running down to an orange underside, a cream checker. */
       .load {
         position: absolute;
-        right: 36px;
-        bottom: 32px;
+        left: 36px;
+        top: 32px;
         width: clamp(220px, 30vw, 460px);
       }
       .load-label {
