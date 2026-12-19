@@ -28,7 +28,8 @@
         flex-direction: column;
         justify-content: flex-end;
         align-items: flex-end;
-        padding: 32px 36px;
+        /* 5% of the window from the edges, but never tighter than it was. */
+        padding: max(32px, 5vh) max(36px, 5vw);
         /* The shade under the text keeps it readable on the sand. */
         background:
           linear-gradient(to top, rgba(28, 24, 20, 0.85), rgba(28, 24, 20, 0) 30%),
@@ -41,7 +42,7 @@
       /* The logo in the bottom-right corner. A pseudo-element, so loading.js never touches it. */
       #loading::before {
         content: '';
-        width: clamp(220px, 32vw, 520px);
+        width: clamp(253px, 36.8vw, 598px);
         aspect-ratio: 960 / 488;
         margin-right: -6px;
         background: url('/textures/logo.webp') right bottom / contain no-repeat;
@@ -51,8 +52,8 @@
          yellow running down to an orange underside, a cream checker. */
       .load {
         position: absolute;
-        left: 36px;
-        top: 32px;
+        left: max(36px, 5vw);
+        top: max(32px, 5vh);
         width: clamp(220px, 30vw, 460px);
       }
       .load-label {
