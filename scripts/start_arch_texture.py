@@ -35,6 +35,12 @@ WHITE = (240, 238, 232)
 FONTS = '/System/Library/Fonts/Supplemental/'
 HEAVY = FONTS + 'Arial Black.ttf'
 CONDENSED = FONTS + 'DIN Condensed Bold.ttf'
+# Away from a Mac: Inter Black stands in for Arial Black. There is no stand-in for DIN Condensed.
+if not os.path.exists(HEAVY):
+    HEAVY = '/usr/share/fonts/opentype/inter/Inter-Black.otf'
+
+# The game's name, in two words: the first in the main colour, the second in the second colour.
+NAME = ('BOUNCE', 'CLUB')
 
 
 def px(x, z):
@@ -108,9 +114,13 @@ def paste_center(img, layer, cx, cy, angle=0):
     img.alpha_composite(layer, (int(cx - layer.width / 2), int(cy - layer.height / 2)))
 
 
-def logo(height_px, mad=YELLOW, cup=WHITE, slashes=MAGENTA):
-    """BAJA CUP /// lockup, heavy italic like the truck livery."""
-    parts = [text_layer('BAJA', HEAVY, height_px, mad, italic=0.22), text_layer('CUP', HEAVY, height_px, cup, italic=0.22)]
+def logo(height_px, mad=YELLOW, cup=WHITE, slashes=MAGENTA, width_px=None):
+    """BOUNCE CLUB /// lockup, heavy italic like the truck livery. Shrinks to fit width_px."""
+    if width_px:
+        wide = logo(height_px, mad, cup, slashes)
+        if wide.width > width_px:
+            height_px = int(height_px * width_px / wide.width)
+    parts = [text_layer(NAME[0], HEAVY, height_px, mad, italic=0.22), text_layer(NAME[1], HEAVY, height_px, cup, italic=0.22)]
     gap = int(height_px * 0.28)
     slash_w = int(height_px * 0.85)
     cap = parts[0].height
@@ -164,7 +174,7 @@ def paint_arch(img):
 
     # Logo on the beam.
     beam_cx, beam_cz = px(0, 8.34)
-    paste_center(img, logo(int(1.0 * ARCH_PPM * SS)), beam_cx, beam_cz)
+    paste_center(img, logo(int(1.0 * ARCH_PPM * SS), width_px=int(11.2 * ARCH_PPM * SS)), beam_cx, beam_cz)
 
     # Legs: big START reading bottom-to-top, a logo tag low down.
     for sign in (-1, 1):
@@ -193,7 +203,7 @@ def paint_arch(img):
         if sign > 0:
             quad = [(-x, z) for x, z in quad]
         draw.polygon([px(*p) for p in quad], fill=YELLOW)
-        tag = logo(int(0.22 * ARCH_PPM * SS), mad=BLACK, cup=BLACK, slashes=MAGENTA)
+        tag = logo(int(0.22 * ARCH_PPM * SS), mad=BLACK, cup=BLACK, slashes=MAGENTA, width_px=int(1.3 * ARCH_PPM * SS))
         cx, cz = px(sum(p[0] for p in quad) / 4, (y0 + y1) / 2)
         paste_center(img, tag, cx, cz, angle=-lean)
 
@@ -211,7 +221,7 @@ def paint_flags(img):
         draw.rectangle([x0, row0 + wide * 0.9, x0 + length, row0 + wide], fill=RIM)
         draw.rectangle([x0, row0 + wide * 0.04, x0 + length, row0 + wide * 0.13], fill=accent)
         mad = YELLOW if fg != YELLOW else WHITE
-        lock = logo(int(wide * 0.36), mad=fg, cup=fg, slashes=accent if accent != bg else mad)
+        lock = logo(int(wide * 0.36), mad=fg, cup=fg, slashes=accent if accent != bg else mad, width_px=int(length * 0.8))
         paste_center(img, lock, x0 + length * 0.52, row0 + wide * 0.5)
 
 

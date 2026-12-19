@@ -15,7 +15,7 @@ export function createHud(startNames = []) {
   const root = add('div', 'hud is-off', document.body)
 
   const menu = add('div', 'menu', root)
-  add('h1', null, menu, 'MAD CUP')
+  add('h1', null, menu, 'BOUNCE CLUB™')
   add('div', 'accent', menu)
   add('p', null, menu, 'Three laps. Three rivals. Shift for nitro.')
   const playBtn = add('button', 'btn', menu, 'RACE')

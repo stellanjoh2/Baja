@@ -280,7 +280,7 @@ export function createPhotoMode({ camera, canvas, trucks, fit, showPanel, onActi
     const clock = [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join('')
     const link = document.createElement('a')
     link.href = URL.createObjectURL(blob)
-    link.download = `mad-cup-${stamp}-${clock}.${format.toLowerCase()}`
+    link.download = `bounce-club-${stamp}-${clock}.${format.toLowerCase()}`
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 10000)
     describe(`Saved ${link.download}`)

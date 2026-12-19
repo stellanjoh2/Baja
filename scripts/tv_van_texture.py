@@ -76,18 +76,31 @@ def body():
         os.path.join(TEX, 'tv_van_body.webp'), quality=92, method=6)
 
 
+AVENIR = '/System/Library/Fonts/Avenir Next.ttc'
+# Away from a Mac: Inter stands in for Avenir Next.
+INTER = '/usr/share/fonts/opentype/inter/Inter-{}.otf'
+# The game's name on the van.
+NAME = 'BOUNCE CLUB'
+
+
 def font(size, heavy=True):
-    return ImageFont.truetype('/System/Library/Fonts/Avenir Next.ttc', size, index=8 if heavy else 2)
+    if not os.path.exists(AVENIR):
+        return ImageFont.truetype(INTER.format('ExtraBold' if heavy else 'Medium'), size)
+    return ImageFont.truetype(AVENIR, size, index=8 if heavy else 2)
 
 
-def logo(d, cx, cy, size, ink):
-    """MAD CUP, a teal slash, and a small raised TV."""
+def logo(d, cx, cy, size, ink, width=None):
+    """The game's name, a teal slash, and a small raised TV. Shrinks to fit width."""
+    if width:
+        full = font(size)
+        total = d.textlength(NAME, font=full) + size * 0.44 + d.textlength('TV', font=font(int(size * 0.5)))
+        size = min(size, int(size * width / total))
     f, small = font(size), font(int(size * 0.5))
-    w = d.textlength('MAD CUP', font=f)
+    w = d.textlength(NAME, font=f)
     gap, slash = size * 0.14, size * 0.3
     total = w + gap + slash + d.textlength('TV', font=small)
     x = cx - total / 2
-    d.text((x, cy), 'MAD CUP', font=f, fill=ink, anchor='lm')
+    d.text((x, cy), NAME, font=f, fill=ink, anchor='lm')
     x += w + gap
     t = size * 0.11
     top, bot = cy - size * 0.42, cy + size * 0.42
@@ -109,7 +122,7 @@ def livery():
     box(0, 360, 1024, 372, TEAL)
     line = tuple(int(c * 0.72) for c in BODY)
     d.rounded_rectangle([22 * k, 20 * k, 1002 * k, 336 * k], 18 * k, outline=line, width=3 * k)
-    logo(d, 512 * k, 128 * k, 150 * k, CHARCOAL)
+    logo(d, 512 * k, 128 * k, 150 * k, CHARCOAL, width=900 * k)
     # High enough to clear the rear wheel arch.
     y = 254
     d.rounded_rectangle([236 * k, (y - 34) * k, 416 * k, (y + 34) * k], 10 * k, fill=RED)
@@ -119,7 +132,7 @@ def livery():
 
     # Dish face, 400 x 400 at (16, 496).
     box(0, 480, 432, 912, DISH)
-    logo(d, 216 * k, 634 * k, 52 * k, CREAM)
+    logo(d, 216 * k, 634 * k, 52 * k, CREAM, width=380 * k)
 
     # Drilled roof rail, 576 x 40 at (440, 496).
     box(432, 480, 1024, 552, STEEL)
