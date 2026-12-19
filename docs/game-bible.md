@@ -1,6 +1,6 @@
-# Baja: game bible
+# BOUNCE CLUB™: game bible
 
-**Draft 1, 19 Dec 2026. For review by the creative director.**
+**Draft 2, 19 Dec 2026. For review by the creative director.**
 
 This is the game bible: what the game is, how it plays and how it looks. How the team works is in
 `docs/studio/studio-bible.md`. This document doesn't repeat that one.
@@ -11,6 +11,7 @@ Every section says how sure it is:
 
 - **[Built]**: in the game today. The numbers come from the code as of commit `ec2a0a3`.
 - **[Proposed]**: a suggestion for you to accept, change or cut. Nothing here has been built.
+- **[Decided]**: settled by you since the first draft.
 - **[Open]**: a question only you can answer. They are all listed again in section 17.
 
 Where code and this document disagree, the code wins until you decide otherwise.
@@ -26,8 +27,11 @@ a gorge on a tall bridge and back to a crowd waiting at the finish. It runs in t
 **[Proposed] Pitch:** *"A summer Sunday off-road race on the Baja coast: heavy trucks, soft suspension, big air,
 and a crowd that gets far too close to the road."*
 
-**[Open] Name.** The page title and the save key say **Mad Cup**. The repository and the studio say **Baja**.
-Suggestion: the game is *Mad Cup*, the place is Baja, and "Mad Cup" is the name of the race held there every year.
+**[Decided] Name: BOUNCE CLUB™.** Always in capitals, in every doc: BOUNCE CLUB, never "Bounce Club". The ™ goes
+on titles and the first mention in a document. Baja stays the name of the place, and "Baja truck" the kind of truck.
+
+**[Built, out of date]** The code still says *Mad Cup*: the page title, the package name and the best-lap save key.
+The repository is called *Baja*.
 
 ---
 
@@ -394,7 +398,7 @@ cameras plus crash, broadcast and photo modes, auto-race, full sound and music, 
 **Stage 2. Reasons to come back.**
 - **Time trial** with a ghost of your best lap.
 - **Reverse lap.**
-- **The Mad Cup:** a short championship of three races with points, ending with a podium at the start arch.
+- **The BOUNCE CLUB Championship:** a short championship of three races with points, ending with a podium at the start arch.
 - Truck liveries to choose from, some earned in the Cup.
 
 **Stage 3. Bigger (each needs your go-ahead).**
@@ -422,7 +426,7 @@ should use invented names. Are any of today's billboards or the promo video a re
 
 ## 17. Open questions for you
 
-1. **Name:** is the game *Mad Cup*, with Baja as the place? (§1)
+1. **Name in the game:** the page title and the code still say *Mad Cup*. Change them to BOUNCE CLUB? (§1)
 2. **Crowd:** keep slapstick crowd hits, make the crowd dodge, or fence it off? (§4)
 3. **Platform:** are phones and tablets a target? (§3)
 4. **Trucks:** one truck with liveries, several classes, or upgrades? (§5.4)

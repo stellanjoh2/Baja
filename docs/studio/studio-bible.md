@@ -1,6 +1,7 @@
-# Baja studio bible
+# BOUNCE CLUB™ studio bible
 
-Baja is a truck racing game in the browser: Three.js (WebGPU, TSL node materials) and Rapier physics.
+BOUNCE CLUB™ is a truck racing game in the browser. The name is always written in capitals, in every doc.
+It is built with Three.js (WebGPU, TSL node materials) and Rapier physics.
 The game is in `prototype/`, which is also the git repository. Run all commands from there.
 File map and editing rules: `prototype/docs/refactor-plan.md`.
 
