@@ -161,7 +161,10 @@ export function createRivals(world, scene, template) {
       return n
     },
     markers() {
-      return list.map((r) => ({ x: r.model.position.x, z: r.model.position.z, color: `#${r.spec.color.toString(16).padStart(6, '0')}` }))
+      return list.map((r) => {
+        const hex = r.paint ?? r.spec.color
+        return { x: r.model.position.x, z: r.model.position.z, color: `#${hex.toString(16).padStart(6, '0')}` }
+      })
     },
   }
 }

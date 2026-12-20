@@ -2,6 +2,7 @@
 // the menu or ?online in the address, which make a new race, or by ?race=CODE, the link a friend gets. Until then
 // nothing here runs.
 import * as THREE from 'three/webgpu'
+import { BLUE, YELLOW } from '../palette.js'
 import { gridPose } from '../track.js'
 import { game } from '../game/state.js'
 import { createRemoteTruck, writeState } from './remoteTruck.js'
@@ -89,6 +90,9 @@ export function createFriendRace({ race, car, rivals, flow }) {
       return
     }
     const friend = friendName || 'Your friend'
+    const slot = here && room ? (room.leads ? 0 : 1) : (CODE.test(asked) ? 1 : 0)
+    const paint = slot === 0 ? YELLOW : BLUE
+    const friendPaint = slot === 0 ? BLUE : YELLOW
     let status = 'Send the link to your friend'
     if (problem) status = problem
     else if (!room) status = 'Connecting'
@@ -106,6 +110,8 @@ export function createFriendRace({ race, car, rivals, flow }) {
       ready,
       friend: here ? (friendReady ? 'ready' : 'here') : 'waiting',
       ping: here && room?.synced ? Math.round(room.ping) : null,
+      paint,
+      friendPaint,
     })
   }
 
@@ -113,6 +119,7 @@ export function createFriendRace({ race, car, rivals, flow }) {
     mode = 'lobby'
     ready = false
     finishTime = null
+    rivals.paintSolo()
     game.online = session
     game.hud.setOnline(true)
     // Into the address, so a reload comes back to the same race.
@@ -143,9 +150,11 @@ export function createFriendRace({ race, car, rivals, flow }) {
       if (here) {
         const rival = rivals.seatFriend()
         remote = rival.remote = createRemoteTruck(rival)
+        rivals.paintOnline(mine)
       } else {
         remote = null
         rivals.clearField()
+        rivals.paintSolo()
       }
       flow.startOnline(mine)
       remote?.reset(gridPose(1 - mine))
@@ -208,6 +217,7 @@ export function createFriendRace({ race, car, rivals, flow }) {
   }
 
   const session = {
+    local,
     // main.js, before each physics step: the moment this step stands for, in performance.now() time.
     beginStep(time) {
       stepTime = time
@@ -215,16 +225,25 @@ export function createFriendRace({ race, car, rivals, flow }) {
     settle(phase) {
       remote?.settle(shared(stepTime), phase === 'countdown')
       if (race.phase === 'finished') finishTime ??= race.raceTime
-      // Only from GO on: before that the truck may still be on its way to the grid.
-      if (mode !== 'race' || (phase !== 'racing' && phase !== 'finished') || steps++ % SEND_EVERY) return
+      // Countdown too: the friend's copy needs a short history by GO.
+      if (mode !== 'race' || (phase !== 'countdown' && phase !== 'racing' && phase !== 'finished') || steps++ % SEND_EVERY) return
       room?.send(writeState(car, { seq: ++seq, time: shared(stepTime), finishTime }))
     },
     // Once a frame: keeps the lights and the race clock on the clock both players share.
     tick(now) {
       if (mode !== 'race') return
       const since = (shared(now) - startAt) / 1000
-      if (race.phase === 'countdown') race.countdown = Math.max(0.001, Math.min(5, -since))
-      else if (race.phase === 'racing' && since > 0) {
+      if (race.phase === 'countdown') {
+        const left = -since
+        if (left <= 0) {
+          race.countdown = 0
+          race.phase = 'racing'
+          race.raceTime = 0
+          race.lapTime = 0
+        } else if (left < race.countdown) {
+          race.countdown = left
+        }
+      } else if (race.phase === 'racing' && since > 0) {
         const slip = since - race.raceTime
         race.raceTime += slip
         race.lapTime = Math.max(0, race.lapTime + slip)
@@ -291,7 +310,6 @@ export function createFriendRace({ race, car, rivals, flow }) {
       try { localStorage.setItem(NAME_KEY, name) } catch {}
       show()
       connect()
-      voice.ask()
     },
     ready() {
       if (!here) return

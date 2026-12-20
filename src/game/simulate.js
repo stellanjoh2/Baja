@@ -195,7 +195,12 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     detectBumps(dt)
     crowd.hit(truckBodies).forEach((n, who) => { if (n > 0) crashCam.noteCrowdHit(n, who, contacts.clock) })
     cones.hit(truckBodies)
-    tick(race, dt)
+    // Online races keep countdown and race time on the shared clock (net/friendRace.js).
+    if (game.online) {
+      if (race.gateLock > 0) race.gateLock -= dt
+    } else {
+      tick(race, dt)
+    }
     rivals.settle(dt, aiPhase, playerView, race.raceTime)
     game.online?.settle(race.phase)
     if (race.phase === 'countdown') {

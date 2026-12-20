@@ -27,6 +27,8 @@ export function setTruckBrightness(model, gain) {
 
 // Repaint the body panels, keeping the baked shading from the yellow texture.
 export function paintTruck(model, hex) {
+  if (model.userData.paintHex === hex) return
+  model.userData.paintHex = hex
   const tint = new THREE.Color(hex).multiplyScalar(1.25)
   const cache = new Map()
   model.traverse((object) => {

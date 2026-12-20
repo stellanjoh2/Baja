@@ -1,6 +1,6 @@
 import './hud.css'
 import { assetUrl } from './assetUrl.js'
-import { CREAM, YELLOW, css } from './palette.js'
+import { BLUE, CREAM, YELLOW, css } from './palette.js'
 import { onSettings, resetSettings, SECTIONS, setSetting, settings } from './settings.js'
 import { createTouchControls } from './touchControls.js'
 import { uiSound } from './uiSound.js'
@@ -806,6 +806,10 @@ export function createHud(startNames = []) {
       mySeat.el.classList.toggle('is-ready', state.ready)
       friendSeat.el.classList.toggle('is-ready', state.friend === 'ready')
       friendSeat.el.classList.toggle('is-away', !here)
+      mySeat.el.querySelector('.seat-dot').style.background = css(state.paint ?? YELLOW)
+      friendSeat.el.querySelector('.seat-dot').style.background = here
+        ? css(state.friendPaint ?? BLUE)
+        : ''
       setText(readyBtn, state.ready ? 'NOT READY' : 'READY')
       readyBtn.disabled = !here
       // Once they are here the link has done its job.
@@ -953,7 +957,7 @@ export function createHud(startNames = []) {
         calloutEl.classList.remove('on')
       }, 1100)
     },
-    setMinimap(points, x, z, yaw, others = []) {
+    setMinimap(points, x, z, yaw, others = [], selfColor = YELLOW) {
       const now = performance.now()
       if (!root.classList.contains('is-live') || now - mapAt < READOUT_STEP) return
       mapAt = now
@@ -1025,7 +1029,7 @@ export function createHud(startNames = []) {
       ctx.lineWidth = 5
       ctx.strokeStyle = INK
       ctx.stroke()
-      ctx.fillStyle = css(YELLOW)
+      ctx.fillStyle = css(selfColor)
       ctx.fill()
       ctx.restore()
     },

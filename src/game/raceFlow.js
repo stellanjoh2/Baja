@@ -125,7 +125,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     if (!hudFree) game.hud.setStatus(performance.now() < car.resetNoteUntil ? car.resetNote : game.online?.note(performance.now()) ?? '')
     const startLabel = countdownLabel(race)
     if (startLabel !== lastStartLabel) {
-      if (startLabel) juice.beep(startLabel === 'GO')
+      // Two local windows share one pair of speakers; skip the start-light tones there.
+      if (startLabel && !game.online?.local) juice.beep(startLabel === 'GO')
       if (startLabel === 'GO') {
         juice.startMusic()
         juice.startLine()
@@ -144,7 +145,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
       bestText: formatTime(race.bestLap),
       position: `${ordinal(race.phase === 'finished' ? car.finishPlace : rivals.placeOf(playerProgress.value))} / ${rivals.list.length + 1}`,
     })
-    game.hud.setMinimap(MAP_LINE, model.position.x, model.position.z, Math.atan2(forward.x, forward.z), rivals.markers())
+    game.hud.setMinimap(MAP_LINE, model.position.x, model.position.z, Math.atan2(forward.x, forward.z), rivals.markers(), car.paint)
     if (race.phase === 'finished') {
       game.hud.setFinished(
         formatTime(race.raceTime),

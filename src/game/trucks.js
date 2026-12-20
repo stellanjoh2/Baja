@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from '../loaders.js'
 import { createProgress, createRacer } from '../ai.js'
 import { seatDrivers } from '../driver.js'
-import { YELLOW } from '../palette.js'
+import { BLUE, YELLOW } from '../palette.js'
 import { createRivals, PLAYER_SLOT } from '../rivals.js'
 import { paintTruck, rigTruck, setTruckBrightness } from '../truck.js'
 import { createNitro, createTruckBody, createVehicle } from '../vehicle.js'
@@ -94,6 +94,27 @@ export async function createTrucks({ world, scene, sky, tuner }) {
     // Why the truck was last reset, for the status line.
     resetNote: '',
     resetNoteUntil: 0,
+    paint: YELLOW,
+  }
+  // Friend race: both screens use the same paints. The leader is yellow, the guest is blue.
+  rivals.paintOnline = (slot) => {
+    const mine = slot === 0 ? YELLOW : BLUE
+    const theirs = slot === 0 ? BLUE : YELLOW
+    paintTruck(model, mine)
+    car.paint = mine
+    const friend = rivals.list[0]
+    if (friend) {
+      paintTruck(friend.model, theirs)
+      friend.paint = theirs
+    }
+  }
+  rivals.paintSolo = () => {
+    paintTruck(model, YELLOW)
+    car.paint = YELLOW
+    for (const r of field) {
+      paintTruck(r.model, r.spec.color)
+      r.paint = r.spec.color
+    }
   }
   return { car, rivals, racers, truckBodies, driverHeads }
 }

@@ -1,4 +1,4 @@
-// Voice chat in a race against a friend: always on once the browser is allowed the microphone.
+// Voice chat in a race against a friend. Off until they press MIC; then on until they mute.
 // state: 'asking', 'on', 'muted', or 'blocked' (not allowed, or no microphone).
 
 export function createVoice(onState) {

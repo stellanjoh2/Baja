@@ -24,6 +24,7 @@ export async function openRoom(code, on, lag = 0) {
   let channel = null
   let closed = false
   let pingTimer = 0
+  let announced = false
   // Round trips, newest last: { rtt, offset }, where offset is the friend's clock minus this one.
   let trips = []
 
@@ -64,6 +65,14 @@ export async function openRoom(code, on, lag = 0) {
     })
   }
 
+  function announce() {
+    if (closed || announced || channel?.readyState !== 'open') return
+    announced = true
+    clearTimeout(pingTimer)
+    ping()
+    on.join()
+  }
+
   const stops = [
     room.onPeerJoin(({ peerId }) => {
       if (friend || closed) return
@@ -71,18 +80,19 @@ export async function openRoom(code, on, lag = 0) {
       if (!connection) return
       friend = peerId
       trips = []
+      announced = false
       // Both sides open the same numbered channel, so neither has to wait for the other's.
       channel = connection.createDataChannel('truck', { negotiated: true, id: TRUCK_CHANNEL, ordered: false, maxRetransmits: 0 })
       channel.binaryType = 'arraybuffer'
       channel.onmessage = (event) => receive(event.data)
-      clearTimeout(pingTimer)
-      ping()
-      on.join()
+      channel.onopen = announce
+      if (channel.readyState === 'open') announce()
     }),
     room.onPeerLeave(({ peerId }) => {
       if (peerId !== friend) return
       friend = null
       channel = null
+      announced = false
       trips = []
       clearTimeout(pingTimer)
       on.leave()
