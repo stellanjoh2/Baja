@@ -787,12 +787,11 @@
    reduced motion, turns it all off (.ui-calm, and the media query below). */
 
 /* Main menu: the dark panel slides in, the logo drops and bounces, the rest follows down the column.
-   The logo then bobs gently, and RACE gets a gloss glint every few seconds. */
+   RACE gets a gloss glint every few seconds. The logo stays still after it lands. */
 .menu.is-in { animation: panel-in 0.5s var(--ease-out) backwards; }
 .menu.is-in > * { animation: rise-in 0.55s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 55ms + 120ms); }
 .menu.is-in > h1 { animation: logo-drop 0.75s var(--ease-back) backwards 60ms; }
 .menu.is-in > .accent { animation: wipe-in 0.4s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 55ms + 120ms); }
-.menu h1 img { animation: logo-bob 3.4s ease-in-out infinite 1s; transform-origin: 30% 70%; }
 .menu .btn-go::after, .finish .btn-go::after {
   content: '';
   position: absolute;
@@ -820,10 +819,6 @@
 @keyframes logo-drop {
   0% { transform: translateY(-70px) rotate(-8deg) scale(0.8); opacity: 0; }
   60% { opacity: 1; }
-}
-@keyframes logo-bob {
-  0%, 100% { transform: translateY(0) rotate(0); }
-  50% { transform: translateY(-6px) rotate(-1.2deg); }
 }
 @keyframes wipe-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 @keyframes glint {

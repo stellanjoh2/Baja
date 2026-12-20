@@ -17,7 +17,7 @@ built in this style, and everything else follows it.
 |---|---|
 | `src/hud.js` | Builds every in-game screen and is the only code that changes them. Other files call its methods (section 6). |
 | `src/hud.css` | All styles for those screens, and the design tokens (section 2). Imported by `hud.js`. |
-| `index.html` | The loading screen's markup and styles, inline so it shows before any script runs. Also the developer panels' styles (tuner, placer, photo mode, stats), which keep their own plainer look. |
+| `index.html` | The loading screen's markup and styles, inline so it shows before any script runs. Also the developer panels' styles (tuner, placer, photo mode, stats), which keep their own plainer look. Share cards (`og:image`) use `public/textures/loading.jpg`, the same still. |
 | `src/game/loading.js` | Drives the loading bar: the step names, how far each one is along, the fade out. |
 | `src/game/raceFlow.js` | Decides what the HUD shows during a race (place, lap, times, start lights, finish). |
 | `src/settings.js` | The settings: every one with its tab, kind, range and default, saved in the browser. The settings screen is built from it (section 6a). |
@@ -272,7 +272,7 @@ Every screen plays in and out. The motion is in the **Motion** section at the en
 
 | Moment | What plays |
 |---|---|
-| Loading → menu | The bar fills, flies up out of its corner, the logo pops and fades (`index.html`, `loading.js`). `bounce:ready` then plays the menu in: panel slides, logo drops and bounces, the column follows. The logo bobs and RACE glints while you wait. |
+| Loading → menu | The bar fills, flies up out of its corner, the logo pops and fades (`index.html`, `loading.js`). `bounce:ready` then plays the menu in: panel slides, logo drops and bounces, the column follows. The logo stays still after that; RACE glints while you wait. |
 | Menu ↔ race | **Screen wipe** (`hud.transition(fn)`): an ink band with a chequer edge crosses right to left, the logo shows while it covers, `fn` runs under it, the band carries on off screen. Used for RACE, AUTO-RACE, DRIVE AGAIN, RESTART RACE, MAIN MENU and driving off the menu. The menu waits under the wipe and plays in as it is uncovered. |
 | Pause | Game blurs and dims, card pops up, buttons follow one by one. Leaving is a quick drop. Whomp sounds in and out. |
 | Settings | Card rises over the menu or pause card (which steps back). The yellow tab pill slides between tabs, the page slides in from the tab's side, rows follow. Switches fade to yellow under a springy knob; slider values pop. |

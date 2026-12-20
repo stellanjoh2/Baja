@@ -4,6 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>BOUNCE CLUB™</title>
+    <meta name="description" content="Truck racing in the browser." />
+    <meta name="theme-color" content="#1c1814" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="BOUNCE CLUB™" />
+    <meta property="og:title" content="BOUNCE CLUB™" />
+    <meta property="og:description" content="Truck racing in the browser." />
+    <meta property="og:url" content="https://stellanjoh2.github.io/Baja/" />
+    <meta property="og:image" content="https://stellanjoh2.github.io/Baja/textures/loading.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1920" />
+    <meta property="og:image:height" content="1080" />
+    <meta property="og:image:alt" content="Trucks jumping a desert road in BOUNCE CLUB™" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="BOUNCE CLUB™" />
+    <meta name="twitter:description" content="Truck racing in the browser." />
+    <meta name="twitter:image" content="https://stellanjoh2.github.io/Baja/textures/loading.jpg" />
     <link rel="preload" as="image" href="%BASE_URL%textures/loading.jpg" fetchpriority="high" />
     <link rel="preload" as="image" href="%BASE_URL%textures/logo.webp" fetchpriority="high" />
     <style>
@@ -48,10 +64,9 @@
         margin-right: -6px;
         background: url('%BASE_URL%textures/logo.webp') right bottom / contain no-repeat;
       }
-      /* While loading, the logo breathes. On the way out (is-done, see loading.js) the bar flies up out of
+      /* The logo sits still. On the way out (is-done, see loading.js) the bar flies up out of
          its corner, the logo pops and fades, then the picture fades onto the game. */
-      #loading::before { transform-origin: 100% 100%; animation: load-breathe 2.6s ease-in-out infinite; }
-      @keyframes load-breathe { 50% { transform: scale(1.025) rotate(-0.6deg); } }
+      #loading::before { transform-origin: 100% 100%; }
       #loading.is-done { opacity: 0; transition: opacity 0.5s cubic-bezier(0.64, 0, 0.78, 0) 0.25s; }
       #loading.is-done .load { transform: translateY(-160%); opacity: 0;
         transition: transform 0.4s cubic-bezier(0.64, 0, 0.78, 0), opacity 0.3s ease-in 0.1s; }
