@@ -7,6 +7,7 @@ import { villaTops } from './villas.js'
 import { MISSION_TOPS } from './missionSite.js'
 import { outputFor } from './slowmoAudio.js'
 import { nearStartArch, onPavement, pointAtS, roadDistance, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
+import { assetUrl } from './assetUrl.js'
 
 const MODEL_URL = '/models/low_poly_helicopter.glb'
 const SOUND_URL = '/sounds/heli-loop.opus'
@@ -167,7 +168,7 @@ function createHeliAudio() {
   let raw = null
   let failed = false
   let starting = null
-  fetch(SOUND_URL)
+  fetch(assetUrl(SOUND_URL))
     .then((res) => res.arrayBuffer())
     .then((data) => {
       raw = data

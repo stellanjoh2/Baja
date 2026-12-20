@@ -1,4 +1,5 @@
 // Starts the game: builds everything in order, then runs the frame loop. The parts are in game/ and cameras/.
+import './assetUrl.js'
 import * as THREE from 'three/webgpu'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { createLook } from './grade.js'

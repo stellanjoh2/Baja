@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>BOUNCE CLUB™</title>
-    <link rel="preload" as="image" href="/textures/loading.jpg" fetchpriority="high" />
-    <link rel="preload" as="image" href="/textures/logo.webp" fetchpriority="high" />
+    <link rel="preload" as="image" href="%BASE_URL%textures/loading.jpg" fetchpriority="high" />
+    <link rel="preload" as="image" href="%BASE_URL%textures/logo.webp" fetchpriority="high" />
     <style>
       /* Same values as src/palette.js. */
       :root { --yellow: #f2ba16; --magenta: #e21678; }
@@ -33,7 +33,7 @@
         /* The shade under the text keeps it readable on the sand. */
         background:
           linear-gradient(to top, rgba(28, 24, 20, 0.85), rgba(28, 24, 20, 0) 30%),
-          #1c1814 url('/textures/loading.jpg') center / cover no-repeat;
+          #1c1814 url('%BASE_URL%textures/loading.jpg') center / cover no-repeat;
         color: #f6f1e6;
         font: 700 18px/1.4 ui-sans-serif, system-ui;
         letter-spacing: 0.04em;
@@ -46,7 +46,7 @@
         width: clamp(253px, min(36.8vw, 65vh), 1500px);
         aspect-ratio: 960 / 488;
         margin-right: -6px;
-        background: url('/textures/logo.webp') right bottom / contain no-repeat;
+        background: url('%BASE_URL%textures/logo.webp') right bottom / contain no-repeat;
       }
       /* While loading, the logo breathes. On the way out (is-done, see loading.js) the bar flies up out of
          its corner, the logo pops and fades, then the picture fades onto the game. */

@@ -1,4 +1,5 @@
 import './hud.css'
+import { assetUrl } from './assetUrl.js'
 import { CREAM, YELLOW, css } from './palette.js'
 import { onSettings, resetSettings, SECTIONS, setSetting, settings } from './settings.js'
 import { createTouchControls } from './touchControls.js'
@@ -67,7 +68,7 @@ export function createHud(startNames = []) {
 
   const menu = add('div', 'menu is-in', root)
   const logo = add('img', null, add('h1', null, menu))
-  logo.src = '/textures/logo.webp'
+  logo.src = assetUrl('/textures/logo.webp')
   logo.alt = 'BOUNCE CLUB™'
   add('div', 'accent', menu)
   // The control hint changes on touch screens (hud.css, Touch).
@@ -244,7 +245,7 @@ export function createHud(startNames = []) {
   const wipe = add('div', 'wipe', document.body)
   add('div', 'wipe-band', wipe)
   const wipeLogo = add('img', 'wipe-logo', wipe)
-  wipeLogo.src = '/textures/logo.webp'
+  wipeLogo.src = assetUrl('/textures/logo.webp')
   wipeLogo.alt = ''
   let wiping = false
   // Runs fn once the screen is covered, so the cut it makes (a camera jump, a menu) is never seen.

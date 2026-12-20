@@ -16,6 +16,7 @@ import { outputFor } from './slowmoAudio.js'
 import { aoVeil } from './aoMarks.js'
 import { yachtGuests } from './yacht.js'
 import { BLUE, BLUE_DEEP, CHARCOAL, CREAM, MAGENTA, ORANGE_FADED, RED_FADED, STUCCO, TEAL, TEAL_FADED, YELLOW_FADED } from './palette.js'
+import { assetUrl } from './assetUrl.js'
 
 const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
 const CHEER_URLS = ['/sounds/crowd-cheer.opus', '/sounds/crowd-cheer-2.opus']
@@ -654,7 +655,7 @@ async function createCheer(clusters) {
   let thumpVoices = 0
   let lastThump = -Infinity
   const load = (url) =>
-    fetch(url)
+    fetch(assetUrl(url))
       .then((res) => (res.ok ? res.arrayBuffer() : null))
       .catch(() => null)
   const [raws, ouchRaws, clickRaw, thumpRaw] = await Promise.all([

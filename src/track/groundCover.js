@@ -9,6 +9,7 @@ import { turnWear } from './racingLine.js'
 import { groundLayers, groundTint } from './surface.js'
 import { GROUND } from './groundMesh.js'
 import { ASPHALT_AVG, ASPHALT_GAIN } from './asphalt.js'
+import { assetUrl } from '../assetUrl.js'
 
 // ambientCG CC0 sets, 512 px. tile: meters per repeat. tint: linear multiplier
 // that brings the sources into one palette. mean/std: linear luminance of the
@@ -184,7 +185,7 @@ if (typeof Image !== 'undefined') {
     }
     Object.assign(macroLuma, { data, width: img.width, height: img.height })
   }
-  img.src = '/textures/ground/desert_color.jpg'
+  img.src = assetUrl('/textures/ground/desert_color.jpg')
 }
 
 // Same as groundMaterial's `variation`: bilinear, repeat-wrapped, flipY like TextureLoader.

@@ -3,6 +3,7 @@ import { GLTFLoader } from './loaders.js'
 import { pointAtS, terrainHeight, TRACK_LENGTH } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { mergeProp } from './mergeProp.js'
+import { assetUrl } from './assetUrl.js'
 
 // scripts/billboard_blender.py: lattice column on the origin, ground at y = 0, art
 // facing local +Z. 'Billboard_Art' carries UVs 0..1 over the 16:9 face.
@@ -85,7 +86,7 @@ export function nearBillboard(x, z, pad = 0) {
 // Muted, so autoplay is allowed; if the browser still holds it, the first input starts it.
 function videoTexture(url) {
   const video = document.createElement('video')
-  video.src = url
+  video.src = assetUrl(url)
   video.muted = true
   video.loop = true
   video.playsInline = true

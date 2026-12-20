@@ -3,6 +3,7 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader as PlainGLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
+import { assetUrl } from './assetUrl.js'
 
 // One for the whole game: each brings its own workers and a copy of the transcoder.
 let ktx2 = null
@@ -12,7 +13,7 @@ const started = new Promise((resolve) => { ready = resolve })
 // What the graphics card can read decides what KTX2 is turned into, so this waits for the renderer.
 export function startTextures(renderer) {
   // Copied from three/examples/jsm/libs/basis. Copy them again when three.js is updated.
-  ktx2 = new KTX2Loader().setTranscoderPath('/basis/').detectSupport(renderer)
+  ktx2 = new KTX2Loader().setTranscoderPath(assetUrl('/basis/')).detectSupport(renderer)
   ready(ktx2)
 }
 

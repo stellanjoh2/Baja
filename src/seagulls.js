@@ -6,6 +6,7 @@ import { HEIGHT as TOWER_HEIGHT, SPOT as TOWER } from './lighthouse.js'
 import { outputFor } from './slowmoAudio.js'
 import { terrainHeight, WATER_LEVEL } from './track.js'
 import { SPOT as YACHT, YAW as YACHT_YAW } from './yacht.js'
+import { assetUrl } from './assetUrl.js'
 
 const MODEL_URL = '/models/seagulls_animated.glb'
 const SOUND_URL = '/sounds/510917__lydmakeren__seagulls_short.opus'
@@ -202,7 +203,7 @@ function createGullAudio(spots) {
   let raw = null
   let failed = false
   let starting = null
-  fetch(SOUND_URL)
+  fetch(assetUrl(SOUND_URL))
     .then((res) => (res.ok ? res.arrayBuffer() : null))
     .then((data) => {
       raw = data

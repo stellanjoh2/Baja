@@ -4,6 +4,7 @@ import { GATES, groundColorAt, onPavement, terrainHeight, WATER_LEVEL } from './
 import { outputFor } from './slowmoAudio.js'
 import { aoVeil } from './aoMarks.js'
 import { createGravelSpray } from './gravelSpray.js'
+import { assetUrl } from './assetUrl.js'
 import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from './puffs.js'
 
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
@@ -199,27 +200,27 @@ export function createJuice(scene) {
     [POP_URL, popSample],
     ...REV_URLS.map((url, i) => [url, revSamples[i]]),
   ].forEach(([url, sample]) => {
-    fetch(url)
+    fetch(assetUrl(url))
       .then((res) => res.arrayBuffer())
       .then((data) => {
         sample.raw = data
       })
       .catch(() => {})
   })
-  fetch(NITRO_URL)
+  fetch(assetUrl(NITRO_URL))
     .then((res) => res.arrayBuffer())
     .then((data) => {
       nitroRaw = data
     })
     .catch(() => {})
-  fetch(START_URL)
+  fetch(assetUrl(START_URL))
     .then((res) => (res.ok ? res.arrayBuffer() : null))
     .then((data) => {
       startRaw = data
       primeStart()
     })
     .catch(() => {})
-  fetch(START_CROWD_URL)
+  fetch(assetUrl(START_CROWD_URL))
     .then((res) => (res.ok ? res.arrayBuffer() : null))
     .then((data) => {
       startCrowdRaw = data
@@ -231,13 +232,13 @@ export function createJuice(scene) {
   function loadBeds() {
     if (bedsRequested) return
     bedsRequested = true
-    fetch(WIND_URL)
+    fetch(assetUrl(WIND_URL))
       .then((res) => res.arrayBuffer())
       .then((data) => {
         windRaw = data
       })
       .catch(() => {})
-    fetch(MUSIC_URL)
+    fetch(assetUrl(MUSIC_URL))
       .then((res) => res.arrayBuffer())
       .then((data) => {
         musicRaw = data
