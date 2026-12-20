@@ -155,6 +155,8 @@ export function addCones(world, scene, RAPIER) {
   const inv = new THREE.Quaternion()
   const center = new THREE.Vector3()
   const local = new THREE.Vector3()
+  const knocks = []
+  let echoing = false
 
   function overlaps(body, truck) {
     const t = truck.translation()
@@ -198,18 +200,36 @@ export function addCones(world, scene, RAPIER) {
   }
 
   function hit(trucks) {
-    for (const cone of bodies) {
+    for (let i = 0; i < bodies.length; i++) {
+      const cone = bodies[i]
       if (cone.ignore) {
         if (overlaps(cone.body, cone.ignore)) continue
         cone.ignore = null
         cone.collider.setCollisionGroups(WORLD_GROUPS)
       }
-      for (const truck of trucks) {
+      for (let who = 0; who < trucks.length; who++) {
+        const truck = trucks[who]
         if (!overlaps(cone.body, truck)) continue
         launch(cone, truck)
+        if (!echoing && who === 0) knocks.push(i)
         break
       }
     }
+  }
+
+  function knock(i, truck) {
+    const cone = bodies[i]
+    if (!cone || cone.ignore) return
+    const v = cone.body.linvel()
+    if (Math.hypot(v.x, v.y, v.z) > 1) return
+    echoing = true
+    launch(cone, truck)
+    echoing = false
+  }
+
+  function takeKnocks() {
+    const out = knocks.splice(0, knocks.length)
+    return out
   }
 
   function sync() {
@@ -239,5 +259,5 @@ export function addCones(world, scene, RAPIER) {
     }
     sync()
   })
-  return { sync, hit }
+  return { sync, hit, knock, takeKnocks }
 }

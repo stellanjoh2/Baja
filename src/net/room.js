@@ -108,6 +108,13 @@ export async function openRoom(code, on, lag = 0) {
 
   const best = () => trips.reduce((a, b) => (!a || b.rtt < a.rtt ? b : a), null)
 
+  function medianRtt() {
+    if (!trips.length) return null
+    const sorted = trips.map((trip) => trip.rtt).sort((a, b) => a - b)
+    const mid = Math.floor(sorted.length / 2)
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+  }
+
   return {
     // One side leads: it starts the race, and its clock is the one both use.
     get leads() {
@@ -116,9 +123,9 @@ export async function openRoom(code, on, lag = 0) {
     get synced() {
       return trips.length >= 5
     },
-    // Round trip in ms.
+    // Typical round trip in ms, for the HUD. Clock sync still uses the shortest trip.
     get ping() {
-      return best()?.rtt ?? null
+      return medianRtt()
     },
     // What the shared clock adds to performance.now().
     get clockOffset() {

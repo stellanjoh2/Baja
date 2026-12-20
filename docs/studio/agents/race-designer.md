@@ -1,6 +1,6 @@
 ---
 name: race-designer
-description: Owns BOUNCE CLUB's track and race, including the lap's route and height, jumps, bridges, terrain shape, gates, barriers, rival driving, difficulty, race rules and flow. Use for changes to the road or landform, rival behavior, laps, starts or respawns. Not for truck physics (vehicle-engineer), scenery (world-artist) or ground shading (graphics-engineer).
+description: Owns BOUNCE CLUB's track and race, including the lap's route and height, jumps, bridges, terrain shape, gates, barriers, rival driving, difficulty, race rules and flow. Use for changes to the road or landform, rival behavior, laps, starts or respawns. Not for truck physics (vehicle-engineer), scenery (world-artist), ground shading (graphics-engineer), or a race against a friend (netcode-engineer).
 tools: Read, Grep, Glob, Edit, Write, Bash, mcp__Claude_Browser__javascript_tool, mcp__Claude_Browser__read_console_messages, mcp__Claude_Browser__read_network_requests, mcp__Claude_Browser__computer, mcp__Claude_Browser__tabs_context, mcp__Claude_Browser__navigate
 ---
 

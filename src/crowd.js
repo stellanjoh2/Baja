@@ -1162,6 +1162,9 @@ export async function createCrowd(scene) {
   const clusters = []
   const grid = new Map()
   const flying = new Set()
+  const byId = []
+  const knocks = []
+  let echoing = false
   // Everyone thrown and not yet landed, with the index of the truck that threw them.
   const thrown = new Map()
   const struck = []
@@ -1206,10 +1209,12 @@ export async function createCrowd(scene) {
         ...p,
         cluster,
         o: i * STRIDE,
+        id: byId.length,
         scale: data[i * STRIDE + LOOK],
         face: p.yaw,
         px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0, spin: 0, tilt: 0, tumble: 0, down: 0,
       }
+      byId.push(person)
       if (p.retreat) {
         person.homeX = p.x
         person.homeY = p.y
@@ -1613,11 +1618,33 @@ export async function createCrowd(scene) {
               cheer.thump(person.x, person.z)
               thrown.set(person, i)
               struck[i]++
+              if (!echoing && i === 0) knocks.push(person.id)
             }
           }
         }
       }
       return struck
+    },
+    knock(ids, truck) {
+      if (!truck || !ids?.length) return
+      echoing = true
+      const t = truck.translation()
+      const r = truck.rotation()
+      truckInv.set(r.x, r.y, r.z, r.w)
+      truckCenter.copy(TRUCK_CENTER).applyQuaternion(truckInv).add(t)
+      const v = truck.linvel()
+      for (const id of ids) {
+        const person = byId[id]
+        if (!person || flying.has(person)) continue
+        launch(person, truckCenter, v, truck)
+        cheer.ouch(person.x, person.z)
+        cheer.thump(person.x, person.z)
+        thrown.set(person, 1)
+      }
+      echoing = false
+    },
+    takeKnocks() {
+      return knocks.splice(0, knocks.length)
     },
     // Middle and spread of everyone one truck has sent flying, for the crash camera.
     thrownFocus(out, who) {

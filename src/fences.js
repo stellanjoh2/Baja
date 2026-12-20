@@ -387,6 +387,9 @@ export function addFences(world, scene, RAPIER) {
   const pieces = {}
   const loose = []
   const loosePosts = []
+  const knocks = { sections: [], posts: [] }
+  const pending = []
+  let echoing = false
   let postMesh = null
   // The post's box in metres, foot below ground (y < 0) to top.
   const postBox = new THREE.Box3()
@@ -625,9 +628,11 @@ export function addFences(world, scene, RAPIER) {
         for (const h of RAIL_HEIGHTS) at = Math.max(at, railHit(state, h, t, v, dt))
         if (at < 0) continue
         breakSection(state, v, at)
+        if (!echoing && who === 0) knocks.sections.push({ i: states.indexOf(state), at, vx: v.x, vz: v.z })
         count++
       }
-      for (const stake of stakes) {
+      for (let s = 0; s < stakes.length; s++) {
+        const stake = stakes[s]
         if (!stake.standing || Math.abs(stake.post.x - t.x) > 5 || Math.abs(stake.post.z - t.z) > 5) continue
         // Square to the fence anything the truck touches goes. Along it, the rails shield
         // a post unless it is the end of a run or of a gap.
@@ -637,6 +642,7 @@ export function addFences(world, scene, RAPIER) {
         if (!postHit(stake, t, v, dt, square ? TRUCK_HALF.x + postBox.max.x : END_ON_HALF_X)) continue
         count += stake.sections.filter((s) => !s.broken).length
         throwPost(stake, v, t)
+        if (!echoing && who === 0) knocks.posts.push({ i: s, vx: v.x, vz: v.z, x: t.x, z: t.z })
         pulled++
       }
       if (count + pulled === 0) return
@@ -673,7 +679,35 @@ export function addFences(world, scene, RAPIER) {
     }
   }
 
+  function applyRemote(msg) {
+    if (!ready) {
+      pending.push(msg)
+      return
+    }
+    echoing = true
+    const v = { x: msg.vx ?? 0, y: 0, z: msg.vz ?? 0 }
+    for (const section of msg.sections ?? []) {
+      const state = states[section.i]
+      if (!state || state.broken) continue
+      breakSection(state, { x: section.vx ?? v.x, y: 0, z: section.vz ?? v.z }, section.at ?? 0.5)
+    }
+    for (const post of msg.posts ?? []) {
+      const stake = stakes[post.i]
+      if (!stake || !stake.standing) continue
+      throwPost(stake, { x: post.vx ?? v.x, y: 0, z: post.vz ?? v.z }, { x: post.x ?? stake.post.x, y: stake.post.y, z: post.z ?? stake.post.z })
+    }
+    echoing = false
+  }
+
+  function takeKnocks() {
+    const out = { sections: knocks.sections.splice(0), posts: knocks.posts.splice(0) }
+    return out
+  }
+
   function reset() {
+    knocks.sections.length = 0
+    knocks.posts.length = 0
+    pending.length = 0
     for (const { body, mesh, slot } of loose) {
       world.removeRigidBody(body)
       mesh.setMatrixAt(slot, HIDDEN)
@@ -722,6 +756,7 @@ export function addFences(world, scene, RAPIER) {
       pieces[kind] = loosePlanks(group, byName[kind], perKind[kind])
     }
     ready = true
+    for (const msg of pending.splice(0)) applyRemote(msg)
   })
-  return { hit, sync, reset }
+  return { hit, sync, reset, applyRemote, takeKnocks }
 }

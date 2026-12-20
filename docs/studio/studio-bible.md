@@ -36,7 +36,7 @@ If the first two pull against each other, or speed would cost visible quality, s
 - **The user is creative director.** They play the game, judge feel and looks, and have the final say.
 - **The main session is producer.** It does small tweaks itself. For bigger work it briefs one agent.
 - **Makers** edit: `vehicle-engineer`, `race-designer`, `world-artist`, `asset-artist`,
-  `graphics-engineer`, `ui-camera-designer`, `audio-designer`.
+  `graphics-engineer`, `ui-camera-designer`, `audio-designer`, `netcode-engineer`.
 - **Checkers** only report: `placement-auditor`, `qa-tester`, `performance-auditor`, `ui-reviewer`.
 
 ## Producer rules
@@ -48,7 +48,7 @@ If the first two pull against each other, or speed would cost visible quality, s
 - Don't give agents their own git worktree while there is uncommitted work: the worktree won't have it.
   It never has `originals/` either, which git ignores.
 - Match checking to the change. A small tweak gets one quick check at most, and the user tests the rest.
-  - Truck or rivals: `qa-tester`
+  - Truck, rivals, or a friend race: `qa-tester`
   - Anything placed or moved, or the track's shape: `placement-auditor`
   - Shaders, effects, or many new objects: `performance-auditor`
   - Menus, HUD, loading screen, interface motion, or 2D art in the world (signs, logos, decals): `ui-reviewer`

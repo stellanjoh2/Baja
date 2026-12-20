@@ -177,7 +177,7 @@ export function createHud(startNames = []) {
   for (const kind of ['keydown', 'keyup']) nameInput.addEventListener(kind, (event) => event.stopPropagation())
   const joinBtn = add('button', 'btn btn-go', nameForm, 'JOIN LOBBY')
   joinBtn.type = 'submit'
-  add('div', 'lobby-note', nameForm, 'Allow the microphone for voice chat')
+  add('div', 'lobby-note', nameForm, 'Voice is optional. Press MIC in the lobby if you want it.')
   const syncJoin = () => { joinBtn.disabled = !nameInput.value.trim() }
   nameInput.addEventListener('input', syncJoin)
   const seats = add('div', 'seats', lobbyCard)

@@ -17,6 +17,7 @@ const SEND_EVERY = 2
 const SLOW = 25000
 
 const NAME_KEY = 'bounce-club-name'
+const HOST_KEY = 'bounce-club-host'
 const MAX_NAME = 12
 const MAX_CHAT = 120
 // The nametag: how high over the truck (m), and the distances (m) where it is full size and smallest.
@@ -48,12 +49,19 @@ export function friendRaceWanted() {
 // Fetched as the page opens, ahead of the game's own files: asked for at JOIN LOBBY it waits behind them.
 if (friendRaceWanted()) import('trystero').catch(() => {})
 
-export function createFriendRace({ race, car, rivals, flow }) {
+export function createFriendRace({ race, car, rivals, flow, props }) {
   // From the menu this is the first anyone hears of it: fetch it while the name is typed.
   import('trystero').catch(() => {})
   const query = new URLSearchParams(location.search)
   const asked = (query.get('race') ?? '').toUpperCase()
-  const code = CODE.test(asked) ? asked : makeCode()
+  const invited = CODE.test(asked)
+  const code = invited ? asked : makeCode()
+  if (!invited) {
+    try { localStorage.setItem(HOST_KEY, code) } catch {}
+  }
+  const host = (() => {
+    try { return localStorage.getItem(HOST_KEY) === code } catch { return !invited }
+  })()
   const lag = Math.min(Math.max(Number(query.get('lag')) || 0, 0), 500)
   query.delete('online')
   query.set('race', code)
@@ -90,7 +98,7 @@ export function createFriendRace({ race, car, rivals, flow }) {
       return
     }
     const friend = friendName || 'Your friend'
-    const slot = here && room ? (room.leads ? 0 : 1) : (CODE.test(asked) ? 1 : 0)
+    const slot = host ? 0 : 1
     const paint = slot === 0 ? YELLOW : BLUE
     const friendPaint = slot === 0 ? BLUE : YELLOW
     let status = 'Send the link to your friend'
@@ -129,7 +137,7 @@ export function createFriendRace({ race, car, rivals, flow }) {
   }
 
   function tryStart() {
-    if (mode !== 'lobby' || !room?.leads || !ready || !friendReady || friendRacing || !room.synced) return
+    if (mode !== 'lobby' || !host || !ready || !friendReady || friendRacing || !room.synced) return
     const at = shared(performance.now()) + START_DELAY
     room.say({ type: 'start', at })
     start(at)
@@ -142,7 +150,7 @@ export function createFriendRace({ race, car, rivals, flow }) {
     ready = friendReady = false
     friendRacing = true
     finishTime = null
-    const mine = room.leads ? 0 : 1
+    const mine = host ? 0 : 1
     game.hud.setLobby(null)
     game.hud.transition(() => {
       // They may have gone, or this player left, while the screen was covered.
@@ -158,6 +166,40 @@ export function createFriendRace({ race, car, rivals, flow }) {
       }
       flow.startOnline(mine)
       remote?.reset(gridPose(1 - mine))
+    })
+  }
+
+  function applyKnock(data) {
+    const truck = rivals.list[0]?.body
+    if (!truck || !props) return
+    const cones = Array.isArray(data.cones) ? data.cones : []
+    for (const i of cones) if (Number.isInteger(i)) props.cones.knock(i, truck)
+    props.fences.applyRemote({
+      sections: Array.isArray(data.sections) ? data.sections : [],
+      posts: Array.isArray(data.posts) ? data.posts : [],
+      vx: data.vx,
+      vz: data.vz,
+    })
+    const crowd = Array.isArray(data.crowd) ? data.crowd.filter((id) => Number.isInteger(id)) : []
+    props.crowd.knock(crowd, truck)
+  }
+
+  function sendKnocks() {
+    if (!props) return
+    const cones = props.cones.takeKnocks()
+    const fences = props.fences.takeKnocks()
+    const crowd = props.crowd.takeKnocks()
+    if (mode !== 'race' || !room) return
+    if (!cones.length && !fences.sections.length && !fences.posts.length && !crowd.length) return
+    const v = car.body.linvel()
+    room.say({
+      type: 'knock',
+      cones,
+      sections: fences.sections,
+      posts: fences.posts,
+      crowd,
+      vx: v.x,
+      vz: v.z,
     })
   }
 
@@ -204,6 +246,7 @@ export function createFriendRace({ race, car, rivals, flow }) {
           rivals.clearField()
         }
       } else if (data.type === 'start' && Number.isFinite(data.at)) start(data.at)
+      else if (data.type === 'knock' && mode === 'race') applyKnock(data)
     },
     packet(view) {
       if (mode === 'race') remote?.receive(view, performance.now(), shared(performance.now()))
@@ -225,6 +268,7 @@ export function createFriendRace({ race, car, rivals, flow }) {
     settle(phase) {
       remote?.settle(shared(stepTime), phase === 'countdown')
       if (race.phase === 'finished') finishTime ??= race.raceTime
+      sendKnocks()
       // Countdown too: the friend's copy needs a short history by GO.
       if (mode !== 'race' || (phase !== 'countdown' && phase !== 'racing' && phase !== 'finished') || steps++ % SEND_EVERY) return
       room?.send(writeState(car, { seq: ++seq, time: shared(stepTime), finishTime }))
@@ -282,7 +326,7 @@ export function createFriendRace({ race, car, rivals, flow }) {
     },
     // For the tests.
     get stats() {
-      return { mode, here, leads: room?.leads, ping: room?.ping, error: remote?.error, seq }
+      return { mode, here, host, leads: room?.leads, ping: room?.ping, error: remote?.error, seq }
     },
   }
 

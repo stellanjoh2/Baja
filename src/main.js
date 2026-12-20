@@ -287,7 +287,7 @@ async function main() {
   let friendRace = null
   const openFriendRace = () => {
     if (friendRace) friendRace.openLobby()
-    else friendRace = createFriendRace({ race, car, rivals, flow })
+    else friendRace = createFriendRace({ race, car, rivals, flow, props })
   }
   game.hud.onFriend(openFriendRace)
   if (friendRaceWanted()) openFriendRace()
