@@ -1,6 +1,6 @@
 // What the player's settings (src/settings.js) do to the game: the look, shadows, resolution, sound and
-// the starting camera. The HUD applies its own (hud.js); the cameras read camera shake and crash shots
-// straight from settings; main.js adds the field of view and drops the nitro blur.
+// the starting camera. The HUD applies its own (hud.js); the cameras read camera shake, reduced
+// camera motion and crash shots straight from settings; main.js adds the field of view and drops the nitro blur.
 import { setVolume } from '../slowmoAudio.js'
 import { onSettings, settings } from '../settings.js'
 import { game, PLAY_CAMS } from './state.js'

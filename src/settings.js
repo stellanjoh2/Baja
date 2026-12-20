@@ -89,6 +89,8 @@ export const SECTIONS = [
         options: [['high', 'Chase'], ['close', 'Close'], ['fps', 'Driver'], ['top', 'Top']] },
       { key: 'fov', label: 'Field of view', type: 'slider', min: -10, max: 20, step: 1, unit: '°', default: 0,
         hint: 'Added to the camera\u2019s own' },
+      { key: 'reducedMotion', label: 'Reduced camera motion', type: 'toggle', default: false,
+        hint: 'Halves sway, tilt, zoom and shake while driving. Helps with motion sickness' },
       { key: 'shake', label: 'Camera shake', type: 'slider', min: 0, max: 100, step: 5, unit: '%', default: 100 },
       { key: 'crashCam', label: 'Slow-motion crash shots', type: 'toggle', default: true },
       { key: 'intro', label: 'Race intro flight', type: 'toggle', default: true },

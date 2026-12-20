@@ -18,6 +18,11 @@ export function cycleCamera() {
 let tunerToggledAt = -Infinity
 let unlockPausedAt = -Infinity
 
+// Pause is for a race. The start menu is not one.
+function onStartMenu() {
+  return !!document.querySelector('.hud.in-menu')
+}
+
 // Filled in as the game is built, so a key pressed while loading does nothing.
 export const actions = {
   toggleWireframe: null,
@@ -99,6 +104,7 @@ window.addEventListener('keydown', (event) => {
     if (document.pointerLockElement) return
     // Some browsers still deliver the Esc that just released pointer lock.
     if (performance.now() - unlockPausedAt < 300) return
+    if (onStartMenu() && !game.paused) return
     setPaused(!game.paused)
   }
   if (game.paused) return
@@ -116,6 +122,7 @@ document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement || !document.hasFocus()) return
   if (performance.now() - tunerToggledAt < 300) return
   if (document.body.classList.contains('hud-free')) return
+  if (onStartMenu()) return
   setPaused(true)
   unlockPausedAt = performance.now()
 })
@@ -210,7 +217,7 @@ function pollPad(now) {
   const inSettings = !!game.hud.settingsOpen?.()
   if (start) {
     if (inSettings) game.hud.closeSettings()
-    else if (!game.hud.lobbyOpen()) setPaused(!game.paused)
+    else if (!game.hud.lobbyOpen() && !(onStartMenu() && !game.paused)) setPaused(!game.paused)
     return
   }
   if (!layer) {

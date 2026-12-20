@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from '../loaders.js'
 import { createProgress, createRacer } from '../ai.js'
 import { seatDrivers } from '../driver.js'
-import { BLUE, YELLOW } from '../palette.js'
+import { BLUE, GREEN, RED, YELLOW } from '../palette.js'
 import { createRivals, PLAYER_SLOT } from '../rivals.js'
 import { paintTruck, rigTruck, setTruckBrightness } from '../truck.js'
 import { createNitro, createTruckBody, createVehicle } from '../vehicle.js'
@@ -40,7 +40,7 @@ export async function createTrucks({ world, scene, sky, tuner }) {
   // Everyone on the road, player first, for the drivers (and the fps camera) to look at.
   const racers = [{ model, progress: playerProgress }, ...rivals.list.map((r) => ({ model: r.model, progress: r.racer.progress }))]
 
-  // A race against a friend: their truck takes the first rival's seat and the others leave the track. The lists
+  // An online race: each friend's truck takes a rival seat and any spare rivals leave the track. The lists
   // are changed in place, since everything that looks at the trucks holds on to them.
   const field = [...rivals.list]
   function seat(keep) {
@@ -53,10 +53,15 @@ export async function createTrucks({ world, scene, sky, tuner }) {
       r.body.setEnabled(keep.includes(r))
     }
   }
-  rivals.seatFriend = () => {
-    seat([field[0]])
-    return field[0]
+  // n is how many friends are racing, 1 to 3, or the rival trucks to keep. Returns those trucks.
+  rivals.seatFriends = (n) => {
+    const keep = Array.isArray(n)
+      ? n.filter((r) => field.includes(r))
+      : field.slice(0, Math.max(0, Math.min(field.length, n | 0)))
+    seat(keep)
+    return keep
   }
+  rivals.seatFriend = () => rivals.seatFriends(1)[0]
   rivals.clearField = () => seat([])
 
   const car = {
@@ -95,17 +100,17 @@ export async function createTrucks({ world, scene, sky, tuner }) {
     resetNoteUntil: 0,
     paint: YELLOW,
   }
-  // Friend race: both screens use the same paints. The leader is yellow, the guest is blue.
-  rivals.paintOnline = (slot) => {
-    const mine = slot === 0 ? YELLOW : BLUE
-    const theirs = slot === 0 ? BLUE : YELLOW
+  // Online paints match on every screen: slot 0 yellow, then blue, green, red.
+  const ONLINE_PAINTS = [YELLOW, BLUE, GREEN, RED]
+  rivals.paintOnline = (slot, others = []) => {
+    const mine = ONLINE_PAINTS[slot] ?? YELLOW
     paintTruck(model, mine)
     car.paint = mine
-    const friend = rivals.list[0]
-    if (friend) {
-      paintTruck(friend.model, theirs)
-      friend.paint = theirs
-    }
+    rivals.list.forEach((friend, i) => {
+      const paint = ONLINE_PAINTS[others[i] ?? (slot === 0 ? 1 : 0)] ?? BLUE
+      paintTruck(friend.model, paint)
+      friend.paint = paint
+    })
   }
   rivals.paintSolo = () => {
     paintTruck(model, YELLOW)

@@ -295,7 +295,15 @@ async function main() {
     try { return localStorage.getItem('bounce-club-name') || '' } catch { return '' }
   }
   const primeLobby = (paste) => {
-    game.hud.setLobby({ asking: true, pasting: paste, name: savedFriendName(), host: !paste })
+    game.hud.setLobby({
+      // CREATE always shows YOUR NAME, filled with the saved one, so the host can change it.
+      asking: true,
+      pasting: paste,
+      pickingSlots: !paste,
+      slots: 2,
+      name: savedFriendName(),
+      host: !paste,
+    })
   }
   const openFriendRace = () => {
     if (friendRace) {

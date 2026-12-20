@@ -2,7 +2,7 @@
 // Buttons along the bottom switch screens; B hides the buttons for a clean screenshot.
 // Keep it in step with hud.js: a new screen or HUD call gets a state here. See docs/ui-guide.md.
 import { createHud } from './hud.js'
-import { BLUE, GREEN, RED, css } from './palette.js'
+import { BLUE, GREEN, RED, YELLOW, css } from './palette.js'
 import { SECTIONS } from './settings.js'
 
 const hud = createHud(['Chicane', 'Ocean drive', 'Waterfront', 'Bridge', 'Beach loop'])
@@ -115,12 +115,39 @@ const STATES = {
   },
   // The waiting screen of a race against a friend.
   'Lobby: name': () => lobby({ asking: true, name: '' }),
-  'Lobby: create': () => lobby({ asking: true, name: '', host: true }),
+  'Lobby: create': () => lobby({ asking: true, name: '', host: true, pickingSlots: true, slots: 2 }),
+  'Lobby: create saved': () => lobby({ asking: true, name: 'Rosa', host: true, pickingSlots: true, slots: 2 }),
   'Lobby: paste': () => lobby({ asking: true, pasting: true, name: 'Rosa' }),
   'Lobby: paste name': () => lobby({ asking: true, pasting: true, name: '' }),
   'Lobby: waiting': () => lobby(),
   'Lobby: friend here': () => lobby({ friend: 'here', friendName: 'Maximilian', status: 'Maximilian is here', ping: 34 }),
   'Lobby: both ready': () => lobby({ friend: 'ready', ready: true, friendName: 'Maximilian', status: 'Maximilian is ready', ping: 34 }),
+  'Lobby: 3 drivers': () => lobby({
+    slots: 3, status: 'Send the link to your friends',
+    seats: [
+      { name: 'Rosa', state: 'you', paint: YELLOW, mine: true },
+      { name: 'Maximilian', state: 'here', paint: BLUE, mine: false },
+      { name: '', state: 'waiting', paint: GREEN, mine: false },
+    ],
+  }),
+  'Lobby: 4 drivers waiting': () => lobby({
+    slots: 4, status: 'Send the link to your friends',
+    seats: [
+      { name: 'Rosa', state: 'you', paint: YELLOW, mine: true },
+      { name: 'Maximilian', state: 'here', paint: BLUE, mine: false },
+      { name: '', state: 'waiting', paint: GREEN, mine: false },
+      { name: '', state: 'waiting', paint: RED, mine: false },
+    ],
+  }),
+  'Lobby: 4 ready': () => lobby({
+    slots: 4, ready: true, ping: 34, status: 'Everyone is ready',
+    seats: [
+      { name: 'Rosa', state: 'ready', paint: YELLOW, mine: true },
+      { name: 'Maximilian', state: 'ready', paint: BLUE, mine: false },
+      { name: 'Jules', state: 'ready', paint: GREEN, mine: false },
+      { name: 'Nico', state: 'ready', paint: RED, mine: false },
+    ],
+  }),
   'Lobby: settings': () => {
     lobby()
     hud.openSettings()
@@ -131,7 +158,11 @@ const STATES = {
   },
   Nametag: () => {
     racing()
-    hud.setNametag('Maximilian', innerWidth * 0.5, innerHeight * 0.45)
+    hud.setNametags([
+      { name: 'Maximilian', x: innerWidth * 0.38, y: innerHeight * 0.42, size: 1 },
+      { name: 'Jules', x: innerWidth * 0.52, y: innerHeight * 0.48, size: 0.85 },
+      { name: 'Nico', x: innerWidth * 0.66, y: innerHeight * 0.42, size: 0.7 },
+    ])
   },
   // Plays the screen wipe that covers race starts, restarts and the way back to the menu.
   Wipe: () => {
@@ -174,7 +205,7 @@ const buttons = Object.keys(STATES).map((name) => {
 function show(name) {
   hud.closeSettings()
   hud.setLobby(null)
-  hud.setNametag(null)
+  hud.setNametags(null)
   forceTouch(false)
   hud.setOff(false)
   STATES[name]()

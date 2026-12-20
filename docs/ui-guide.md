@@ -30,7 +30,7 @@ built in this style, and everything else follows it.
 
 Run `npx vite`, then open **http://localhost:5173/ui.html**. Buttons along the bottom switch screens: menu,
 each start light, racing, nitro on and low, a callout, paused, each settings tab, finished, the screen wipe,
-HUD off. The
+HUD off, and the friend-race lobby (create with the slot picker, waiting, 3 drivers, 4 drivers, 4 ready). The
 settings screens change the real saved settings, the same ones the game reads.
 **B** hides the buttons for a clean screenshot. The screen's name goes in the address (`ui.html#Paused`), so a
 link opens straight on it.
@@ -139,7 +139,7 @@ other racing games have taught them to.
   yellow arrow.
 - **Bottom right, the speedometer and nitro bar.**
 - **Bottom middle:** the small status line, only for messages to the player (a reset), in dev builds too. The menu's debug start points are dev only too.
-- **Nametag:** in a race against a friend, their name over their truck, smaller with distance. Your own truck has none on your screen.
+- **Nametag:** in a race against friends, each other driver's name over their truck, smaller with distance. Your own truck has none on your screen.
 
 Edge gaps are `--edge-x` and `--edge-y` (40 and 28 px at the baseline). The race HUD rests at 95% of that layout,
 scaled about the middle of the screen, and fills it only on nitro (section 6b). The loading screen keeps 5% of the
@@ -180,7 +180,7 @@ Check a change at 1280×720, 1600×900, 3840×2160 and 814×380.
 | **Menu** | Dark panel down the left side | Logo, chequer, tagline, RACE (main), CREATE LOBBY, JOIN LOBBY, AUTO-RACE and SETTINGS (second), debug start points. Scrolls if the window is short. |
 | **Paused** | Centered card, on Esc | PAUSED, RESUME (main), SETTINGS, RESET CAR, RESTART RACE, MAIN MENU, a line of key hints. |
 | **Settings** | Centered card, 680 px, from the menu, pause or the friend-race lobby. The menu fades out while it is open | SETTINGS, a tab per section, a row per setting (name and hint left, control right), RESET TAB, a hint, BACK. Esc or a click outside goes back. The card is the same height on every tab, so the tabs never move; the body scrolls, title, tabs and buttons stay. While it is open, the keys work its controls and drive nothing. |
-| **Friend race** | Centered card, 460 px. The menu fades out while it is open. Opened by CREATE LOBBY, JOIN LOBBY, or by `?online` or `?race=CODE` in the address | JOIN LOBBY asks to paste the invite link, so a friend who already has the game open can join from the menu. First visit: YOUR NAME (12 letters) and CREATE LOBBY for the host, JOIN LOBBY for a friend. A saved name skips the name, so opening the invite link lands in the room. Then a seat per driver with their state, the invite link and COPY LINK until the friend is in, a status line, READY (main), SETTINGS, LEAVE. SETTINGS is on the name screen too. Esc or LEAVE goes back to the menu. Both ready starts the race. |
+| **Friend race** | Centered card, 460 px. The menu fades out while it is open. Opened by CREATE LOBBY, JOIN LOBBY, or by `?online` or `?race=CODE` in the address | JOIN LOBBY asks to paste the invite link, so a friend who already has the game open can join from the menu. CREATE LOBBY always opens a first screen that asks YOUR NAME (12 letters, filled with the saved name so it can be changed) and lets the host pick 2, 3 or 4 DRIVERS (quiet chips, default 2). JOIN LOBBY and a pasted invite never show the slot picker; a saved name skips the name, so opening the invite link lands in the room. Then a seat per driver with their state (empty seats say WAITING), the invite link and COPY LINK until every seat is filled, a status line, READY (main, off until every seat is filled), SETTINGS, LEAVE. SETTINGS is on the first screen too. Esc or LEAVE goes back to the menu. Everyone ready starts the race. |
 | **Finished** | Centered card | FINISH chip, total time, place and best lap, DRIVE AGAIN. The race HUD is hidden while it shows: results or HUD, never both. |
 
 ### Phones held sideways
@@ -233,9 +233,9 @@ the HUD's elements.
 | `setPaused(bool)`, `setFinished(title, sub)` | `state.js`, `raceFlow.js` | Cards |
 | `toggle()` | `input.js` (H) | Flips the Show HUD setting, which is saved |
 | `setOff(bool)`, `flash()` | preview page, various | Hides the race HUD for now without saving; a dark flash |
-| `onLobby({ join, ready, leave, link, maxName })`, `setLobby(state)`, `lobbyOpen()`, `closeLobby()` | `net/friendRace.js`, `input.js` (Esc) | The friend race card. Online the pause card says MENU, since the race goes on under it. Esc leaves, same as LEAVE |
+| `onLobby({ join, ready, leave, link, maxName })`, `setLobby(state)`, `lobbyOpen()`, `closeLobby()` | `net/friendRace.js`, `input.js` (Esc) | The friend race card. `join` is called with `{ name, link, slots }` on create (`slots` 2, 3 or 4) and without `slots` on join or paste. `setLobby` takes `pickingSlots`, `slots` and `seats`; old `friend` / `friendName` / `paint` / `friendPaint` still draw two seats. Online the pause card says MENU, since the race goes on under it. Esc leaves, same as LEAVE |
 | `openChat()`, `chatOpen()`, `chatLine(name, text, mine)`, `setMic(state)`, `setOnline(on)` | `input.js` (T, V), `net/friendRace.js` | Chat with a friend: lines bottom left above the minimap, gone after 9 s; the mic's state in the lobby and on the pause card |
-| `setNametag(name, x, y, size)` | `net/friendRace.js`, each frame | The friend's name, at a point in window pixels |
+| `setNametag(name, x, y, size)`, `setNametags(list)` | `net/friendRace.js`, each frame | Other drivers' names, at points in window pixels. `setNametag` is a one-tag wrapper. `setNametags` takes `[{ name, x, y, size }, ...]`; empty or null hides every tag |
 | `openSettings(tab?)`, `closeSettings()`, `settingsOpen()` | buttons, `input.js` (Esc) | The settings screen |
 | `onPlay`, `onFriend`, `onJoin` (`main.js`), `onAuto`, `onAgain`, `onResume`, `onResetCar`, `onRestart`, `onMenu` | `raceFlow.js` | Button handlers |
 
@@ -250,7 +250,7 @@ over, without their Show HUD).
 Read them from `settings`; change them only with `setSetting(key, value)`; hear about changes with
 `onSettings(fn)`. **To add one,** add a line to `SECTIONS` (the screen gets its row by itself), then make it do
 something: the HUD's own in `applyHudSettings()` in `hud.js`, the rest in `src/game/applySettings.js`, or in
-the file that uses it (the cameras read camera shake and crash shots straight from `settings`).
+the file that uses it (the cameras read camera shake, reduced camera motion and crash shots straight from `settings`).
 
 | Tab | Settings | Done by |
 |---|---|---|
@@ -258,7 +258,7 @@ the file that uses it (the cameras read camera shake and crash shots straight fr
 | Effects | Bloom, ambient occlusion, sun flare, lens dirt, tilt-shift, vignette, chromatic aberration, nitro blur, distance haze, swaying plants | `playerLook()` puts them over the tuner's look; `main.js` for nitro blur |
 | Sound | Sound, master, music on and volume, engines, effects, world (crowd, wind, helicopter, seagulls), voice (friend's microphone), menu sounds | `juice.js` buses, `slowmoAudio.js` `setVolume`, and `net/voice.js` |
 | HUD | Show HUD (H flips it), interface animations, touch controls (Auto, On, Off), HUD size 70–150%, km/h or mph, and each part on its own: position, lap, times, best lap, minimap, speedometer, nitro, start lights, callouts, status line | `hud.js`: `no-<part>` classes, `--hud-size` |
-| Camera | Starting camera, field of view −10° to +20°, camera shake, slow-motion crash shots, race intro flight | `raceFlow.js`, `main.js`, `chase.js`, `fps.js`, `crash.js` |
+| Camera | Starting camera, field of view −10° to +20°, reduced camera motion (halves sway, bank, zoom and shake of the driving cameras, `motionShare()` in `spring.js`), camera shake, slow-motion crash shots, race intro flight | `raceFlow.js`, `main.js`, `chase.js`, `fps.js`, `crash.js` |
 
 Switching shadows on or off rebuilds the lit shaders once, so that change can hitch for a moment.
 

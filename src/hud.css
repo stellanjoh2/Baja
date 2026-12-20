@@ -242,7 +242,7 @@
 /* The waiting screen of a race against a friend: the pause card, wider, with a seat per driver. */
 .lobby .pause-card { width: 460px; }
 .lobby .pause-title { font-size: 46px; }
-.lobby [hidden] { display: none; }
+.lobby [hidden] { display: none !important; }
 .lobby-foot { display: flex; flex-direction: column; gap: 12px; }
 .lobby-foot .btn + .btn { margin-top: 2px; }
 .name-form { display: flex; flex-direction: column; gap: 12px; }
@@ -264,6 +264,9 @@
 .name-input:focus { outline: 3px solid var(--cream); outline-offset: 3px; }
 .paste-input { font: 600 15px/1.3 ui-monospace, monospace; letter-spacing: 0; text-align: left; padding-left: 16px; padding-right: 16px; }
 .paste-input::placeholder { color: rgba(246, 236, 210, 0.4); }
+.slot-pick { display: flex; flex-direction: column; gap: 8px; }
+.slot-row { display: flex; justify-content: center; gap: 8px; }
+.slot-row .start-opt { min-width: 52px; text-align: center; }
 .seats { display: flex; flex-direction: column; gap: 10px; }
 .seat {
   display: flex;
@@ -279,8 +282,7 @@
 }
 .seat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat-dot { flex: none; width: 20px; height: 20px; box-sizing: border-box; border: 3px solid var(--ink); border-radius: 50%; background: #f2ba16; }
-/* The friend's truck: BLUE in palette.js. */
-.seat.is-friend .seat-dot { background: #3f8fe0; }
+/* Occupied seats take their paint from hud.js (YELLOW, BLUE, GREEN, RED). Waiting stays brown. */
 .seat.is-away .seat-dot { background: #5a5048; }
 .seat-state { margin-left: auto; white-space: nowrap; font-size: 14px; color: rgba(246, 236, 210, 0.75); }
 .seat.is-ready .seat-state { color: var(--gold); }
@@ -342,7 +344,7 @@
 }
 .chat-input:focus { outline: 3px solid var(--cream); outline-offset: 2px; }
 .chat-input::placeholder { color: rgba(246, 236, 210, 0.55); }
-/* Over the friend's truck, moved by hud.js every frame. */
+/* Over another driver's truck, moved by hud.js every frame. */
 .nametag {
   position: absolute;
   top: 0;
@@ -730,19 +732,30 @@
   .pause-card { gap: 8px; padding: 14px 18px; }
   .pause-card .btn { padding: 10px 18px 9px; font-size: 15px; }
   .pause-title { font-size: 34px; }
-  .lobby .pause-title { font-size: 28px; }
+  .lobby .pause-card { gap: 6px; padding: 10px 16px 10px; }
+  .lobby .pause-title { font-size: 26px; }
   .lobby .accent { display: none; }
   .lobby-foot { flex-direction: row; gap: 8px; }
   .lobby-foot .btn { flex: 1; padding-left: 12px; padding-right: 12px; }
   .lobby-foot .btn + .btn { margin-top: 0; }
   .chat { left: 16px; bottom: 150px; width: 250px; font-size: 13px; }
   html.is-touch .chat { bottom: auto; top: 190px; }
-  .seats { flex-direction: row; }
-  .seat { flex: 1; padding: 7px 10px 6px; font-size: 13px; letter-spacing: 0.04em; gap: 6px; }
+  .seats { flex-direction: row; gap: 6px; }
+  .seats[data-slots='3']:not([hidden]), .seats[data-slots='4']:not([hidden]) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .seat { flex: 1; padding: 6px 8px 5px; font-size: 12px; letter-spacing: 0.04em; gap: 6px; }
+  .seat-dot { width: 14px; height: 14px; border-width: 2px; }
   .seat-state { font-size: 10px; }
+  .slot-pick { gap: 6px; }
+  .slot-row .start-opt { min-width: 44px; padding: 6px 11px 5px; font-size: 12px; }
+  .name-form { gap: 8px; }
+  .name-input { padding: 8px 14px 7px; font-size: 18px; }
   .lobby-link { padding: 6px 10px; font-size: 12px; }
   .paste-input { font-size: 13px; padding: 10px 12px 9px; }
-  .lobby-status { min-height: 1.4em; font-size: 13px; }
+  .lobby-status { min-height: 1.2em; font-size: 12px; }
+  .lobby-note { font-size: 12px; }
   .finish-title { font-size: 56px; }
   .lamp { width: 34px; }
   .countdown { padding-top: 18px; }

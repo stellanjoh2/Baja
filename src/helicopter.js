@@ -19,9 +19,9 @@ const SCALE = 0.0038
 const MAIN_ROTOR_SPAN = 4379
 // Tail blades tip-to-tip ~372 units, then +5%, still inside the fenestron rim.
 const TAIL_ROTOR_SPAN = 382
-// Fast enough that the yellow tip arcs read as a continuous blur.
-const MAIN_ROTOR_SPIN = 48
-const TAIL_ROTOR_SPIN = 64
+// 1 revolution per second. The disc textures already read as a blur.
+const MAIN_ROTOR_SPIN = Math.PI * 2
+const TAIL_ROTOR_SPIN = Math.PI * 2
 const HEAR_DIST = 140
 const FULL_DIST = 36
 // Close pass, still under the music.

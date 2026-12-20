@@ -1,4 +1,4 @@
-// Voice chat in a race against a friend. Off until they press MIC; then on until they mute.
+// Voice chat in a race with friends. Off until they press MIC; then on until they mute.
 // state: 'asking', 'on', 'muted', or 'blocked' (not allowed, or no microphone).
 import { onSettings, settings } from '../settings.js'
 
@@ -10,19 +10,13 @@ export function createVoice(onState) {
   let state = 'asking'
   let stream = null
   let room = null
-  let sentTo = null
+  let sent = false
   let asking = false
-  // Chrome can keep a remote WebRTC stream silent unless an element is also pulling it.
-  const speaker = document.createElement('audio')
-  speaker.autoplay = true
-  speaker.muted = true
-  speaker.setAttribute('playsinline', '')
-  speaker.hidden = true
-  document.body.appendChild(speaker)
+  // peerId -> { speaker, source }
+  const heard = new Map()
 
   let ctx = null
   let gain = null
-  let source = null
 
   function set(next) {
     state = next
@@ -37,10 +31,12 @@ export function createVoice(onState) {
   function applyLevel() {
     const next = level()
     if (gain && ctx) gain.gain.setTargetAtTime(next, ctx.currentTime, 0.03)
-    // Until Web Audio is running, keep the old tag playback so a friend is still heard.
     const live = !!(gain && ctx && ctx.state === 'running')
-    speaker.muted = live || next <= 0
-    if (!live) speaker.volume = Math.max(0, Math.min(1, next))
+    for (const entry of heard.values()) {
+      // Until Web Audio is running, keep the old tag playback so a friend is still heard.
+      entry.speaker.muted = live || next <= 0
+      if (!live) entry.speaker.volume = Math.max(0, Math.min(1, next))
+    }
   }
 
   function unlock() {
@@ -69,28 +65,53 @@ export function createVoice(onState) {
     if (ctx.state === 'suspended') ctx.resume().then(applyLevel).catch(() => {})
   }
 
-  function dropSource() {
-    try {
-      source?.disconnect()
-    } catch {}
-    source = null
+  function makeSpeaker() {
+    // Chrome can keep a remote WebRTC stream silent unless an element is also pulling it.
+    const speaker = document.createElement('audio')
+    speaker.autoplay = true
+    speaker.muted = true
+    speaker.setAttribute('playsinline', '')
+    speaker.hidden = true
+    document.body.appendChild(speaker)
+    return speaker
   }
 
-  function play(friendStream) {
-    speaker.srcObject = friendStream
-    speaker.play().catch(() => {})
+  function dropPeer(peerId) {
+    const entry = heard.get(peerId)
+    if (!entry) return
+    try { entry.source?.disconnect() } catch {}
+    entry.speaker.srcObject = null
+    entry.speaker.remove()
+    heard.delete(peerId)
+  }
+
+  function dropAll() {
+    for (const id of [...heard.keys()]) dropPeer(id)
+  }
+
+  function play(peerId, friendStream) {
+    if (!peerId) return
     if (!friendStream) {
-      dropSource()
+      dropPeer(peerId)
+      applyLevel()
       return
     }
+    let entry = heard.get(peerId)
+    if (!entry) {
+      entry = { speaker: makeSpeaker(), source: null }
+      heard.set(peerId, entry)
+    }
+    entry.speaker.srcObject = friendStream
+    entry.speaker.play().catch(() => {})
     ensureGraph()
-    dropSource()
+    try { entry.source?.disconnect() } catch {}
+    entry.source = null
     if (!ctx || !gain) {
       applyLevel()
       return
     }
-    source = ctx.createMediaStreamSource(friendStream)
-    source.connect(gain)
+    entry.source = ctx.createMediaStreamSource(friendStream)
+    entry.source.connect(gain)
     applyLevel()
   }
 
@@ -101,9 +122,9 @@ export function createVoice(onState) {
   window.addEventListener('keydown', unlock)
 
   function share() {
-    if (!stream || !room || room.friend === sentTo) return
-    sentTo = room.friend
-    if (sentTo) room.addVoice(stream)
+    if (!stream || !room || sent) return
+    sent = true
+    room.addVoice(stream)
   }
 
   async function ask() {
@@ -111,14 +132,14 @@ export function createVoice(onState) {
     asking = true
     set('asking')
     try {
-      // Echo cancelling keeps the game and the friend's own voice out of it without headphones, mostly.
+      // Echo cancelling keeps the game and friends' own voices out of it without headphones, mostly.
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       })
       // Unplugged, or taken back in the browser.
       stream.getAudioTracks()[0].addEventListener('ended', () => {
         stream = null
-        sentTo = null
+        sent = false
         set('blocked')
       })
       set('on')
@@ -136,18 +157,24 @@ export function createVoice(onState) {
     get state() {
       return state
     },
-    // The friend's voice, for the tests.
+    // One friend's voice, for the tests. The first stream still in the mix.
     get heard() {
-      return speaker.srcObject
+      return heard.values().next().value?.speaker.srcObject ?? null
     },
-    // The friend came or went, or the room has just opened.
+    // Friends came or went, or the room has just opened.
     meet(next) {
       room = next
-      if (!room?.friend) play(null)
-      share()
+      const live = new Set(room?.peerIds ?? [])
+      for (const id of [...heard.keys()]) if (!live.has(id)) dropPeer(id)
+      if (stream && room?.peerIds?.length) {
+        // A new peer needs the stream; addStream is safe to call again for the room.
+        sent = false
+        share()
+      }
+      if (!room?.peerIds?.length) sent = false
     },
-    hear(friendStream) {
-      play(friendStream)
+    hear(friendStream, peerId) {
+      play(peerId ?? 'friend', friendStream)
     },
     toggle() {
       if (!stream) {
@@ -160,8 +187,7 @@ export function createVoice(onState) {
     },
     stop() {
       stream?.getTracks().forEach((track) => track.stop())
-      play(null)
-      speaker.remove()
+      dropAll()
       window.removeEventListener('pointerdown', unlock)
       window.removeEventListener('keydown', unlock)
       ctx?.close().catch(() => {})

@@ -34,7 +34,8 @@ export function paintTruck(model, hex) {
   model.traverse((object) => {
     if (!object.isMesh) return
     const swap = (src) => {
-      if (!src || src.name !== 'M_Paint_Yellow') return src
+      // The first paint replaces M_Paint_Yellow; later paints have to find that replacement too.
+      if (!src || (src.name !== 'M_Paint_Yellow' && !src.userData.truckPaint)) return src
       if (cache.has(src)) return cache.get(src)
       const mat = new THREE.MeshStandardNodeMaterial({
         roughness: src.roughness,
@@ -44,6 +45,9 @@ export function paintTruck(model, hex) {
         normalMap: src.normalMap,
         aoMap: src.aoMap,
       })
+      mat.name = 'M_Paint_Yellow'
+      mat.userData.truckPaint = true
+      mat.map = src.map
       if (src.map) {
         const base = texture(src.map).rgb
         const shade = dot(base, vec3(0.2126, 0.7152, 0.0722)).mul(1.45)

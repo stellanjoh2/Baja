@@ -1,5 +1,11 @@
 // Springs and easing for the cameras.
+import { settings } from '../settings.js'
 import { clamp } from '../track/math.js'
+
+// How much of their movement the driving cameras keep: half with Reduced camera motion on in the settings.
+export function motionShare() {
+  return settings.reducedMotion ? 0.5 : 1
+}
 
 // Underdamped spring. zeta under 1 overshoots once, which is the weight.
 export function damp(value, vel, target, omega, zeta, dt) {

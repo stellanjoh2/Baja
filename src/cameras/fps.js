@@ -4,7 +4,7 @@ import { HEAD_MAX_RATE, HEAD_OMEGA, pickTruckAhead } from '../gaze.js'
 import { game } from '../game/state.js'
 import { settings } from '../settings.js'
 import { clamp } from '../track/math.js'
-import { damp } from './spring.js'
+import { damp, motionShare, smooth01 } from './spring.js'
 
 // The driver's view in degrees, and how much wider it goes at full nitro.
 const FPS_FOV = 60
@@ -52,6 +52,7 @@ export function createFpsCam({ car, racers, camera }) {
   const up = new THREE.Vector3()
   const tmpA = new THREE.Vector3()
   const tmpB = new THREE.Vector3()
+  const gaze = new THREE.Vector3()
   // FPS head: springs in the truck's frame (m along up / right / forward) kicked by the
   // truck's velocity changes, so the driver's head lags bumps, landings, braking and turns.
   const fpsHead = {
@@ -197,13 +198,13 @@ export function createFpsCam({ car, racers, camera }) {
       camera.position.y += 1.7
     }
     up.set(0, 1, 0).applyQuaternion(model.quaternion)
-    camera.up.copy(up)
+    const motion = motionShare()
     if (driverActor) {
       driverActor.parent.getWorldPosition(tmpB)
       camera.position.addScaledVector(up, tmpA.copy(camera.position).sub(tmpB).dot(up) * 0.05)
     }
     // Camera shake in the settings scales the whole head: bob, rumble and the knocks from hits.
-    const k = settings.shake / 100
+    const k = settings.shake / 100 * motion
     const rumble = fpsHead.rumble * k
     const rumbleX = fpsHead.rumbleX * k
     const hy = fpsHead.y * k
@@ -215,7 +216,19 @@ export function createFpsCam({ car, racers, camera }) {
       .addScaledVector(up, hy + rumble)
       .addScaledVector(fpsRight, hx + rumbleX + side * RAM_SHIFT)
       .addScaledVector(forward, hz + ahead * RAM_SHIFT)
-    look.copy(camera.position).addScaledVector(forward, 12).addScaledVector(up, -1.4)
+    // Reduced camera motion: the head gives back part of the truck's roll and pitch, toward the horizon. It lets
+    // go as the truck tips past its side, where level has no clear direction. Not on the auto-race cut.
+    camera.up.copy(up)
+    gaze.copy(forward)
+    const level = replayMode === 'fps' ? 0 : (1 - motion) * smooth01(up.y * 2)
+    if (level > 0) {
+      camera.up.multiplyScalar(1 - level)
+      camera.up.y += level
+      camera.up.normalize()
+      gaze.y *= 1 - level
+      gaze.normalize()
+    }
+    look.copy(camera.position).addScaledVector(gaze, 12).addScaledVector(camera.up, -1.4)
     if (replayMode === 'fps') trackTruckAhead(dt)
     camera.lookAt(look)
     // The head nods with the fore-aft lag and tilts into the sideways one.
@@ -227,7 +240,7 @@ export function createFpsCam({ car, racers, camera }) {
     camera.rotateX(-ahead * RAM_PITCH + (Math.sin(t * 58) * 0.6 + Math.sin(t * 37 + 1.1) * 0.4) * rattle)
     camera.rotateZ(-side * RAM_ROLL + Math.sin(t * 43 + 2) * rattle * 0.8)
     // The auto-race cut from the cab is a broadcast shot and keeps its lens.
-    camera.fov = FPS_FOV + (replayMode === 'fps' ? 0 : widen.v)
+    camera.fov = FPS_FOV + (replayMode === 'fps' ? 0 : widen.v * motion)
     camera.updateProjectionMatrix()
   }
 

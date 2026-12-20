@@ -1,6 +1,6 @@
 import './hud.css'
 import { assetUrl } from './assetUrl.js'
-import { BLUE, CREAM, YELLOW, css } from './palette.js'
+import { BLUE, CREAM, GREEN, RED, YELLOW, css } from './palette.js'
 import { onSettings, resetSettings, SECTIONS, setSetting, settings } from './settings.js'
 import { createTouchControls } from './touchControls.js'
 import { uiSound } from './uiSound.js'
@@ -191,6 +191,24 @@ export function createHud(startNames = []) {
       if (kind === 'keydown' && event.code === 'Escape' && !event.repeat) closeLobby()
     })
   }
+  // Host create screen: 2, 3 or 4 drivers, including the host. Default 2. Join and paste never show this.
+  const slotPick = add('div', 'slot-pick', nameForm)
+  add('div', 'name-label', slotPick, 'DRIVERS')
+  const slotRow = add('div', 'slot-row', slotPick)
+  const slotBtns = [2, 3, 4].map((n) => {
+    const btn = add('button', 'start-opt', slotRow, String(n))
+    btn.type = 'button'
+    btn.addEventListener('click', () => setChosenSlots(n))
+    return btn
+  })
+  let chosenSlots = 2
+  let lobbyPicking = false
+  const setChosenSlots = (n) => {
+    chosenSlots = n === 3 || n === 4 ? n : 2
+    slotBtns.forEach((btn, i) => btn.setAttribute('aria-pressed', String([2, 3, 4][i] === chosenSlots)))
+  }
+  setChosenSlots(2)
+  slotPick.hidden = true
   const joinBtn = add('button', 'btn btn-go', nameForm, 'JOIN LOBBY')
   joinBtn.type = 'submit'
   const lobbyNote = add('div', 'lobby-note', nameForm, 'Voice is optional. Press MIC in the lobby if you want it.')
@@ -201,11 +219,12 @@ export function createHud(startNames = []) {
   }
   nameInput.addEventListener('input', syncJoin)
   pasteInput.addEventListener('input', syncJoin)
+  const SLOT_PAINTS = [YELLOW, BLUE, GREEN, RED]
   const seats = add('div', 'seats', lobbyCard)
-  const [mySeat, friendSeat] = ['YOU', 'FRIEND'].map((name, i) => {
-    const el = add('div', i ? 'seat is-friend' : 'seat', seats)
+  const seatEls = Array.from({ length: 4 }, () => {
+    const el = add('div', 'seat', seats)
     add('span', 'seat-dot', el)
-    return { el, name: add('span', 'seat-name', el, name), state: add('span', 'seat-state', el) }
+    return { el, name: add('span', 'seat-name', el), state: add('span', 'seat-state', el) }
   })
   const lobbyLink = add('div', 'lobby-link', lobbyCard)
   const copyBtn = add('button', 'btn btn-alt', lobbyCard, 'COPY LINK')
@@ -260,9 +279,12 @@ export function createHud(startNames = []) {
   })
   chatInput.addEventListener('blur', closeChat)
   let lobbyShown = false
-  // A friend's name over their truck. In the HUD, so H hides it with the rest.
-  const tag = add('div', 'nametag', root)
-  tag.hidden = true
+  // Other drivers' names over their trucks. In the HUD, so H hides them with the rest. Own truck has none.
+  const tags = Array.from({ length: 3 }, () => {
+    const el = add('div', 'nametag', root)
+    el.hidden = true
+    return el
+  })
 
   // The screen wipe between menu and race: an ink band with chequered edges sweeps across, the logo
   // shows while it covers, and the band carries on off the other side.
@@ -790,7 +812,13 @@ export function createHud(startNames = []) {
         if (!pasteInput.hidden && !pasteInput.value.trim()) return
         nameInput.blur()
         pasteInput.blur()
-        join({ name: nameInput.hidden ? '' : nameInput.value, link: pasteInput.hidden ? '' : pasteInput.value })
+        const payload = {
+          name: nameInput.hidden ? '' : nameInput.value,
+          link: pasteInput.hidden ? '' : pasteInput.value,
+        }
+        // slots is 2, 3 or 4 on create; join and paste omit it.
+        if (lobbyPicking) payload.slots = chosenSlots
+        join(payload)
       })
       readyBtn.addEventListener('click', ready)
       leaveFn = leave
@@ -809,16 +837,31 @@ export function createHud(startNames = []) {
       })
     },
     // x, y: window pixels of the point the tag stands on. name null hides it.
+    // One-tag wrapper so current netcode still runs until it switches to setNametags.
     setNametag(name, x = 0, y = 0, size = 1) {
-      if (tag.hidden !== (name == null)) tag.hidden = name == null
-      if (name == null) return
-      setText(tag, name)
-      // The HUD is zoomed as a whole, so window pixels are divided by it.
-      const ui = Number(document.documentElement.style.getPropertyValue('--ui')) || 1
-      setStyle(tag, 'transform', `translate(${(x / ui).toFixed(1)}px, ${(y / ui).toFixed(1)}px) translate(-50%, -100%) scale(${size.toFixed(2)})`)
+      this.setNametags(name == null ? null : [{ name, x, y, size }])
     },
-    // state: { asking, name, host, pasting, pasteError } while the player types a name or pastes a link, then
-    // { link, status, ready, friend: 'waiting' | 'here' | 'ready', ping, name, friendName }. null hides it.
+    // list: [{ name, x, y, size }, ...] in window pixels. Empty or null hides every tag.
+    setNametags(list) {
+      const items = Array.isArray(list) ? list : []
+      const ui = Number(document.documentElement.style.getPropertyValue('--ui')) || 1
+      tags.forEach((tag, i) => {
+        const item = items[i]
+        const hide = !item || item.name == null
+        if (tag.hidden !== hide) tag.hidden = hide
+        if (hide) return
+        setText(tag, item.name)
+        const x = item.x ?? 0
+        const y = item.y ?? 0
+        const size = item.size ?? 1
+        // The HUD is zoomed as a whole, so window pixels are divided by it.
+        setStyle(tag, 'transform', `translate(${(x / ui).toFixed(1)}px, ${(y / ui).toFixed(1)}px) translate(-50%, -100%) scale(${size.toFixed(2)})`)
+      })
+    },
+    // First screen: { asking, pasting, pasteError, name, host, pickingSlots, slots }.
+    // Room: { slots, seats: [{ name, state: 'you'|'waiting'|'here'|'ready', paint, mine }],
+    //   link, status, ready, ping, name }. Old fields friend, friendName, paint, friendPaint still work.
+    // null hides it.
     setLobby(state) {
       const opening = !!state && !lobbyShown
       if (!!state !== lobbyShown) {
@@ -835,29 +878,40 @@ export function createHud(startNames = []) {
         // A race can start, or the player can leave, while settings is open over the lobby.
         else if (settingsOpen) closeSettings()
       }
-      if (!state) return
+      if (!state) {
+        lobbyPicking = false
+        return
+      }
       const asking = !!state.asking
       const pasting = !!state.pasting
+      // pickingSlots is the host create screen, which always asks YOUR NAME so a saved name can be changed.
+      // host && asking && !pasting covers that card until netcode sends pickingSlots; join and paste never pick slots.
+      const picking = !!state.pickingSlots || (!!state.host && asking && !pasting)
+      const first = asking || picking
       const needName = asking && !(pasting && state.name)
-      if (nameForm.hidden === asking) {
-        nameForm.hidden = !asking
-        if (asking) {
+      if (opening && picking) setChosenSlots(2)
+      lobbyPicking = picking
+      if (nameForm.hidden === first) {
+        nameForm.hidden = !first
+        if (first) {
           nameInput.value = state.name ?? ''
           pasteInput.value = ''
         }
       }
-      if (asking) {
+      slotPick.hidden = !picking
+      if (first) {
         nameLabel.hidden = nameInput.hidden = !needName
         pasteLabel.hidden = pasteInput.hidden = !pasting
         setText(lobbyNote, state.pasteError || 'Voice is optional. Press MIC in the lobby if you want it.')
-        setText(joinBtn, state.host ? 'CREATE LOBBY' : 'JOIN LOBBY')
+        setText(joinBtn, state.host || picking ? 'CREATE LOBBY' : 'JOIN LOBBY')
         syncJoin()
       }
-      seats.hidden = lobbyStatus.hidden = readyBtn.hidden = talkRow.hidden = asking
-      if (asking) {
+      seats.hidden = lobbyStatus.hidden = readyBtn.hidden = talkRow.hidden = first
+      if (first) {
+        seats.dataset.slots = ''
         lobbyLink.hidden = copyBtn.hidden = true
         if (opening) {
-          const field = pasting ? pasteInput : nameInput
+          const field = pasting ? pasteInput : needName ? nameInput : picking ? slotBtns[0] : joinBtn
           // Focus after the fade has started, so the first frame of the menu leaving is not held up.
           requestAnimationFrame(() => {
             if (lobbyShown) field.focus({ preventScroll: true })
@@ -865,24 +919,41 @@ export function createHud(startNames = []) {
         }
         return
       }
-      const here = state.friend !== 'waiting'
-      setText(mySeat.name, state.name)
-      setText(friendSeat.name, state.friendName || 'FRIEND')
+      const slots = Math.min(4, Math.max(2, Number(state.slots) || (Array.isArray(state.seats) ? state.seats.length : 2) || 2))
+      const list = Array.isArray(state.seats) && state.seats.length
+        ? state.seats
+        : [
+          { name: state.name, state: state.ready ? 'ready' : 'you', paint: state.paint ?? YELLOW, mine: true },
+          {
+            name: state.friendName || '',
+            state: state.friend === 'ready' ? 'ready' : state.friend === 'here' ? 'here' : 'waiting',
+            paint: state.friendPaint ?? BLUE,
+            mine: false,
+          },
+        ]
+      seats.dataset.slots = String(slots)
+      let filled = 0
+      seatEls.forEach((seat, i) => {
+        const show = i < slots
+        seat.el.hidden = !show
+        if (!show) return
+        const data = list[i] || { state: 'waiting' }
+        const away = data.state === 'waiting' || data.state == null
+        if (!away) filled += 1
+        const ready = data.state === 'ready' || (data.mine && state.ready)
+        setText(seat.name, away ? 'WAITING' : (data.name || (data.mine ? state.name : '…')))
+        setText(seat.state, away ? 'WAITING' : ready ? 'READY' : 'NOT READY')
+        seat.el.classList.toggle('is-ready', !away && ready)
+        seat.el.classList.toggle('is-away', away)
+        seat.el.querySelector('.seat-dot').style.background = away ? '' : css(data.paint ?? SLOT_PAINTS[i] ?? BLUE)
+      })
+      const allHere = filled >= slots
       setText(lobbyLink, state.link)
       setText(lobbyStatus, state.ping == null ? state.status : `${state.status} · ping ${state.ping} ms`)
-      setText(mySeat.state, state.ready ? 'READY' : 'NOT READY')
-      setText(friendSeat.state, { waiting: 'WAITING', here: 'NOT READY', ready: 'READY' }[state.friend])
-      mySeat.el.classList.toggle('is-ready', state.ready)
-      friendSeat.el.classList.toggle('is-ready', state.friend === 'ready')
-      friendSeat.el.classList.toggle('is-away', !here)
-      mySeat.el.querySelector('.seat-dot').style.background = css(state.paint ?? YELLOW)
-      friendSeat.el.querySelector('.seat-dot').style.background = here
-        ? css(state.friendPaint ?? BLUE)
-        : ''
       setText(readyBtn, state.ready ? 'NOT READY' : 'READY')
-      readyBtn.disabled = !here
-      // Once they are here the link has done its job.
-      lobbyLink.hidden = copyBtn.hidden = here
+      readyBtn.disabled = !allHere
+      // The link stays until every seat is filled, not merely until the first friend arrives.
+      lobbyLink.hidden = copyBtn.hidden = allHere
     },
     setMenuVisible(visible) {
       dock.classList.toggle('is-hidden', !!visible)
