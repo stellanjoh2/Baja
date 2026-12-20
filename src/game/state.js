@@ -14,7 +14,12 @@ export const game = {
   // Made during startup; null until then, while the keys already work.
   hud: null,
   photo: null,
+  // The race against a friend (net/friendRace.js), or null in the plain game.
+  online: null,
 }
+
+// Online the world can't stop for one player, so the pause card opens over a race that goes on.
+let cardOpen = false
 
 // C while driving. The first two are the chase rig; the last two replace it.
 export const PLAY_CAMS = ['high', 'close', 'fps', 'top']
@@ -24,6 +29,13 @@ export const REPLAY_LABELS = { game: 'game cam', heli: 'helicopter', drone: 'dro
 
 // hudFree pauses with nothing drawn over the frame (F3), for clean screenshots.
 export function setPaused(next, hudFree = false) {
+  if (game.online) {
+    if (hudFree) return
+    // Whoever asks with !game.paused always asks to open, so a second time closes.
+    cardOpen = next && !cardOpen
+    game.hud?.setPaused(cardOpen)
+    return
+  }
   game.paused = next
   game.hud?.setPaused(game.paused && !hudFree)
   document.body.classList.toggle('hud-free', game.paused && hudFree)

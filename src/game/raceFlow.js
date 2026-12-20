@@ -6,7 +6,7 @@ import { CENTERLINE, gridPose, nearestOnTrack, START_POINTS } from '../track.js'
 import { settings } from '../settings.js'
 import { startCam } from './applySettings.js'
 import { actions, cycleCamera } from './input.js'
-import { game, REPLAY_CAMS, REPLAY_LABELS, setPaused } from './state.js'
+import { game, setPaused } from './state.js'
 
 const MAP_LINE = [...CENTERLINE, CENTERLINE[0]]
 
@@ -15,7 +15,7 @@ function ordinal(n) {
   return `${n}${tail}`
 }
 
-export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, backend }) {
+export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim }) {
   const { model, body, vehicle, nitro, forward } = car
   const playerRacer = car.racer
   const playerView = car.view
@@ -25,15 +25,18 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   const { respawn, resetCar } = sim
   let lastStartLabel = ''
 
-  function startRace(asAuto = false) {
+  // slot: the player's place on the grid in a race against a friend; left out, the plain race.
+  function startRace(asAuto = false, slot = null) {
     endCrash()
     game.autoRace = asAuto
     game.replayCam = 0
     game.replayCamT = 0
     game.hud.setMenuVisible(false)
     game.hud.setFinished(null)
-    car.startPoint = START_POINTS[game.hud.startIndex()] ?? null
-    const grid = gridPose(PLAYER_SLOT, car.startPoint?.s)
+    const online = slot != null
+    car.slot = slot ?? PLAYER_SLOT
+    car.startPoint = online ? null : START_POINTS[game.hud.startIndex()] ?? null
+    const grid = gridPose(car.slot, car.startPoint?.s)
     begin(race, car.startPoint ? nearestOnTrack(grid.x, grid.z).s : null)
     respawn(null, grid)
     rivals.reset(car.startPoint)
@@ -54,6 +57,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     intro.arm()
     // Race intro flight off in the settings: straight to the grid, as if W had been pressed.
     if (!settings.intro) skipIntro(race)
+    // Online the start is a moment both players share (net/friendRace.js), so there is no flight to wait for.
+    if (online) race.intro = 0
     heli.reset(playerProgress.value || 0)
     drone.reset()
     juice.engineStart()
@@ -62,7 +67,12 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   const wipeTo = (fn) => game.hud.transition(fn)
   game.hud.onPlay(() => wipeTo(() => startRace(false)))
   game.hud.onAuto(() => wipeTo(() => startRace(true)))
-  game.hud.onAgain(() => wipeTo(() => startRace(game.autoRace)))
+  function backToLobby() {
+    race.phase = 'menu'
+    returnToMenu()
+    game.online.openLobby()
+  }
+  game.hud.onAgain(() => wipeTo(() => (game.online ? backToLobby() : startRace(game.autoRace))))
   game.hud.onResume(() => setPaused(false))
   game.hud.onResetCar(() => {
     endCrash()
@@ -70,6 +80,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     setPaused(false)
   })
   game.hud.onRestart(() => wipeTo(() => {
+    if (game.online) return
     const again = game.autoRace
     race.phase = 'menu'
     startRace(again)
@@ -87,7 +98,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     game.hud.setFinished(null)
     game.hud.setMenuVisible(true)
     setPaused(false)
-    respawn(null, gridPose(PLAYER_SLOT))
+    respawn(null, gridPose(car.slot))
     rivals.reset()
     fences.reset()
     resetProgress(playerProgress, observe(body, vehicle, playerView).s)
@@ -95,36 +106,23 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     drone.reset()
     juice.stopMusic()
   }
-  game.hud.onMenu(() => wipeTo(returnToMenu))
+  game.hud.onMenu(() => wipeTo(() => (game.online ? backToLobby() : returnToMenu())))
   actions.startFromMenu = () => {
-    if (race.phase !== 'menu') return
+    if (race.phase !== 'menu' || game.online) return
     wipeTo(() => {
       if (race.phase === 'menu') startRace(false)
     })
   }
-  actions.skipRaceIntro = () => skipIntro(race)
+  actions.skipRaceIntro = () => !game.online && skipIntro(race)
   game.hud.setMenuVisible(true)
   // Touch buttons: pause, the next camera, and GAS skips the intro flight as W does.
   game.hud.touch.on('pause', () => setPaused(true))
   game.hud.touch.on('camera', cycleCamera)
   game.hud.touch.on('gas', () => actions.skipRaceIntro?.())
 
-  function updateReadout({ hudFree, replayLive }) {
-    const pad = car.input.padName ? `Controller: ${car.input.padName}` : 'No controller — click the page, then press a button'
-    const air = car.grounded === 0 ? 'In the air' : `${car.grounded}/4 wheels down`
-    const replayLabel = REPLAY_LABELS[REPLAY_CAMS[game.replayCam]]
-    const view = hudFree
-      ? 'freecam (WASD QE, shift fast)'
-      : game.autoRace && replayLive
-        ? `auto · ${replayLabel} · C next`
-        : game.autoRace
-          ? 'auto-race'
-          : `${['race camera', 'close camera', 'fps', 'top down'][game.playCam]} · C next`
-    const lookHint = document.pointerLockElement ? '' : ' · click to look around'
-    const placeHint = import.meta.env.DEV ? ' · M move' : ''
-    const note = performance.now() < car.resetNoteUntil ? `\n${car.resetNote}` : ''
-    // Players see only messages meant for them (a reset); the full readout is for developers.
-    if (!hudFree) game.hud.setStatus(import.meta.env.DEV ? `${pad}\n${air} · ${view} · ${backend}${lookHint}${placeHint}${note}` : note.trim())
+  function updateReadout({ hudFree }) {
+    // Only messages meant for the player, such as a reset.
+    if (!hudFree) game.hud.setStatus(performance.now() < car.resetNoteUntil ? car.resetNote : game.online?.note(performance.now()) ?? '')
     const startLabel = countdownLabel(race)
     if (startLabel !== lastStartLabel) {
       if (startLabel) juice.beep(startLabel === 'GO')
@@ -134,6 +132,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
       }
       lastStartLabel = startLabel
     }
+    // The friend's finish time can arrive after this player's own.
+    if (game.online && race.phase === 'finished') car.finishPlace = game.online.place()
     game.hud.setRace({
       phase: race.phase,
       countdownLabel: startLabel,
@@ -153,5 +153,5 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     }
   }
 
-  return { updateReadout }
+  return { updateReadout, startOnline: (slot) => startRace(false, slot) }
 }

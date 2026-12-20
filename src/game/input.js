@@ -38,6 +38,20 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'Escape' && !event.repeat) game.hud.closeSettings()
     return
   }
+  // With a friend: T writes to them, V mutes the microphone.
+  if (game.online?.named && !event.repeat && !event.metaKey && !event.ctrlKey) {
+    if (event.code === 'KeyT') {
+      // Or the t lands in the box it opens.
+      event.preventDefault()
+      // The key that lets go of the gas would land in the box too, and leave it held down.
+      keys.clear()
+      game.hud.openChat()
+      return
+    }
+    if (event.code === 'KeyV') game.online.toggleMic()
+  }
+  // The waiting screen: the keys work its buttons and drive nothing.
+  if (game.hud?.lobbyOpen()) return
   keys.add(event.code)
   if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault()
   if (game.placeMode && (event.code === 'F3' || event.code === 'F4' || event.code === 'Escape')) {
@@ -61,7 +75,7 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyP') tunerToggledAt = performance.now()
   if (event.code === 'F3') {
     event.preventDefault()
-    if (!event.repeat) {
+    if (!event.repeat && !game.online) {
       const entering = !document.body.classList.contains('hud-free')
       setPaused(entering, true)
       if (entering) actions.armFreeCam?.()
@@ -95,7 +109,7 @@ window.addEventListener('keydown', (event) => {
 // While the mouse is captured the browser keeps Esc for itself and only reports the
 // unlock. The tuner (P) also releases the mouse, and that must not pause.
 document.addEventListener('pointerlockchange', () => {
-  if (game.placeMode) return
+  if (game.placeMode || game.hud?.chatOpen()) return
   if (document.pointerLockElement || !document.hasFocus()) return
   if (performance.now() - tunerToggledAt < 300) return
   if (document.body.classList.contains('hud-free')) return
@@ -193,7 +207,7 @@ function pollPad(now) {
   const inSettings = !!game.hud.settingsOpen?.()
   if (start) {
     if (inSettings) game.hud.closeSettings()
-    else setPaused(!game.paused)
+    else if (!game.hud.lobbyOpen()) setPaused(!game.paused)
     return
   }
   if (!layer) {
@@ -212,7 +226,7 @@ function pollPad(now) {
   }
   if (b) {
     if (inSettings) game.hud.closeSettings()
-    else if (game.paused) setPaused(false)
+    else if (game.paused || (game.online && !game.hud.lobbyOpen())) setPaused(false)
   }
 }
 requestAnimationFrame(pollPad)

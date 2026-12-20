@@ -6,6 +6,10 @@ import { settings } from '../settings.js'
 import { clamp } from '../track/math.js'
 import { damp } from './spring.js'
 
+// The driver's view in degrees, and how much wider it goes at full nitro.
+const FPS_FOV = 60
+const FPS_NITRO_FOV = 50
+
 // FPS head bob: how hard a change in truck velocity (m/s) kicks the head spring, and road rumble in meters.
 const FPS_BOB_KICK = 0.33
 const FPS_RUMBLE = 0.016875
@@ -54,6 +58,8 @@ export function createFpsCam({ car, racers, camera }) {
     ready: false, t: 0, vx: 0, vy: 0, vz: 0,
     y: 0, yV: 0, x: 0, xV: 0, z: 0, zV: 0, rumble: 0, rumbleX: 0, lastT: 0, ph1: 0, ph2: 0, ph3: 0, phX: 0, phX2: 0,
   }
+  // Degrees the nitro adds right now, on the chase camera's spring.
+  const widen = { v: 0, vel: 0 }
   // Lurch along the truck's right and forward, -1..1, and the rattle on top of it.
   const ramHead = { side: 0, sideV: 0, ahead: 0, aheadV: 0, rattle: 0, t: 0 }
   const fpsRight = new THREE.Vector3()
@@ -124,6 +130,8 @@ export function createFpsCam({ car, racers, camera }) {
   // Head shake runs every frame off the truck's motion. The fps cam rides it in full;
   // the heli and drone replay cams borrow its angles, scaled down.
   function shake(dt) {
+    // Runs in every view, so switching to this one mid-boost starts at the right width.
+    ;[widen.v, widen.vel] = damp(widen.v, widen.vel, FPS_NITRO_FOV * car.nitroVisual, 3.2, 0.8, dt)
     fpsUp.set(0, 1, 0).applyQuaternion(model.quaternion)
     fpsRight.crossVectors(forward, fpsUp).normalize()
     if (!fpsHead.ready) {
@@ -218,7 +226,8 @@ export function createFpsCam({ car, racers, camera }) {
     camera.rotateY(-side * RAM_YAW + Math.sin(t * 47 + 0.6) * rattle * 0.5)
     camera.rotateX(-ahead * RAM_PITCH + (Math.sin(t * 58) * 0.6 + Math.sin(t * 37 + 1.1) * 0.4) * rattle)
     camera.rotateZ(-side * RAM_ROLL + Math.sin(t * 43 + 2) * rattle * 0.8)
-    camera.fov = 60
+    // The auto-race cut from the cab is a broadcast shot and keeps its lens.
+    camera.fov = FPS_FOV + (replayMode === 'fps' ? 0 : widen.v)
     camera.updateProjectionMatrix()
   }
 

@@ -125,7 +125,7 @@ other racing games have taught them to.
 │                                                           │
 │                                                           │
 │ ┌──────┐                                        87 km/h   │
-│ │ map  │ ▮▮▮▮ (dev)    dev status    SHIFT ▰▰▰▰▱▱ NITRO   │
+│ │ map  │ ▮▮▮▮ (dev)      status      SHIFT ▰▰▰▰▱▱ NITRO   │
 │ └──────┘                                                  │
 └──────────────────────────────────────────────────────────┘
 ```
@@ -138,11 +138,12 @@ other racing games have taught them to.
 - **Bottom left, the minimap:** cream road with an ink outline, rivals as coloured dots, the player as a
   yellow arrow.
 - **Bottom right, the speedometer and nitro bar.**
-- **Bottom middle:** the small status line. Players see only messages for them (a reset); dev builds add the
-  developer readout (controller, wheels down, camera, graphics backend). The menu's debug start points are dev only too.
+- **Bottom middle:** the small status line, only for messages to the player (a reset), in dev builds too. The menu's debug start points are dev only too.
+- **Nametag:** in a race against a friend, their name over their truck, smaller with distance. Your own truck has none on your screen.
 - **Suspension gauges** (FL, FR, RL, RR): developer builds only, beside the minimap. Players don't see them.
 
-Edge gaps are `--edge-x` and `--edge-y` (40 and 28 px at the baseline). The loading screen keeps 5% of the
+Edge gaps are `--edge-x` and `--edge-y` (40 and 28 px at the baseline). The race HUD rests at 95% of that layout,
+scaled about the middle of the screen, and fills it only on nitro (section 6b). The loading screen keeps 5% of the
 window.
 
 ### Screen sizes
@@ -177,9 +178,10 @@ Check a change at 1280×720, 1600×900, 3840×2160 and 814×380.
 | Screen | Where | Contents |
 |---|---|---|
 | **Loading** | Full screen, `index.html` | Bar with the current step and a percentage top left, logo bottom right. Fades out when the world is ready. |
-| **Menu** | Dark panel down the left side | Logo, chequer, tagline, RACE (main), AUTO-RACE and SETTINGS (second), debug start points. Scrolls if the window is short. |
+| **Menu** | Dark panel down the left side | Logo, chequer, tagline, RACE (main), RACE A FRIEND, AUTO-RACE and SETTINGS (second), debug start points. Scrolls if the window is short. |
 | **Paused** | Centered card, on Esc | PAUSED, RESUME (main), SETTINGS, RESET CAR, RESTART RACE, MAIN MENU, a line of key hints. |
-| **Settings** | Centered card, 680 px, from the menu or pause | SETTINGS, a tab per section, a row per setting (name and hint left, control right), RESET TAB, a hint, BACK. Esc or a click outside goes back. The body scrolls; title, tabs and buttons stay. While it is open, the keys work its controls and drive nothing. |
+| **Settings** | Centered card, 680 px, from the menu or pause | SETTINGS, a tab per section, a row per setting (name and hint left, control right), RESET TAB, a hint, BACK. Esc or a click outside goes back. The card is the same height on every tab, so the tabs never move; the body scrolls, title, tabs and buttons stay. While it is open, the keys work its controls and drive nothing. |
+| **Friend race** | Centered card, 460 px, over the menu. Opened by RACE A FRIEND, or by `?online` or `?race=CODE` in the address | First YOUR NAME (12 letters, remembered) and JOIN LOBBY. Then a seat per driver with their state, the invite link and COPY LINK until the friend is in, a status line, READY (main), LEAVE. Both ready starts the race. |
 | **Finished** | Centered card | FINISH chip, total time, place and best lap, DRIVE AGAIN. The race HUD is hidden while it shows: results or HUD, never both. |
 
 ### Phones held sideways
@@ -227,12 +229,16 @@ the HUD's elements.
 | `setRace({ phase, lights, lap, raceTime, lapTime, bestText, position })` | `raceFlow.js`, each frame | Race readout and start lights. `position` is `"2nd / 4"`, split into its two sizes here |
 | `setSpeed(kmh)`, `setNitro(amount, active)`, `setBars([4])` | `truckVisuals.js`, each frame | Gauges. `setBars` only shows in dev builds |
 | `setMinimap(points, x, z, yaw, others)` | `raceFlow.js`, each frame | Redraws the minimap canvas |
+| `setMotion({ x, y, roll, yaw, pitch, boost })` | `game/hudMotion.js`, each frame | Moves the race HUD's pane with the driving (section 6b) |
 | `callout(text)` | `simulate.js` | Pops a callout for 1.1 s |
 | `setPaused(bool)`, `setFinished(title, sub)` | `state.js`, `raceFlow.js` | Cards |
 | `toggle()` | `input.js` (H) | Flips the Show HUD setting, which is saved |
 | `setOff(bool)`, `flash()` | preview page, various | Hides the race HUD for now without saving; a dark flash |
+| `onLobby({ join, ready, leave, link, maxName })`, `setLobby(state)`, `lobbyOpen()` | `net/friendRace.js` | The friend race card. Online the pause card says MENU, since the race goes on under it |
+| `openChat()`, `chatOpen()`, `chatLine(name, text, mine)`, `setMic(state)`, `setOnline(on)` | `input.js` (T, V), `net/friendRace.js` | Chat with a friend: lines bottom left above the minimap, gone after 9 s; the mic's state in the lobby and on the pause card |
+| `setNametag(name, x, y, size)` | `net/friendRace.js`, each frame | The friend's name, at a point in window pixels |
 | `openSettings(tab?)`, `closeSettings()`, `settingsOpen()` | buttons, `input.js` (Esc) | The settings screen |
-| `onPlay`, `onAuto`, `onAgain`, `onResume`, `onResetCar`, `onRestart`, `onMenu` | `raceFlow.js` | Button handlers |
+| `onPlay`, `onFriend` (`main.js`), `onAuto`, `onAgain`, `onResume`, `onResetCar`, `onRestart`, `onMenu` | `raceFlow.js` | Button handlers |
 
 ### 6a. Settings
 
@@ -271,7 +277,8 @@ Every screen plays in and out. The motion is in the **Motion** section at the en
 | Pause | Game blurs and dims, card pops up, buttons follow one by one. Leaving is a quick drop. Whomp sounds in and out. |
 | Settings | Card rises over the menu or pause card (which steps back). The yellow tab pill slides between tabs, the page slides in from the tab's side, rows follow. Switches fade to yellow under a springy knob; slider values pop. |
 | Countdown | The light gantry drops in; each lamp punches as it lights. |
-| Race HUD | Each corner slides in from its own edge as the race starts (and when H shows it). Place, lap and best lap pop when they change; nitro flashes when full again and blinks when low. Callouts slam in big and tilted, then float up and fade. |
+| Race HUD | Hidden during the intro flight and the red lights. Each corner slides in from its own edge on GO (and when H shows it). Place, lap and best lap pop when they change; nitro flashes when full again and blinks when low. Callouts slam in big and tilted, then float up and fade. |
+| Driving | The race HUD (`.hud-pane`) hangs like a loose pane in front of the lens: it rests at 95% and comes up to 100% on nitro, slides and tilts out of turns, floats over jumps, drops with the camera on landings and shakes after every jump (the driver's head shake when rammed, sized by the fall), and rattles for half a second when you hit a truck, wall or fence. Springs in `game/hudMotion.js`; Camera shake in the settings scales the landings and hits. The start lights, nametag, touch controls and cards stay still. |
 | Results | Chequered ribbon unrolls, the card drops and slams down with confetti, the time counts up from zero and pops, then the place line and DRIVE AGAIN. |
 
 **Rules for motion**
@@ -307,7 +314,11 @@ every control in one place, by its kind. They follow Sound, Master volume, Effec
    element goes in an existing group, or the layout in this guide changes first.
 5. **Cheap to draw:** the HUD updates every frame. Change text and transforms only, never layout-heavy
    properties, in per-frame code. Bars move with `width` or `transform`; prefer `transform` for new ones.
-6. **Mild motion:** pops and fades under half a second, no flashing, no shaking text.
+   Write only what changed (`setText`, `setStyle` in `hud.js`): the same value again still repaints. The clock and
+   minimap redraw about 30 times a second.
+6. **Mild motion:** pops and fades under half a second, no flashing, no shaking text. The one exception is the race
+   HUD's small shake on a crash or a landing. Its movement must never take a corner off the screen: check the three
+   *Moved* states on the preview page.
 7. **Yellow means the player** in the world and on the minimap. Gold and gloss are the interface's own colours.
 8. **One layer at a time:** the results card and the race HUD never show together. The pause card is the
    exception, as it dims everything behind it.

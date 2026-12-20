@@ -50,7 +50,9 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
   function update(dt, simDt, alpha) {
     syncVisuals(car.steerAngle, alpha)
     rivals.sync(alpha, simDt, juice)
-    driverHeads.forEach((head, i) => head.update(simDt, racers[i], racers))
+    driverHeads.forEach((head, i) => {
+      if (racers[i]) head.update(simDt, racers[i], racers)
+    })
     crowd.update(simDt, model.position.x, model.position.z, game.paused || !settings.sound)
     props.updateShore(simDt)
     forward.set(0, 0, 1).applyQuaternion(model.quaternion)

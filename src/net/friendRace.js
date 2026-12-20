@@ -1,0 +1,339 @@
+// A race against a friend: the waiting screen, the shared start, and both trucks' news. Opened by RACE A FRIEND in
+// the menu or ?online in the address, which make a new race, or by ?race=CODE, the link a friend gets. Until then
+// nothing here runs.
+import * as THREE from 'three/webgpu'
+import { gridPose } from '../track.js'
+import { game } from '../game/state.js'
+import { createRemoteTruck, writeState } from './remoteTruck.js'
+import { makeCode, openRoom } from './room.js'
+import { createVoice } from './voice.js'
+
+// Ms from both being ready to GO: the screen wipe, a look at the grid, and the three lights.
+const START_DELAY = 5200
+// One packet every this many physics steps: 30 a second.
+const SEND_EVERY = 2
+// Waiting longer than this (ms) gets a hint about what may be wrong.
+const SLOW = 25000
+
+const NAME_KEY = 'bounce-club-name'
+const MAX_NAME = 12
+const MAX_CHAT = 120
+// The nametag: how high over the truck (m), and the distances (m) where it is full size and smallest.
+const TAG_UP = 3.1
+const TAG_NEAR = 14
+const TAG_FAR = 90
+
+// What a friend sends is shown too, so it goes through the same trim.
+function clean(text, max) {
+  return String(text ?? '').slice(0, 1000).replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, max).trim()
+}
+const cleanName = (text) => clean(text, MAX_NAME)
+
+function savedName() {
+  try {
+    return cleanName(localStorage.getItem(NAME_KEY))
+  } catch {
+    return ''
+  }
+}
+
+const CODE = /^[A-Z2-9]{8}$/
+
+export function friendRaceWanted() {
+  const query = new URLSearchParams(location.search)
+  return query.has('online') || query.has('race')
+}
+
+// Fetched as the page opens, ahead of the game's own files: asked for at JOIN LOBBY it waits behind them.
+if (friendRaceWanted()) import('trystero').catch(() => {})
+
+export function createFriendRace({ race, car, rivals, flow }) {
+  // From the menu this is the first anyone hears of it: fetch it while the name is typed.
+  import('trystero').catch(() => {})
+  const query = new URLSearchParams(location.search)
+  const asked = (query.get('race') ?? '').toUpperCase()
+  const code = CODE.test(asked) ? asked : makeCode()
+  const lag = Math.min(Math.max(Number(query.get('lag')) || 0, 0), 500)
+  query.delete('online')
+  query.set('race', code)
+  const link = `${location.origin}${location.pathname}?race=${code}`
+  const local = /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/.test(location.hostname)
+
+  let name = ''
+  let friendName = ''
+  const tagAt = new THREE.Vector3()
+  let room = null
+  let remote = null
+  let problem = ''
+  let here = false
+  // 'lobby', 'race', or 'closed': back at the plain menu.
+  let mode = 'lobby'
+  let ready = false
+  let friendReady = false
+  let friendRacing = false
+  let startAt = 0
+  let waitingSince = performance.now()
+  let stepTime = 0
+  let steps = 0
+  let seq = 0
+  let finishTime = null
+
+  const voice = createVoice((state) => game.hud.setMic(state))
+
+  const shared = (local) => local + (room?.clockOffset ?? 0)
+
+  function show() {
+    if (mode !== 'lobby') return
+    if (!name) {
+      game.hud.setLobby({ asking: true, name: savedName() })
+      return
+    }
+    const friend = friendName || 'Your friend'
+    let status = 'Send the link to your friend'
+    if (problem) status = problem
+    else if (!room) status = 'Connecting'
+    else if (here && friendRacing) status = `${friend} is still racing`
+    else if (here && ready && !friendReady) status = `Waiting for ${friendName || 'your friend'} to press ready`
+    else if (here && friendReady && !ready) status = `${friend} is ready`
+    else if (here) status = `${friend} is here`
+    else if (local) status = 'This link only works on this computer'
+    else if (performance.now() - waitingSince > SLOW) status = 'Still waiting. If your friend has the link open, try another network'
+    game.hud.setLobby({
+      link,
+      name,
+      friendName,
+      status,
+      ready,
+      friend: here ? (friendReady ? 'ready' : 'here') : 'waiting',
+      ping: here && room?.synced ? Math.round(room.ping) : null,
+    })
+  }
+
+  function openLobby() {
+    mode = 'lobby'
+    ready = false
+    finishTime = null
+    game.online = session
+    game.hud.setOnline(true)
+    // Into the address, so a reload comes back to the same race.
+    history.replaceState(null, '', `${location.pathname}?${query}`)
+    room?.say({ type: 'lobby' })
+    show()
+  }
+
+  function tryStart() {
+    if (mode !== 'lobby' || !room?.leads || !ready || !friendReady || friendRacing || !room.synced) return
+    const at = shared(performance.now()) + START_DELAY
+    room.say({ type: 'start', at })
+    start(at)
+  }
+
+  function start(at) {
+    if (mode === 'race') return
+    mode = 'race'
+    startAt = at
+    ready = friendReady = false
+    friendRacing = true
+    finishTime = null
+    const mine = room.leads ? 0 : 1
+    game.hud.setLobby(null)
+    game.hud.transition(() => {
+      // They may have gone, or this player left, while the screen was covered.
+      if (mode !== 'race') return
+      if (here) {
+        const rival = rivals.seatFriend()
+        remote = rival.remote = createRemoteTruck(rival)
+      } else {
+        remote = null
+        rivals.clearField()
+      }
+      flow.startOnline(mine)
+      remote?.reset(gridPose(1 - mine))
+    })
+  }
+
+  const on = {
+    join() {
+      here = true
+      friendReady = false
+      friendRacing = false
+      problem = ''
+      room?.say({ type: 'name', name })
+      voice.meet(room)
+      // They may have come back after a reload, with this player still waiting or out on the track.
+      room?.say({ type: 'ready', on: ready, racing: mode === 'race' })
+    },
+    leave() {
+      here = false
+      friendReady = false
+      friendRacing = false
+      voice.meet(room)
+      waitingSince = performance.now()
+      if (mode === 'race') {
+        remote = null
+        rivals.clearField()
+        game.hud.callout(`${(friendName || 'FRIEND').toUpperCase()} LEFT`)
+      }
+      friendName = ''
+    },
+    message(data) {
+      if (!data || typeof data !== 'object') return
+      if (data.type === 'ready') {
+        friendReady = !!data.on
+        friendRacing = !!data.racing
+      }
+      else if (data.type === 'name') friendName = cleanName(data.name)
+      else if (data.type === 'chat') {
+        const text = clean(data.text, MAX_CHAT)
+        if (text) game.hud.chatLine(friendName || 'FRIEND', text, false)
+      }
+      else if (data.type === 'lobby') {
+        friendRacing = false
+        friendReady = false
+        if (mode === 'race') {
+          remote = null
+          rivals.clearField()
+        }
+      } else if (data.type === 'start' && Number.isFinite(data.at)) start(data.at)
+    },
+    packet(view) {
+      if (mode === 'race') remote?.receive(view, performance.now(), shared(performance.now()))
+    },
+    voice: (stream) => voice.hear(stream),
+    error(kind) {
+      if (kind === 'room-full' && !here) problem = 'This race already has two drivers'
+      else if (kind === 'peer-connect-failed' && !here) problem = 'Found your friend, but the networks block the connection'
+      else if (kind === 'relay-failed' && !here) console.warn('A meeting point did not answer; trying the others')
+    },
+  }
+
+  const session = {
+    // main.js, before each physics step: the moment this step stands for, in performance.now() time.
+    beginStep(time) {
+      stepTime = time
+    },
+    settle(phase) {
+      remote?.settle(shared(stepTime), phase === 'countdown')
+      if (race.phase === 'finished') finishTime ??= race.raceTime
+      // Only from GO on: before that the truck may still be on its way to the grid.
+      if (mode !== 'race' || (phase !== 'racing' && phase !== 'finished') || steps++ % SEND_EVERY) return
+      room?.send(writeState(car, { seq: ++seq, time: shared(stepTime), finishTime }))
+    },
+    // Once a frame: keeps the lights and the race clock on the clock both players share.
+    tick(now) {
+      if (mode !== 'race') return
+      const since = (shared(now) - startAt) / 1000
+      if (race.phase === 'countdown') race.countdown = Math.max(0.001, Math.min(5, -since))
+      else if (race.phase === 'racing' && since > 0) {
+        const slip = since - race.raceTime
+        race.raceTime += slip
+        race.lapTime = Math.max(0, race.lapTime + slip)
+      }
+    },
+    place() {
+      const theirs = remote?.finishTime
+      return theirs != null && theirs < (finishTime ?? race.raceTime) ? 2 : 1
+    },
+    note(now) {
+      if (mode !== 'race' || !remote) return ''
+      if (remote.silentFor(now) > 1000 && race.phase === 'racing') return `No signal from ${friendName || 'your friend'}`
+      const mic = voice.state === 'muted' ? ' · Mic muted' : ''
+      return room?.ping != null ? `Ping ${Math.round(room.ping)} ms${mic}` : ''
+    },
+    // Just before drawing, once the camera is where it will be.
+    placeTag(camera) {
+      const truck = mode === 'race' && remote ? rivals.list[0]?.model.position : null
+      if (!truck) return game.hud.setNametag(null)
+      const far = camera.position.distanceTo(truck)
+      camera.updateMatrixWorld()
+      tagAt.copy(truck)
+      tagAt.y += TAG_UP
+      tagAt.project(camera)
+      // Behind the lens, or out of the picture.
+      if (tagAt.z > 1 || Math.abs(tagAt.x) > 1.1 || Math.abs(tagAt.y) > 1.1) return game.hud.setNametag(null)
+      const size = 1 - 0.45 * Math.min(1, Math.max(0, (far - TAG_NEAR) / (TAG_FAR - TAG_NEAR)))
+      game.hud.setNametag(friendName || 'FRIEND', (tagAt.x + 1) / 2 * innerWidth, (1 - tagAt.y) / 2 * innerHeight, size)
+    },
+    openLobby,
+    toggleMic() {
+      if (name) voice.toggle()
+    },
+    get named() {
+      return !!name
+    },
+    // For the tests.
+    get stats() {
+      return { mode, here, leads: room?.leads, ping: room?.ping, error: remote?.error, seq }
+    },
+  }
+
+  function connect() {
+    openRoom(code, on, lag).then((made) => {
+      room = made
+      waitingSince = performance.now()
+      // They can be in before the room is handed over here.
+      if (here) on.join()
+      show()
+    }).catch((error) => {
+      console.error(error)
+      problem = 'Could not connect. Check your internet and reload'
+      show()
+    })
+  }
+
+  game.hud.onLobby({
+    maxName: MAX_NAME,
+    // The room opens only once there is a name to bring.
+    join(text) {
+      const wanted = cleanName(text)
+      if (name || !wanted) return
+      name = wanted
+      try { localStorage.setItem(NAME_KEY, name) } catch {}
+      show()
+      connect()
+      voice.ask()
+    },
+    ready() {
+      if (!here) return
+      ready = !ready
+      room.say({ type: 'ready', on: ready })
+      tryStart()
+      show()
+    },
+    mic: () => voice.toggle(),
+    chat(text) {
+      const line = clean(text, MAX_CHAT)
+      if (!line) return
+      game.hud.chatLine(name, line, true)
+      if (here) room.say({ type: 'chat', text: line })
+      else game.hud.chatLine('', 'Nobody is here to read that yet', false)
+    },
+    maxChat: MAX_CHAT,
+    leave() {
+      // Nothing has been opened before there is a name, so the plain menu is right behind the card.
+      if (!name) {
+        mode = 'closed'
+        game.online = null
+        game.hud.setLobby(null)
+        game.hud.setOnline(false)
+        history.replaceState(null, '', location.pathname)
+        return
+      }
+      voice.stop()
+      room?.close()
+      // Back to the plain game, without the code in the address.
+      location.href = location.pathname
+    },
+    link,
+  })
+  setInterval(() => {
+    tryStart()
+    show()
+  }, 250)
+  window.addEventListener('pagehide', () => room?.close())
+
+  openLobby()
+  // Dev only, for testing two games against each other.
+  if (import.meta.env.DEV) globalThis.__friendRace = { voice, session, car, rivals, race, game }
+  return session
+}

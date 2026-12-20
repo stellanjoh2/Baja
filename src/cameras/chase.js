@@ -20,6 +20,17 @@ const SIGHT_CLEAR = 0.35
 const CLEAR_UP = 18
 const CLEAR_DOWN = 4
 
+// Nitro is a dolly zoom: the view goes this many degrees wider (high and close camera) while the lens moves in
+// by this share of its distance. The truck grows while the world stretches away behind it.
+const NITRO_FOV = [37, 39]
+const NITRO_CLOSER = 0.74
+// Meters it never moves in past (high and close), so nitro from a standstill doesn't put the lens in the truck.
+const NITRO_NEAREST = [4, 3.2]
+// Share of the look ahead given up meanwhile, or the truck would sink out of the bottom of the picture.
+const NITRO_AHEAD = 0.35
+// The lens leans this far to the right meanwhile (radians), and eases back upright on release.
+const NITRO_LEAN = 8 * Math.PI / 180
+
 // The drawn ground is flat between its corners, so it can stand a little over the smooth height.
 function groundAt(x, z) {
   return Math.max(terrainHeight(x, z), groundFace(x, z)?.y ?? -Infinity)
@@ -50,6 +61,8 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     swayV: 0,
     tilt: 0,
     tiltV: 0,
+    lean: 0,
+    leanV: 0,
     ahead: 3.2,
     aheadV: 0,
     fov: 50,
@@ -195,20 +208,22 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     if (!game.cameraSnap) rig.g += (gNow * moving - rig.g) * (1 - Math.exp(-5.5 * dt))
     const surgePush = clamp((gas - brakePedal) * 0.35 * moving + rig.g / 10, -1, 1)
     const accelPush = Math.max(surgePush, 0)
-    const surgeT = accelPush * (high ? 4.75 : 2.25) + Math.min(surgePush, 0) * (high ? 1.06 : 0.69)
+    const closer = 1 - NITRO_CLOSER * car.nitroVisual
+    const surgeT = (accelPush * (high ? 4.75 : 2.25) + Math.min(surgePush, 0) * (high ? 1.06 : 0.69)) * closer
     const lift = car.hasLanded && car.grounded === 0 ? 1 : 0
 
-    const distT = Math.max(
+    const distBase = Math.max(
       high ? 6.5 : 3.05,
       (high ? 8.8 : 4.2) + speed01 * (high ? 5.5 : 5) + accelPush * (high ? 4.25 : 2.25) + Math.min(surgePush, 0) * (high ? 0.63 : 0.5) + lift * (high ? 0.3 : 0.7),
     )
+    const distT = Math.max(distBase * closer, Math.min(distBase, NITRO_NEAREST[high ? 0 : 1]))
     // Acceleration flattens the boom a few degrees and looks further down the road.
     const pitchT = ((high ? 62 : 10) + speed01 * (high ? -4 : 5) + accelPush * -3 + lift * 1.4) * Math.PI / 180
     const hang = clamp(-car.lateral / 9, -1, 1) * ((high ? 0.35 : 0.75) + speed01 * (high ? 0.35 : 1.25))
     const sideT = (high ? 2.4 : 1.7) + speed01 * (high ? 0.15 : 0.1) + hang
-    const aheadT = (high ? 3.2 : 2) + speed01 * (high ? 6.5 : 5) + accelPush * (high ? 4.5 : 2) + lift * 0.3
+    const aheadT = ((high ? 3.2 : 2) + speed01 * (high ? 6.5 : 5) + accelPush * (high ? 4.5 : 2) + lift * 0.3) * (1 - NITRO_AHEAD * car.nitroVisual)
     const fovKick = clamp(rig.g * 0.6, -10, 10)
-    const fovT = (high ? 50 : 54) + speed01 * (high ? 7 : 12) + accelPush * (high ? 7 : 3.5) + lift * 1.5 + car.nitroVisual * (high ? 7 : 9) + fovKick
+    const fovT = (high ? 50 : 54) + speed01 * (high ? 7 : 12) + accelPush * (high ? 7 : 3.5) + lift * 1.5 + car.nitroVisual * NITRO_FOV[high ? 0 : 1] + fovKick
     const turnRate = body.angvel().y
     up.set(0, 1, 0).applyQuaternion(model.quaternion)
     const chassisLean = clamp(up.x * Math.cos(rig.yaw) - up.z * Math.sin(rig.yaw), -0.85, 0.85)
@@ -251,6 +266,8 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
       rig.swayV = 0
       rig.tilt = tiltT
       rig.tiltV = 0
+      rig.lean = 0
+      rig.leanV = 0
       rig.ahead = aheadT
       rig.aheadV = 0
       rig.fov = fovT
@@ -280,6 +297,7 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
       rig.yaw = Math.atan2(Math.sin(rig.yaw), Math.cos(rig.yaw))
       ;[rig.roll, rig.rollV] = damp(rig.roll, rig.rollV, rollT, 6.2, 0.52, dt)
       ;[rig.tilt, rig.tiltV] = damp(rig.tilt, rig.tiltV, tiltT, 4.4, 0.84, dt)
+      ;[rig.lean, rig.leanV] = damp(rig.lean, rig.leanV, -NITRO_LEAN * car.nitroVisual, 3.2, 0.9, dt)
       // Chases the tilt as it is right now, not its target, so it always follows the roll.
       ;[rig.sway, rig.swayV] = damp(rig.sway, rig.swayV, rig.tilt * swayPerTilt, high ? 2.5 : 2.8, 0.7, dt)
       ;[rig.ahead, rig.aheadV] = damp(rig.ahead, rig.aheadV, aheadT, 2.7, 0.76, dt)
@@ -319,7 +337,7 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     clearGround(dt, snap)
 
     const lookAhead = rig.ahead * (1 - orbit)
-    const viewRoll = rig.roll + landCam.roll + rig.tilt * (1 - orbit)
+    const viewRoll = rig.roll + landCam.roll + (rig.tilt + rig.lean) * (1 - orbit)
     look.set(
       model.position.x + Math.sin(rig.yaw) * lookAhead,
       model.position.y + (high ? 0.2 : 1.1) + thump - landCam.pitch * rig.dist,

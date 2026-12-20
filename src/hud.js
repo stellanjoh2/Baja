@@ -18,6 +18,21 @@ export function createHud(startNames = []) {
     return node
   }
 
+  // Writes text only when it changed: setting the same text again still makes the browser repaint it, and
+  // outlined, shadowed text is dear to paint over the 3D picture. For elements written nowhere else.
+  const setText = (el, value) => {
+    const text = String(value ?? '')
+    if (el.shownText === text) return
+    el.shownText = text
+    el.textContent = text
+  }
+
+  const setStyle = (el, name, value) => {
+    if (el.shownStyle === value) return
+    el.shownStyle = value
+    el.style[name] = value
+  }
+
   // ---------- Motion ----------
   // Screens play in and out (hud.css, Motion). Interface animations off in the settings, or the system's
   // reduced motion, makes every change instant.
@@ -61,6 +76,8 @@ export function createHud(startNames = []) {
   add('span', 'tag-touch', tagline, 'Hold NITRO to boost.')
   const playBtn = add('button', 'btn btn-go', menu, 'RACE')
   playBtn.type = 'button'
+  const friendBtn = add('button', 'btn btn-alt', menu, 'RACE A FRIEND')
+  friendBtn.type = 'button'
   const autoBtn = add('button', 'btn btn-alt', menu, 'AUTO-RACE')
   autoBtn.type = 'button'
   const menuSettingsBtn = add('button', 'btn btn-alt', menu, 'SETTINGS')
@@ -96,7 +113,10 @@ export function createHud(startNames = []) {
   const gantry = add('div', 'lights', countdown)
   const lamps = [0, 1, 2].map(() => add('span', 'lamp', gantry))
   // Race readout, split as racing games do: place and lap top left, times top right.
-  const race = add('div', 'race', root)
+  // Everything that moves with the driving (setMotion) sits on this pane. The start lights, the nametag, the
+  // touch controls and the cards stay still, outside it.
+  const pane = add('div', 'hud-pane', root)
+  const race = add('div', 'race', pane)
   const raceLeft = add('div', 'race-left', race)
   const raceRight = add('div', 'race-right', race)
   const posEl = add('div', 'pos', raceLeft)
@@ -138,6 +158,87 @@ export function createHud(startNames = []) {
   add('div', 'pause-hint', pauseCard, 'ESC\u00a0resume · R\u00a0reset\u00a0car · H\u00a0hud · F\u00a0fps · F3\u00a0hide · F4\u00a0wire')
   stagger(pauseCard)
 
+  // The waiting screen of a race against a friend (net/friendRace.js). A card like the pause card, over the menu.
+  const lobby = add('div', 'pause lobby', document.body)
+  const lobbyCard = add('div', 'pause-card', lobby)
+  add('div', 'pause-title', lobbyCard, 'FRIEND RACE')
+  add('div', 'accent', lobbyCard)
+  // First the player's name, then the seats.
+  const nameForm = add('form', 'name-form', lobbyCard)
+  const nameLabel = add('label', 'name-label', nameForm, 'YOUR NAME')
+  nameLabel.htmlFor = 'driver-name'
+  const nameInput = add('input', 'name-input', nameForm)
+  nameInput.id = 'driver-name'
+  nameInput.type = 'text'
+  nameInput.autocomplete = 'off'
+  nameInput.spellcheck = false
+  // Letters typed here are not the game's keys (P opens the tuner, M the placer).
+  for (const kind of ['keydown', 'keyup']) nameInput.addEventListener(kind, (event) => event.stopPropagation())
+  const joinBtn = add('button', 'btn btn-go', nameForm, 'JOIN LOBBY')
+  joinBtn.type = 'submit'
+  add('div', 'lobby-note', nameForm, 'Allow the microphone for voice chat')
+  const syncJoin = () => { joinBtn.disabled = !nameInput.value.trim() }
+  nameInput.addEventListener('input', syncJoin)
+  const seats = add('div', 'seats', lobbyCard)
+  const [mySeat, friendSeat] = ['YOU', 'FRIEND'].map((name, i) => {
+    const el = add('div', i ? 'seat is-friend' : 'seat', seats)
+    add('span', 'seat-dot', el)
+    return { el, name: add('span', 'seat-name', el, name), state: add('span', 'seat-state', el) }
+  })
+  const lobbyLink = add('div', 'lobby-link', lobbyCard)
+  const copyBtn = add('button', 'btn btn-alt', lobbyCard, 'COPY LINK')
+  copyBtn.type = 'button'
+  const lobbyStatus = add('div', 'lobby-status', lobbyCard)
+  lobbyStatus.setAttribute('role', 'status')
+  const readyBtn = add('button', 'btn btn-go', lobbyCard, 'READY')
+  readyBtn.type = 'button'
+  const talkRow = add('div', 'talk-row', lobbyCard)
+  const lobbyMicBtn = add('button', 'start-opt', talkRow, 'MIC')
+  lobbyMicBtn.type = 'button'
+  const lobbyChatBtn = add('button', 'start-opt', talkRow, 'CHAT (T)')
+  lobbyChatBtn.type = 'button'
+  const leaveBtn = add('button', 'btn btn-alt', lobbyCard, 'LEAVE')
+  leaveBtn.type = 'button'
+  nameForm.hidden = true
+  // On the pause card too, shown only online.
+  const pauseMicBtn = add('button', 'btn btn-alt', pauseCard, 'MIC')
+  pauseMicBtn.type = 'button'
+  pauseMicBtn.hidden = true
+  pauseSettingsBtn.after(pauseMicBtn)
+  stagger(pauseCard)
+  stagger(lobbyCard)
+
+  // Chat with a friend: the last lines bottom left, over the lobby and the race alike, and a box to write in.
+  const chat = add('div', 'chat', document.body)
+  chat.hidden = true
+  const chatLog = add('div', 'chat-log', chat)
+  chatLog.setAttribute('role', 'log')
+  const chatForm = add('form', 'chat-form', chat)
+  const chatInput = add('input', 'chat-input', chatForm)
+  chatInput.type = 'text'
+  chatInput.autocomplete = 'off'
+  chatInput.placeholder = 'Enter to send, Esc to close'
+  chatInput.setAttribute('aria-label', 'Message to your friend')
+  chatForm.hidden = true
+  const CHAT_LINES = 6
+  const CHAT_STAYS = 9000
+  function closeChat() {
+    if (chatForm.hidden) return
+    chatForm.hidden = true
+    chat.classList.remove('is-open')
+    chatInput.value = ''
+    chatInput.blur()
+  }
+  for (const kind of ['keydown', 'keyup']) chatInput.addEventListener(kind, (event) => {
+    event.stopPropagation()
+    if (kind === 'keydown' && event.code === 'Escape') closeChat()
+  })
+  chatInput.addEventListener('blur', closeChat)
+  let lobbyShown = false
+  // A friend's name over their truck. In the HUD, so H hides it with the rest.
+  const tag = add('div', 'nametag', root)
+  tag.hidden = true
+
   // The screen wipe between menu and race: an ink band with chequered edges sweeps across, the logo
   // shows while it covers, and the band carries on off the other side.
   const wipe = add('div', 'wipe', document.body)
@@ -177,7 +278,7 @@ export function createHud(startNames = []) {
 
   // Bottom of the screen: minimap left, speedometer and nitro right. The suspension gauges are a
   // developer readout, shown beside the minimap in dev builds only.
-  const dock = add('div', 'dock is-hidden', root)
+  const dock = add('div', 'dock is-hidden', pane)
   const dockLeft = add('div', 'dock-left', dock)
   const gauges = add('div', 'gauges', dock)
   const speed = add('div', 'speed', gauges)
@@ -203,6 +304,21 @@ export function createHud(startNames = []) {
   const ctx = map.getContext('2d')
   // Canvas pixels per CSS pixel: the screen's density times the interface scale, so the map stays sharp.
   let mapPx = 1
+  // The road, drawn once and copied under the markers, and the key it was drawn for.
+  const road = document.createElement('canvas')
+  const roadCtx = road.getContext('2d')
+  let roadKey = ''
+  let mapBounds = null
+  // The clock and the minimap change every frame, so they are redrawn at most this often (ms).
+  const READOUT_STEP = 32
+  let mapAt = -Infinity
+  let timesAt = -Infinity
+  // The pane's size at rest (the same as .hud-pane in hud.css); nitro brings it up to 1.
+  const PANE_REST = 0.95
+  // How far setMotion may go: slide is for small windows, tilt for wide ones, where a corner swings
+  // further (yaw twice over: it also brings that corner nearer).
+  let slideReach = 1
+  let tiltReach = 1
 
   // One scale for the whole interface (--ui in hud.css): 1 at 1600×900, growing with the window up to 4K
   // and down to 0.8 on small laptops. Phones held sideways (500 px high or less) keep 1: hud.css has
@@ -212,9 +328,15 @@ export function createHud(startNames = []) {
     const h = window.innerHeight
     const ui = h <= 500 ? 1 : Math.min(3, Math.max(0.8, Math.min(h / 900, w / 1600)))
     document.documentElement.style.setProperty('--ui', ui.toFixed(3))
+    slideReach = Math.min(1, h / ui / 900)
+    tiltReach = Math.min(1, 1600 / (w / ui))
     mapPx = Math.min((window.devicePixelRatio || 1) * ui, 4)
     map.width = Math.round(MAP * mapPx)
     map.height = Math.round(MAP * mapPx)
+    road.width = map.width
+    road.height = map.height
+    roadKey = ''
+    mapAt = -Infinity
   }
   fitUi()
   window.addEventListener('resize', fitUi)
@@ -224,8 +346,8 @@ export function createHud(startNames = []) {
   const coarse = matchMedia('(pointer: coarse)')
   coarse.addEventListener?.('change', () => applyHudSettings())
 
-  const status = add('div', 'status', root)
-  const calloutEl = add('div', 'callout', root)
+  const status = add('div', 'status', pane)
+  const calloutEl = add('div', 'callout', pane)
   const flashEl = add('div', 'flash', root)
 
   let playFn = () => {}
@@ -234,10 +356,13 @@ export function createHud(startNames = []) {
   let resumeFn = () => {}
   let resetFn = () => {}
   let restartFn = () => {}
+  let friendFn = () => {}
   let menuFn = () => {}
   let flashGen = 0
   let calloutGen = 0
   playBtn.addEventListener('click', () => playFn())
+  // Not while a race is already on its way in under the wipe.
+  friendBtn.addEventListener('click', () => { if (!wiping) friendFn() })
   autoBtn.addEventListener('click', () => autoFn())
   againBtn.addEventListener('click', () => againFn())
   resumeBtn.addEventListener('click', () => resumeFn())
@@ -449,7 +574,7 @@ export function createHud(startNames = []) {
   }
   function showSpeed() {
     const shown = settings.units === 'mph' ? lastKmh * 0.621371 : lastKmh
-    speedNum.textContent = String(Math.max(0, Math.round(shown)))
+    setText(speedNum, Math.max(0, Math.round(shown)))
   }
   applyHudSettings()
   onSettings(() => {
@@ -555,6 +680,9 @@ export function createHud(startNames = []) {
     onPlay(fn) {
       playFn = fn
     },
+    onFriend(fn) {
+      friendFn = fn
+    },
     onAuto(fn) {
       autoFn = fn
     },
@@ -565,6 +693,122 @@ export function createHud(startNames = []) {
     closeSettings: escSettings,
     settingsOpen() {
       return settingsOpen
+    },
+    openChat() {
+      if (chat.hidden) return
+      chatForm.hidden = false
+      chat.classList.add('is-open')
+      chatInput.focus({ preventScroll: true })
+    },
+    chatOpen() {
+      return !chatForm.hidden
+    },
+    // name '' is a line from the game itself.
+    chatLine(name, text, mine) {
+      const line = add('div', 'chat-line', chatLog)
+      if (name) add('span', mine ? 'chat-name is-mine' : 'chat-name', line, name)
+      add('span', null, line, text)
+      while (chatLog.children.length > CHAT_LINES) chatLog.firstChild.remove()
+      setTimeout(() => line.classList.add('is-old'), CHAT_STAYS)
+      if (!mine && name) uiSound.tick()
+    },
+    // state: 'asking', 'on', 'muted' or 'blocked' (net/voice.js).
+    setMic(state) {
+      const word = { asking: 'ALLOW MIC…', on: 'MIC ON', muted: 'MIC MUTED', blocked: 'MIC BLOCKED' }[state]
+      setText(lobbyMicBtn, `${word}${state === 'on' || state === 'muted' ? ' (V)' : ''}`)
+      setText(pauseMicBtn, word)
+      lobbyMicBtn.setAttribute('aria-pressed', String(state === 'on'))
+    },
+    lobbyOpen() {
+      return lobbyShown
+    },
+    // The pause card and the chat as they are in a race against a friend, or back to the plain game's.
+    setOnline(on) {
+      chat.hidden = pauseMicBtn.hidden = !on
+      restartBtn.hidden = on
+      pauseCard.querySelector('.pause-title').textContent = on ? 'MENU' : 'PAUSED'
+      menuBtn.textContent = on ? 'BACK TO LOBBY' : 'MAIN MENU'
+    },
+    // Once, before the waiting screen is first shown: its buttons.
+    onLobby({ join, ready, leave, link, maxName, mic, chat: sendChat, maxChat }) {
+      chatInput.maxLength = maxChat
+      chatForm.addEventListener('submit', (event) => {
+        event.preventDefault()
+        const text = chatInput.value
+        closeChat()
+        sendChat(text)
+      })
+      lobbyMicBtn.addEventListener('click', mic)
+      pauseMicBtn.addEventListener('click', mic)
+      lobbyChatBtn.addEventListener('click', () => this.openChat())
+      nameInput.maxLength = maxName
+      nameForm.addEventListener('submit', (event) => {
+        event.preventDefault()
+        if (!nameInput.value.trim()) return
+        nameInput.blur()
+        join(nameInput.value)
+      })
+      readyBtn.addEventListener('click', ready)
+      leaveBtn.addEventListener('click', leave)
+      copyBtn.addEventListener('click', async () => {
+        let done = true
+        try {
+          await navigator.clipboard.writeText(link)
+        } catch {
+          // Not allowed: select it, so it can be copied by hand.
+          done = false
+          getSelection().selectAllChildren(lobbyLink)
+        }
+        setText(copyBtn, done ? 'COPIED' : 'PRESS COPY')
+        setTimeout(() => setText(copyBtn, 'COPY LINK'), 1600)
+      })
+    },
+    // x, y: window pixels of the point the tag stands on. name null hides it.
+    setNametag(name, x = 0, y = 0, size = 1) {
+      if (tag.hidden !== (name == null)) tag.hidden = name == null
+      if (name == null) return
+      setText(tag, name)
+      // The HUD is zoomed as a whole, so window pixels are divided by it.
+      const ui = Number(document.documentElement.style.getPropertyValue('--ui')) || 1
+      setStyle(tag, 'transform', `translate(${(x / ui).toFixed(1)}px, ${(y / ui).toFixed(1)}px) translate(-50%, -100%) scale(${size.toFixed(2)})`)
+    },
+    // state: { asking, name } while the player types a name, then
+    // { link, status, ready, friend: 'waiting' | 'here' | 'ready', ping, name, friendName }. null hides it.
+    setLobby(state) {
+      const opening = !!state && !lobbyShown
+      if (!!state !== lobbyShown) {
+        lobbyShown = !!state
+        layer(lobby, lobbyShown, 200)
+        menu.classList.toggle('has-settings', lobbyShown)
+        if (lobbyShown) touch.release()
+      }
+      if (!state) return
+      const asking = !!state.asking
+      if (nameForm.hidden === asking) {
+        nameForm.hidden = !asking
+        if (asking) nameInput.value = state.name ?? ''
+        syncJoin()
+      }
+      seats.hidden = lobbyStatus.hidden = readyBtn.hidden = talkRow.hidden = asking
+      if (asking) {
+        lobbyLink.hidden = copyBtn.hidden = true
+        if (opening) nameInput.focus({ preventScroll: true })
+        return
+      }
+      const here = state.friend !== 'waiting'
+      setText(mySeat.name, state.name)
+      setText(friendSeat.name, state.friendName || 'FRIEND')
+      setText(lobbyLink, state.link)
+      setText(lobbyStatus, state.ping == null ? state.status : `${state.status} · ping ${state.ping} ms`)
+      setText(mySeat.state, state.ready ? 'READY' : 'NOT READY')
+      setText(friendSeat.state, { waiting: 'WAITING', here: 'NOT READY', ready: 'READY' }[state.friend])
+      mySeat.el.classList.toggle('is-ready', state.ready)
+      friendSeat.el.classList.toggle('is-ready', state.friend === 'ready')
+      friendSeat.el.classList.toggle('is-away', !here)
+      setText(readyBtn, state.ready ? 'NOT READY' : 'READY')
+      readyBtn.disabled = !here
+      // Once they are here the link has done its job.
+      lobbyLink.hidden = copyBtn.hidden = here
     },
     setMenuVisible(visible) {
       dock.classList.toggle('is-hidden', !!visible)
@@ -634,11 +878,12 @@ export function createHud(startNames = []) {
         let t = +travels[i]
         if (!(t > 0)) t = 0
         else if (t > 1) t = 1
-        fills[i].style.height = `${t * 100}%`
+        setStyle(fills[i], 'height', `${Math.round(t * 50) * 2}%`)
       }
     },
     setNitro(amount, active) {
-      nitroFill.style.width = `${Math.max(0, Math.min(1, amount)) * 100}%`
+      // In steps of half a percent, about a pixel.
+      setStyle(nitroFill, 'width', `${Math.round(Math.max(0, Math.min(1, amount)) * 200) / 2}%`)
       const full = amount >= 0.999
       if (full && !last.full && !calm()) replay(nitro, 'is-full')
       last.full = full
@@ -648,8 +893,8 @@ export function createHud(startNames = []) {
     setRace({ phase, lights, lap, raceTime, lapTime, bestText, position }) {
       // "2nd / 4": the place large, the field small.
       const [place = '', field = ''] = (position ?? '').split(' / ')
-      posN.textContent = place
-      posOf.textContent = field ? `/ ${field}` : ''
+      setText(posN, place)
+      setText(posOf, field ? `/ ${field}` : '')
       countdown.classList.toggle('on', !!lights)
       countdown.classList.toggle('is-go', !!lights?.go)
       lamps.forEach((lamp, i) => {
@@ -658,14 +903,20 @@ export function createHud(startNames = []) {
       })
       const live = phase === 'racing' || phase === 'finished'
       race.classList.toggle('on', live)
+      // The minimap, speed and nitro come in with the rest on GO, not over the intro flight (hud.css, is-live).
+      root.classList.toggle('is-live', live)
       if (!live) {
         last.live = false
         return
       }
-      lapEl.textContent = lap ?? ''
-      raceTimeEl.textContent = raceTime ?? ''
-      lapTimeEl.textContent = lapTime ?? ''
-      bestV.textContent = bestText ?? '—'
+      setText(lapEl, lap)
+      const now = performance.now()
+      if (phase === 'finished' || now - timesAt >= READOUT_STEP) {
+        timesAt = now
+        setText(raceTimeEl, raceTime)
+        setText(lapTimeEl, lapTime)
+      }
+      setText(bestV, bestText ?? '—')
       // Only changes during a race pop, not the first values as the HUD comes in.
       if (last.live && !calm()) {
         if (place !== last.place) replay(posEl, 'bump')
@@ -674,8 +925,23 @@ export function createHud(startNames = []) {
       }
       Object.assign(last, { place, lap, best: bestText, live: true })
     },
+    // How the driving moves the race HUD this frame (game/hudMotion.js): x and y in baseline pixels, roll, yaw
+    // and pitch in degrees, boost from 0 (at rest) to 1 (full size). One transform, so nothing is repainted.
+    setMotion({ x = 0, y = 0, roll = 0, yaw = 0, pitch = 0, boost = 0 } = {}) {
+      if (calm()) {
+        setStyle(pane, 'transform', '')
+        return
+      }
+      // A smaller HUD size also has smaller edge gaps to move in.
+      const size = Math.min(1, settings.hudScale / 100)
+      const slide = slideReach * size
+      const tilt = tiltReach * size
+      const zoom = PANE_REST + (1 - PANE_REST) * boost
+      setStyle(pane, 'transform', `perspective(1600px) translate(${(x * slide).toFixed(2)}px, ${(y * slide).toFixed(2)}px) `
+        + `rotateX(${(pitch * tilt).toFixed(3)}deg) rotateY(${(yaw * tilt * tiltReach).toFixed(3)}deg) rotate(${(roll * tilt).toFixed(3)}deg) scale(${zoom.toFixed(4)})`)
+    },
     setStatus(text) {
-      status.textContent = text ?? ''
+      setText(status, text)
     },
     callout(text) {
       const gen = ++calloutGen
@@ -687,21 +953,18 @@ export function createHud(startNames = []) {
       }, 1100)
     },
     setMinimap(points, x, z, yaw, others = []) {
-      ctx.setTransform(mapPx, 0, 0, mapPx, 0, 0)
-      ctx.clearRect(0, 0, MAP, MAP)
+      const now = performance.now()
+      if (!root.classList.contains('is-live') || now - mapAt < READOUT_STEP) return
+      mapAt = now
       const n = points.length
       if (!n) return
-      let minX = points[0].x
-      let maxX = minX
-      let minZ = points[0].z
-      let maxZ = minZ
-      for (let i = 1; i < n; i++) {
-        const p = points[i]
-        if (p.x < minX) minX = p.x
-        if (p.x > maxX) maxX = p.x
-        if (p.z < minZ) minZ = p.z
-        if (p.z > maxZ) maxZ = p.z
+      if (mapBounds?.points !== points) {
+        const xs = points.map((p) => p.x)
+        const zs = points.map((p) => p.z)
+        mapBounds = { points, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) }
+        roadKey = ''
       }
+      let { minX, maxX, minZ, maxZ } = mapBounds
       if (x < minX) minX = x
       if (x > maxX) maxX = x
       if (z < minZ) minZ = z
@@ -717,17 +980,30 @@ export function createHud(startNames = []) {
       const X = (wx) => MAP / 2 + (wx - ox) * scale
       const Y = (wz) => MAP / 2 - (wz - oz) * scale
       // The road as on the logo: cream with a thick ink outline.
-      ctx.beginPath()
-      ctx.moveTo(X(points[0].x), Y(points[0].z))
-      for (let i = 1; i < n; i++) ctx.lineTo(X(points[i].x), Y(points[i].z))
+      // Redrawn only when the fit changes: a resize, or a truck outside the lap's own bounds.
+      const key = `${scale} ${ox} ${oz}`
+      if (key !== roadKey) {
+        roadKey = key
+        roadCtx.setTransform(mapPx, 0, 0, mapPx, 0, 0)
+        roadCtx.clearRect(0, 0, MAP, MAP)
+        roadCtx.beginPath()
+        roadCtx.moveTo(X(points[0].x), Y(points[0].z))
+        for (let i = 1; i < n; i++) roadCtx.lineTo(X(points[i].x), Y(points[i].z))
+        roadCtx.lineJoin = 'round'
+        roadCtx.lineCap = 'round'
+        roadCtx.strokeStyle = INK
+        roadCtx.lineWidth = 7
+        roadCtx.stroke()
+        roadCtx.strokeStyle = css(CREAM)
+        roadCtx.lineWidth = 3
+        roadCtx.stroke()
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, map.width, map.height)
+      ctx.drawImage(road, 0, 0)
+      ctx.setTransform(mapPx, 0, 0, mapPx, 0, 0)
       ctx.lineJoin = 'round'
       ctx.lineCap = 'round'
-      ctx.strokeStyle = INK
-      ctx.lineWidth = 7
-      ctx.stroke()
-      ctx.strokeStyle = css(CREAM)
-      ctx.lineWidth = 3
-      ctx.stroke()
       for (const o of others) {
         ctx.beginPath()
         ctx.arc(X(o.x), Y(o.z), 5, 0, Math.PI * 2)

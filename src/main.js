@@ -24,10 +24,12 @@ import { createFreeCam, createTopCam } from './cameras/views.js'
 import { connectSettings } from './game/applySettings.js'
 import { createContacts } from './game/contacts.js'
 import { createDebugView } from './game/debugView.js'
+import { createHudMotion } from './game/hudMotion.js'
 import { hideLoading, showLoadError, showLoading, showProgress } from './game/loading.js'
 import { buildProps } from './game/props.js'
 import { createRaceFlow } from './game/raceFlow.js'
 import { createRenderer } from './game/renderer.js'
+import { createFriendRace, friendRaceWanted } from './net/friendRace.js'
 import { createSimulation } from './game/simulate.js'
 import { createSky } from './game/sky.js'
 import { createTrucks } from './game/trucks.js'
@@ -39,7 +41,7 @@ async function main() {
   await RAPIER.init()
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
 
-  const { renderer, backend, fitRenderer } = await createRenderer()
+  const { renderer, fitRenderer } = await createRenderer()
   const scene = new THREE.Scene()
   scene.fog = new THREE.Fog(0xd5c2a4, 90, 240)
   const debug = createDebugView({
@@ -83,10 +85,11 @@ async function main() {
   const fpsCam = createFpsCam({ car, racers, camera })
   const replay = createReplay({ race, car, crowd: props.crowd, heli: props.heli, drone: props.drone, camera })
   const crashCam = createCrashCam({ race, car, rivals, truckBodies, crowd: props.crowd, heli: props.heli, camera })
-  const contacts = createContacts({ world, car, truckBodies, juice, chase, fpsCam })
+  const hudMotion = createHudMotion({ car, landCam: chase.landCam })
+  const contacts = createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion })
   const visuals = createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props })
   const sim = createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals })
-  const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, backend })
+  const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim })
 
   const placer = import.meta.env.DEV
     ? createPlacer(scene, camera, renderer.domElement, (on) => {
@@ -128,7 +131,10 @@ async function main() {
       }
     },
   })
-  tuner.addTab('PHOTOMODE', game.photo.page, game.photo.enter)
+  tuner.addTab('PHOTOMODE', game.photo.page, () => {
+    // It freezes the world, which a race against a friend can't do.
+    if (!game.online) game.photo.enter()
+  })
   // The player's settings, now that everything they reach is built. Applies the saved ones once.
   connectSettings({ sun: sky.sun, juice, refreshLook: () => applyLook(tuner.settings), fitView, debug })
   actions.closePanel = tuner.close
@@ -147,6 +153,7 @@ async function main() {
     // Photo mode can let the frozen world run for a frame: exactly one physics step.
     const photoStep = game.photo.takeStep(keys)
     if (photoStep) game.paused = false
+    game.online?.tick(now)
     const timeScale = game.paused ? 0 : crashCam.crashScale()
     // World time. Cameras and the HUD stay on the real clock.
     const simDt = photoStep ? 1 / 60 + 1e-6 : dt * timeScale
@@ -156,6 +163,7 @@ async function main() {
       let steps = 0
       while (accumulator >= 1 / 60 && steps < 4) {
         visuals.rememberStep()
+        game.online?.beginStep(now - (accumulator - 1 / 60) * 1000)
         try {
           car.input = sim.simulate(1 / 60)
         } catch (error) {
@@ -229,7 +237,9 @@ async function main() {
     else shadowAt.copy(model.position)
     sky.followShadows(shadowAt)
 
-    flow.updateReadout({ hudFree, replayLive })
+    flow.updateReadout({ hudFree })
+    // After the chase camera, whose landing thump it shares.
+    hudMotion.update(dt)
 
     props.lensFlare.update(dt)
     // Radial blur and the cool tint are the driving lens. Broadcast cuts, freecam, and the start shots stay clean.
@@ -241,6 +251,7 @@ async function main() {
       camera.fov += fovAdd
       camera.updateProjectionMatrix()
     }
+    game.online?.placeTag(camera)
     try {
       grade.setSun(flareDir)
       grade.render()
@@ -272,6 +283,13 @@ async function main() {
   releasePreload()
   hideLoading()
   juice.loadBeds()
+  let friendRace = null
+  const openFriendRace = () => {
+    if (friendRace) friendRace.openLobby()
+    else friendRace = createFriendRace({ race, car, rivals, flow })
+  }
+  game.hud.onFriend(openFriendRace)
+  if (friendRaceWanted()) openFriendRace()
   requestAnimationFrame(frame)
 }
 

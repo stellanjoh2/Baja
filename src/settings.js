@@ -62,7 +62,7 @@ export const SECTIONS = [
     items: [
       { key: 'hud', label: 'Show HUD', type: 'toggle', default: true, hint: 'Also H while racing' },
       { key: 'uiMotion', label: 'Interface animations', type: 'toggle', default: true,
-        hint: 'Screen wipes, pop-ins and count-ups' },
+        hint: 'Screen wipes, pop-ins and HUD movement' },
       { key: 'touchControls', label: 'Touch controls', type: 'choice', default: 'auto',
         options: [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], hint: 'Auto shows them on touch screens' },
       { key: 'hudScale', label: 'HUD size', type: 'slider', min: 70, max: 150, step: 5, unit: '%', default: 100 },

@@ -37,6 +37,10 @@ const START_CROWD_URL = '/sounds/735058__kevp888__240414_191448_it_supporters_du
 const WIND_LEVEL = 0.55 * 10 ** (22 / 20)
 const NITRO_LEVEL = 0.9
 const RIVAL_NITRO_LEVEL = 0.7
+// The player's nitro whistle, in dB over the recording (3.5 is 1.5 times as loud, 10.5 is 3.4 times), from this
+// frequency up. The boom under it stays as it is: it would only push the limiter down on everything.
+const NITRO_WHISTLE = 10.5
+const NITRO_WHISTLE_FROM = 1500
 // Rival nitro: full volume nearby, silent past HEAR.
 const NITRO_NEAR = 16
 const NITRO_HEAR = 90
@@ -749,7 +753,13 @@ export function createJuice(scene) {
       source.loop = true
       const gain = ctx.createGain()
       gain.gain.value = level
-      source.connect(gain)
+      const shelf = voice === playerNitro ? ctx.createBiquadFilter() : null
+      if (shelf) {
+        shelf.type = 'highshelf'
+        shelf.frequency.value = NITRO_WHISTLE_FROM
+        shelf.gain.value = NITRO_WHISTLE
+        source.connect(shelf).connect(gain)
+      } else source.connect(gain)
       gain.connect(nodes.buses.sfx)
       source.start()
       source.onended = () => {
@@ -759,6 +769,7 @@ export function createJuice(scene) {
         }
         try {
           source.disconnect()
+          shelf?.disconnect()
           gain.disconnect()
         } catch (err) {}
       }

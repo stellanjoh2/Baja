@@ -67,6 +67,8 @@ export function createCrashCam({ race, car, rivals, truckBodies, crowd, heli, ca
   // who is the truck's index in truckBodies; 0 is the player's.
   function noteCrowdHit(n, who, clock) {
     if (crash.on || race.phase === 'countdown' || !settings.crashCam) return
+    // Time can't slow for one player while the other races on.
+    if (game.online) return
     if (who > 0 && !game.autoRace) return
     const v = truckBodies[who].linvel()
     if (Math.hypot(v.x, v.z) < CRASH_MIN_SPEED) return

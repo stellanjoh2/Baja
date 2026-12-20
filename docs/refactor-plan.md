@@ -50,6 +50,7 @@ dependency order: each may import only from files above it.
 | `game/trucks.js` | loads the trucks and makes `car`, the player's truck and its state | 78 |
 | `game/truckVisuals.js` | truck pose between physics steps, dust, flames, engine sound, gauges | 107 |
 | `game/contacts.js` | truck bumps, object hits, fence breaks | 101 |
+| `game/hudMotion.js` | how driving moves the race HUD: turns, jumps, nitro, hits | 100 |
 | `game/simulate.js` | one physics step, reset, flip and stuck checks | 254 |
 | `game/raceFlow.js` | start, restart, menu, HUD buttons, race readout | 149 |
 | `cameras/spring.js` | `damp`, `dampFollow`, `smooth01` | 22 |

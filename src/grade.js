@@ -15,6 +15,13 @@ export const TONE_MAPPINGS = {
   Linear: LinearToneMapping,
 }
 
+// Nitro's acid look (acid, below): extra saturation, the colour of the added light, and how much of it there is
+// in the middle of the screen and at the edges.
+const NITRO_VIVID = 0.6
+const NITRO_LIGHT = [0, 0.42, 1]
+const NITRO_LIGHT_MID = 0.14
+const NITRO_LIGHT_EDGE = 0.6
+
 // Bloom and lens dirt tints are raw multipliers, so their hex is read without the sRGB-to-linear conversion THREE.Color does.
 function rawHex(hex) {
   const n = parseInt(hex.slice(1), 16)
@@ -87,12 +94,22 @@ export function createLook(renderer, scene, camera, settings) {
     const luma = dot(graded, vec3(0.2126, 0.7152, 0.0722))
     graded = mix(vec3(luma), graded, u.saturation)
     graded = graded.mul(u.tint)
-    // Cool blue pull while nitro burns (matches exhaust flame).
-    graded = graded.mul(mix(vec3(1, 1, 1), vec3(0.78, 0.94, 1.28), u.nitro))
     const highlights = smoothstep(float(0.45), float(1.5), luma)
     graded = graded.mul(float(1).sub(highlights.mul(u.rolloff)))
     // The scene's alpha carries ambient occlusion marks (aoMarks.js), not opacity.
     return vec4(graded, 1)
+  }
+
+  // The acid look while nitro burns: every colour more vivid, and electric blue light (the exhaust flame's)
+  // screened over it, faint in the middle and strong at the edges. Light is added, never filtered out: a blue
+  // filter cancels the warm sand and only leaves it grey. Works on the finished picture, 0..1.
+  function acid(rgb) {
+    const c = rgb.clamp(0, 1)
+    const luma = dot(c, vec3(0.2126, 0.7152, 0.0722))
+    const vivid = mix(vec3(luma), c, u.nitro.mul(NITRO_VIVID).add(1)).clamp(0, 1)
+    const rim = smoothstep(float(0.2), float(0.72), uv().sub(0.5).length())
+    const light = vec3(...NITRO_LIGHT).mul(mix(float(NITRO_LIGHT_MID), float(NITRO_LIGHT_EDGE), rim)).mul(u.nitro)
+    return vec3(1).sub(vec3(1).sub(vivid).mul(vec3(1).sub(light)))
   }
 
   const pipeline = new RenderPipeline(renderer)
@@ -111,7 +128,7 @@ export function createLook(renderer, scene, camera, settings) {
     if (tiltShift) base = tilted(base)
     const mapped = renderOutput(grade(base), TONE_MAPPINGS[name] ?? ACESFilmicToneMapping, SRGBColorSpace)
     const edge = smoothstep(u.vignetteInner, u.vignetteOuter, uv().sub(0.5).length())
-    let out = vec4(mapped.rgb.mul(float(1).sub(edge.mul(u.vignette))), mapped.a)
+    let out = vec4(acid(mapped.rgb.mul(float(1).sub(edge.mul(u.vignette)))), mapped.a)
     // Radial screen-space streaks from center — fake velocity, no MRT needed.
     out = motionBlur(convertToTexture(out), uv().sub(0.5).mul(u.nitro.mul(0.08)), int(10))
     if (aberration) out = chromaticAberration(out, u.aberration, vec2(0.5, 0.5), u.aberrationScale)

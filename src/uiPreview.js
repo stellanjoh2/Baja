@@ -27,10 +27,33 @@ function racing(extra = {}) {
     phase: 'racing', lights: null, lap: 'LAP 2 / 3', raceTime: '1:42.18', lapTime: '0:38.04',
     bestText: '1:01.77', position: '2nd / 4', ...extra,
   })
+  hud.setMotion()
   hud.setSpeed(87)
   hud.setNitro(0.64, false)
   hud.setBars([0.4, 0.55, 0.7, 0.3])
   hud.setMinimap(lap, 150, 90, 0.8, rivals)
+}
+
+// The chat is built once for the page, as in the game.
+let chatReady = false
+function previewChat() {
+  const nothing = () => {}
+  if (!chatReady) hud.onLobby({ join: nothing, ready: nothing, leave: nothing, mic: nothing, link: '', maxName: 12, maxChat: 120, chat: (text) => hud.chatLine('Rosa', text, true) })
+  chatReady = true
+  hud.setOnline(true)
+  hud.setMic('on')
+  hud.chatLine('Maximilian', 'nice jump!', false)
+  hud.chatLine('Rosa', 'wait until you see the next one', true)
+  hud.openChat()
+}
+
+function lobby(extra = {}) {
+  racing({ phase: 'menu' })
+  hud.setMenuVisible(true)
+  hud.setLobby({
+    link: 'https://example.com/?race=K7MPX2QD', status: 'Send the link to your friend', ready: false,
+    friend: 'waiting', ping: null, name: 'Rosa', friendName: '', ...extra,
+  })
 }
 
 const STATES = {
@@ -50,6 +73,20 @@ const STATES = {
     racing()
     hud.setNitro(0.12, false)
   },
+  // The furthest the driving moves the HUD (game/hudMotion.js): full lock on nitro, and the same over a big
+  // jump. Nothing may leave the screen.
+  'Moved: nitro': () => {
+    racing()
+    hud.setMotion({ x: -18, roll: -1.17, yaw: 2.6, boost: 0.65 })
+  },
+  'Moved: right': () => {
+    racing()
+    hud.setMotion({ x: -18, y: 16, roll: -1.17, yaw: 2.6, pitch: 1.6, boost: 0 })
+  },
+  'Moved: left': () => {
+    racing()
+    hud.setMotion({ x: 18, y: -16, roll: 1.17, yaw: -2.6, pitch: -1.6, boost: 0 })
+  },
   Callout: () => {
     racing()
     hud.callout('STUCK IT')
@@ -67,6 +104,19 @@ const STATES = {
   Finished: () => {
     racing({ phase: 'finished', position: '1st / 4' })
     hud.setFinished('3:07.42', '1st place · New best lap')
+  },
+  // The waiting screen of a race against a friend.
+  'Lobby: name': () => lobby({ asking: true, name: '' }),
+  'Lobby: waiting': () => lobby(),
+  'Lobby: friend here': () => lobby({ friend: 'here', friendName: 'Maximilian', status: 'Maximilian is here', ping: 34 }),
+  'Lobby: both ready': () => lobby({ friend: 'ready', ready: true, friendName: 'Maximilian', status: 'Maximilian is ready', ping: 34 }),
+  Chat: () => {
+    racing()
+    previewChat()
+  },
+  Nametag: () => {
+    racing()
+    hud.setNametag('Maximilian', innerWidth * 0.5, innerHeight * 0.45)
   },
   // Plays the screen wipe that covers race starts, restarts and the way back to the menu.
   Wipe: () => {
@@ -108,6 +158,8 @@ const buttons = Object.keys(STATES).map((name) => {
 
 function show(name) {
   hud.closeSettings()
+  hud.setLobby(null)
+  hud.setNametag(null)
   forceTouch(false)
   hud.setOff(false)
   STATES[name]()

@@ -28,6 +28,8 @@ export function createRivals(world, scene, template) {
       vehicle,
       racer,
       view: { isPlayer: false, progress: 0 },
+      // Set while a friend drives this truck (net/remoteTruck.js).
+      remote: null,
       prevPos: new THREE.Vector3(),
       prevQuat: new THREE.Quaternion(),
       currPos: new THREE.Vector3(),
@@ -81,7 +83,8 @@ export function createRivals(world, scene, template) {
       for (const r of list) {
         const before = r.vehicle.grounded
         const vy = r.body.linvel().y
-        driveRacer(r.racer, dt, viewsFor(r, player), phase)
+        if (r.remote) r.remote.drive(dt, phase === 'countdown')
+        else driveRacer(r.racer, dt, viewsFor(r, player), phase)
         if (before === 0 && r.vehicle.grounded > 0 && vy < -2.5) r.impact = Math.max(r.impact, -vy)
         r.grounded = r.vehicle.grounded
         r.reversing = r.vehicle.reversing
@@ -98,7 +101,7 @@ export function createRivals(world, scene, template) {
       return () => brakeListeners.delete(listener)
     },
     settle(dt, phase, player, raceTime) {
-      for (const r of list) settleRacer(r.racer, dt, viewsFor(r, player), phase, raceTime)
+      for (const r of list) if (!r.remote) settleRacer(r.racer, dt, viewsFor(r, player), phase, raceTime)
     },
     sync(alpha, dt, juice) {
       for (const r of list) {

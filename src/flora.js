@@ -32,6 +32,7 @@ import {
   WATER_LEVEL,
 } from './track.js'
 import { aoNoReceive } from './aoMarks.js'
+import { addInstanceGroups } from './instanceGroups.js'
 import { nearFoodTruck } from './foodTruck.js'
 import { nearParkedCar } from './parkedCars.js'
 import { nearTvVan } from './tvVan.js'
@@ -162,6 +163,16 @@ function windSwayNode() {
   const leafPhase = WIND_CLOCK.mul(FLUTTER_SPEED).add(dot(positionGeometry.xz, vec2(1.9, 2.6))).add(phase)
   const flap = sin(leafPhase).add(sin(leafPhase.mul(1.7).add(0.9)).mul(0.4)).mul(reach).mul(WIND_GAIN).mul(FLUTTER)
   return positionLocal.add(vec3(push.mul(WIND_DIR.x).add(flap.mul(0.35 * WIND_DIR.x)), flap, push.mul(WIND_DIR.y).add(flap.mul(0.35 * WIND_DIR.y))))
+}
+
+// The farthest windSwayNode can move a vertex, in meters at gain 1, for culling. Same terms, each at its peak.
+function swayReach({ geometry, material }) {
+  if (!foliageMaterials.has(material)) return 0
+  const h = Math.max(geometry.boundingBox.max.y, 0)
+  const stem = geometry.attributes.fromStem
+  let reach = 0
+  for (let i = 0; i < stem.count; i++) reach = Math.max(reach, Math.hypot(stem.getX(i), stem.getY(i)) - 0.25)
+  return ((h * h) / (h + 0.3)) * 1.65 * WIND_PUSH + reach * 1.4 * FLUTTER
 }
 
 // Where each vertex sits from the stem, for the flap above. Stems stand on the root's axis, except on a
@@ -756,7 +767,7 @@ function placeRocklets(rand, nearCrowd, plants, boulders) {
   return placed
 }
 
-function addRocklets(scene, parts, spots, rand) {
+function addRocklets(drawn, parts, spots, rand) {
   if (!spots.length) return
   layRock(parts)
   const tall = unitRock(parts)
@@ -781,11 +792,10 @@ function addRocklets(scene, parts, spots, rand) {
     for (const mesh of meshes) mesh.setMatrixAt(j, dummy.matrix)
   })
   for (const mesh of meshes) {
-    mesh.computeBoundingSphere()
     // Under a texel on the 130 m shadow map, so they only receive.
     mesh.castShadow = false
     mesh.receiveShadow = true
-    scene.add(mesh)
+    drawn.push(mesh)
   }
 }
 
@@ -1657,7 +1667,7 @@ function layFoot(face, out) {
 
 // stretch: how far height and girth may drift apart, so repeats of one mesh read as different plants.
 // onFace: sit on the ground triangle and lean halfway with it. sink is extra bury, used by palms.
-function addInstances(scene, parts, spots, range, tilt, rand, stretch = 0, castShadow = true, onFace = false, sink = 0) {
+function addInstances(drawn, parts, spots, range, tilt, rand, stretch = 0, castShadow = true, onFace = false, sink = 0) {
   if (!spots.length) return []
   const palmHeight = range === PALMS.scale ? partBounds(parts).height : 0
   const { lean } = parts
@@ -1692,10 +1702,9 @@ function addInstances(scene, parts, spots, range, tilt, rand, stretch = 0, castS
     for (const mesh of meshes) mesh.setMatrixAt(j, dummy.matrix)
   })
   for (const mesh of meshes) {
-    mesh.computeBoundingSphere()
     mesh.castShadow = castShadow
     mesh.receiveShadow = true
-    scene.add(mesh)
+    drawn.push(mesh)
   }
   return meshes
 }
@@ -1753,7 +1762,7 @@ function boulderTint(p, tint, sample) {
   return tint
 }
 
-function addBoulders(scene, parts, spots, rand) {
+function addBoulders(drawn, parts, spots, rand) {
   if (!spots.length) return
   const tall = unitRock(parts)
   const dummy = new THREE.Object3D()
@@ -1778,10 +1787,9 @@ function addBoulders(scene, parts, spots, rand) {
   }
   for (const mesh of meshes) {
     mesh.count = j
-    mesh.computeBoundingSphere()
     mesh.castShadow = true
     mesh.receiveShadow = true
-    scene.add(mesh)
+    drawn.push(mesh)
   }
 }
 
@@ -1802,6 +1810,8 @@ function offMission(spots, homes = [], reach = 0) {
 
 export async function createFlora(scene, crowdSpots = []) {
   const rand = mulberry32(4242)
+  // Whole-island meshes, one per kind and scatter. They reach the scene cut into groups, as the last step.
+  const drawn = []
   const nearCrowd = crowdGrid(crowdSpots)
   const { palms, groves } = placePalms(rand, nearCrowd)
   const cacti = placeCacti(CACTI.reduce((n, k) => n + k.count, 0), rand, nearCrowd, palms)
@@ -1825,7 +1835,7 @@ export async function createFlora(scene, crowdSpots = []) {
     ...CACTI.map((k) => loadPlant(k.url)),
   ])
   const bayRocks = bayRockSpots()
-  addBoulders(scene, rock, [...offMission(boulders, MISSION_BOULDERS, 10), ...bayRocks], rockRand)
+  addBoulders(drawn, rock, [...offMission(boulders, MISSION_BOULDERS, 10), ...bayRocks], rockRand)
 
   const rockletKinds = rockletScene.children.map((o) => ({ parts: bakeParts(o), weight: ROCKLET_WEIGHT[o.name] ?? 1, spots: [] }))
   const totalWeight = rockletKinds.reduce((n, k) => n + k.weight, 0)
@@ -1834,7 +1844,7 @@ export async function createFlora(scene, crowdSpots = []) {
     const kind = rockletKinds.find((k) => (pick -= k.weight) < 0) ?? rockletKinds.at(-1)
     kind.spots.push(p)
   }
-  for (const kind of rockletKinds) addRocklets(scene, kind.parts, offMission(kind.spots), rockletRand)
+  for (const kind of rockletKinds) addRocklets(drawn, kind.parts, offMission(kind.spots), rockletRand)
 
   const palmHeights = palmKinds.map((parts) => partBounds(parts).height)
   // The green groves draw from their own stream, so the original palms keep their turn.
@@ -1866,13 +1876,13 @@ export async function createFlora(scene, crowdSpots = []) {
       aoNoReceive(material)
     }
   }
-  palmKinds.forEach((parts, i) => addInstances(scene, parts, palms.slice(0, firstPalms).filter((p) => p.kind === i), PALMS.scale, 0, rand, PALM_STRETCH, true, true, PALM_SINK))
-  palmKinds.forEach((parts, i) => addInstances(scene, parts, palms.slice(firstPalms).filter((p) => p.kind === i), PALMS.scale, 0, extraRand, PALM_STRETCH, true, true, PALM_SINK))
-  palmKinds.forEach((parts, i) => addInstances(scene, parts, garden.filter((p) => p.kind === i), PALMS.scale, 0, gardenRand, PALM_STRETCH, true, true, PALM_SINK))
+  palmKinds.forEach((parts, i) => addInstances(drawn, parts, palms.slice(0, firstPalms).filter((p) => p.kind === i), PALMS.scale, 0, rand, PALM_STRETCH, true, true, PALM_SINK))
+  palmKinds.forEach((parts, i) => addInstances(drawn, parts, palms.slice(firstPalms).filter((p) => p.kind === i), PALMS.scale, 0, extraRand, PALM_STRETCH, true, true, PALM_SINK))
+  palmKinds.forEach((parts, i) => addInstances(drawn, parts, garden.filter((p) => p.kind === i), PALMS.scale, 0, gardenRand, PALM_STRETCH, true, true, PALM_SINK))
   let next = 0
   CACTI.forEach((kind, i) => {
     for (const { material } of cactusKinds[i]) material.color.multiplyScalar(CACTUS_BRIGHTNESS)
-    addInstances(scene, cactusKinds[i], offMission(cacti.slice(next, next + kind.count), i ? MISSION_PEARS : MISSION_SAGUAROS, 4), kind.scale, 0, rand, CACTUS_STRETCH, true, true)
+    addInstances(drawn, cactusKinds[i], offMission(cacti.slice(next, next + kind.count), i ? MISSION_PEARS : MISSION_SAGUAROS, 4), kind.scale, 0, rand, CACTUS_STRETCH, true, true)
     next += kind.count
   })
 
@@ -1885,7 +1895,7 @@ export async function createFlora(scene, crowdSpots = []) {
   const tankuShade = mulberry32(2099)
   for (const kind of tankuNodes) {
     const spots = tankuRocks.filter((p) => p.kind === kind)
-    const meshes = addInstances(scene, kind.parts, offMission(spots), TANKU_ROCKS.scale, TANKU_ROCKS.tilt, tankuRand)
+    const meshes = addInstances(drawn, kind.parts, offMission(spots), TANKU_ROCKS.scale, TANKU_ROCKS.tilt, tankuRand)
     spots.forEach((p, j) => {
       groundColorAt(p.x, p.z, tankuSoil)
       const shade = ROCKLET_SHADE * (0.9 + tankuShade() * 0.2)
@@ -1923,7 +1933,7 @@ export async function createFlora(scene, crowdSpots = []) {
   // One lawn, so its groves are sized together.
   sizePalmCluster(islandPalms, { ...LIGHTHOUSE_LAWN, fx: 1, fz: 0, lx: 0, lz: 1 }, palmHeights)
   aimLeaners(islandPalms, palmKinds, palmHeights, palms)
-  palmKinds.forEach((parts, i) => addInstances(scene, parts, islandPalms.filter((p) => p.kind === i), PALMS.scale, 0, islandPalmRand, PALM_STRETCH, true, true, PALM_SINK))
+  palmKinds.forEach((parts, i) => addInstances(drawn, parts, islandPalms.filter((p) => p.kind === i), PALMS.scale, 0, islandPalmRand, PALM_STRETCH, true, true, PALM_SINK))
   const island = placeLighthousePlants(islandRand, plantNodes, islandTaken)
   // The park inside the beach loop, and the sand round it.
   const bayRand = mulberry32(6180)
@@ -1938,7 +1948,7 @@ export async function createFlora(scene, crowdSpots = []) {
     sizePalmCluster(grove, grove === parkPalms ? PARK_HEART : foliageEllipse(grove), palmHeights)
   }
   aimLeaners(bayGroves.flat(), palmKinds, palmHeights, [...palms, ...garden])
-  palmKinds.forEach((parts, i) => addInstances(scene, parts, bayGroves.flat().filter((p) => p.kind === i), PALMS.scale, 0, bayRand, PALM_STRETCH, true, true, PALM_SINK))
+  palmKinds.forEach((parts, i) => addInstances(drawn, parts, bayGroves.flat().filter((p) => p.kind === i), PALMS.scale, 0, bayRand, PALM_STRETCH, true, true, PALM_SINK))
   const bayPlants = placeClumps(bayRand, plantNodes, bayTaken, PARK_PLANTS, { ...PARK_HEART, x: -127, z: -100, a: 36, b: 36 }, parkFits)
   bayPlants.push(...placeBaySprigs(bayRand, plantNodes, bayTaken))
   const gardenPlantRand = mulberry32(8843)
@@ -1971,9 +1981,10 @@ export async function createFlora(scene, crowdSpots = []) {
   const onGrass = (p) => p.kind.name.startsWith('Dry_') || onLawn(p.x, p.z)
   // Shrubs are under a shadow texel. Palms, cacti and the larger rocks still cast.
   for (const kind of plantNodes) {
-    addInstances(scene, kind.parts, offMission(roadside.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, plantRand, PLANT_STRETCH, false, true)
-    addInstances(scene, kind.parts, offMission(gardenPlants.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, gardenPlantRand, GARDEN_PLANT_STRETCH, false, true)
-    addInstances(scene, kind.parts, offMission(island.placed.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, islandRand, PLANT_STRETCH, false, true)
-    addInstances(scene, kind.parts, bayPlants.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, bayRand, PLANT_STRETCH, false, true)
+    addInstances(drawn, kind.parts, offMission(roadside.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, plantRand, PLANT_STRETCH, false, true)
+    addInstances(drawn, kind.parts, offMission(gardenPlants.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, gardenPlantRand, GARDEN_PLANT_STRETCH, false, true)
+    addInstances(drawn, kind.parts, offMission(island.placed.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, islandRand, PLANT_STRETCH, false, true)
+    addInstances(drawn, kind.parts, bayPlants.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, bayRand, PLANT_STRETCH, false, true)
   }
+  addInstanceGroups(scene, drawn, swayReach, WIND_GAIN)
 }

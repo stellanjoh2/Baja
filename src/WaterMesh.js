@@ -67,6 +67,14 @@ const valueNoise = Fn(([p]) => {
 const SUN_LOW = Math.cos(0.014)
 const SUN_HIGH = Math.cos(0.008)
 
+// The drawn depth, read by the seabed's mask and by the water. Each viewportDepthTexture() node
+// copies the depth buffer once per render, and a copy breaks the multisampled scene pass in two
+// (1.2-1.5 ms), so both materials must use this one node. The copy is taken when the first of
+// them draws: the seabed if it is in view (opaque, so always before the water), else the water.
+// The copy then lacks the seabed itself, which changes nothing: the bed is 8.8 m under the sheet
+// and the foam and opacity below stop changing at a gap of 3.2 m. A shallower bed would show.
+export const sceneDepth = viewportDepthTexture()
+
 export class WaterMesh extends Mesh {
   constructor(geometry, options = {}) {
     const material = new NodeMaterial()
@@ -178,7 +186,7 @@ export class WaterMesh extends Mesh {
 
     // Depth of the surface behind this fragment, in meters. Foam only where that
     // bottom meets the plane. Objects in front (trees, people) never reach this test.
-    const sceneZ = perspectiveDepthToViewZ(viewportDepthTexture(), cameraNear, cameraFar)
+    const sceneZ = perspectiveDepthToViewZ(sceneDepth, cameraNear, cameraFar)
     const gap = max(sub(positionView.z, sceneZ), 0)
     const foamEdge = add(0.85, noise.x.mul(0.4))
     const patch = smoothstep(float(-0.15), float(0.5), noise.y)

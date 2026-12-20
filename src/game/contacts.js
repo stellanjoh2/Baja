@@ -2,9 +2,13 @@
 import { forEachShellContact } from '../vehicle.js'
 import { clamp } from '../track/math.js'
 
-export function createContacts({ world, car, truckBodies, juice, chase, fpsCam }) {
+export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion }) {
   const { body } = car
-  const kickCam = chase.kick
+  // The chase camera's thump and the HUD's rattle, from the same knock.
+  const kickCam = (intensity, side) => {
+    chase.kick(intensity, side)
+    hudMotion.hit(intensity, side)
+  }
   // Truck-on-truck bumps: velocities from before the step give the closing speed the contact removed.
   const BUMP_REARM = 0.25
   const preStepVel = truckBodies.map(() => ({ x: 0, y: 0, z: 0 }))

@@ -2,7 +2,6 @@
 import * as THREE from 'three/webgpu'
 import { advanceProgress, driveRacer, freePose, observe } from '../ai.js'
 import { crossedGate, onGate, tick } from '../race.js'
-import { PLAYER_SLOT } from '../rivals.js'
 import { GATES, gridPose, isOffLimits, pointAtT, TRACK_HALF, TRACK_LENGTH } from '../track.js'
 import { AIR, airControl, applyDrag, placeBody, stepNitro } from '../vehicle.js'
 import { clamp } from '../track/math.js'
@@ -51,7 +50,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   // Back on the road where the truck last had it, or just before a checkpoint it missed.
   function resetCar(reason) {
     if (race.phase === 'countdown') {
-      respawn(reason, gridPose(PLAYER_SLOT, car.startPoint?.s))
+      respawn(reason, gridPose(car.slot, car.startPoint?.s))
       return
     }
     let s = car.roadS - 3
@@ -198,6 +197,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     cones.hit(truckBodies)
     tick(race, dt)
     rivals.settle(dt, aiPhase, playerView, race.raceTime)
+    game.online?.settle(race.phase)
     if (race.phase === 'countdown') {
       body.setLinvel({ x: 0, y: 0, z: 0 }, true)
       body.setAngvel({ x: 0, y: 0, z: 0 }, true)

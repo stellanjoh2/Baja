@@ -5,7 +5,7 @@ import { GLTFLoader } from '../loaders.js'
 import { createProgress, createRacer } from '../ai.js'
 import { seatDrivers } from '../driver.js'
 import { YELLOW } from '../palette.js'
-import { createRivals } from '../rivals.js'
+import { createRivals, PLAYER_SLOT } from '../rivals.js'
 import { paintTruck, rigTruck, setTruckBrightness } from '../truck.js'
 import { createNitro, createTruckBody, createVehicle } from '../vehicle.js'
 
@@ -40,7 +40,28 @@ export async function createTrucks({ world, scene, sky, tuner }) {
   // Everyone on the road, player first, for the drivers (and the fps camera) to look at.
   const racers = [{ model, progress: playerProgress }, ...rivals.list.map((r) => ({ model: r.model, progress: r.racer.progress }))]
 
+  // A race against a friend: their truck takes the first rival's seat and the others leave the track. The lists
+  // are changed in place, since everything that looks at the trucks holds on to them.
+  const field = [...rivals.list]
+  function seat(keep) {
+    rivals.list.splice(0, Infinity, ...keep)
+    truckBodies.splice(1, Infinity, ...keep.map((r) => r.body))
+    racers.splice(1, Infinity, ...keep.map((r) => ({ model: r.model, progress: r.racer.progress })))
+    for (const r of field) {
+      r.remote = null
+      r.model.visible = keep.includes(r)
+      r.body.setEnabled(keep.includes(r))
+    }
+  }
+  rivals.seatFriend = () => {
+    seat([field[0]])
+    return field[0]
+  }
+  rivals.clearField = () => seat([])
+
   const car = {
+    // Place on the grid.
+    slot: PLAYER_SLOT,
     model,
     truck,
     body,

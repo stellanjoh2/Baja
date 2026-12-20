@@ -11,10 +11,9 @@ import {
   texture,
   vec2,
   vec3,
-  viewportDepthTexture,
 } from 'three/tsl'
 import { WATER_LEVEL, terrainHeight } from './track.js'
-import { WaterMesh } from './WaterMesh.js'
+import { WaterMesh, sceneDepth } from './WaterMesh.js'
 
 // Flat sheet with drifting normal-map ripples, reflecting a sky color rather than the scene. It spans well past the ground
 // grid so the basins at the map edge read as open water fading into the fog.
@@ -89,14 +88,15 @@ function createSeabed(scene) {
   const macro = dot(texture(desert, macroUv).rgb, vec3(0.2126, 0.7152, 0.0722)).div(0.111)
   // Desert layer tint times groundTint() at BED_Y, so the quad meets the meshed bed.
   material.colorNode = albedo.mul(vec3(0.961, 0.867, 0.919)).mul(mix(float(1), macro, 0.3))
-  const sceneZ = perspectiveDepthToViewZ(viewportDepthTexture(), cameraNear, cameraFar)
+  const sceneZ = perspectiveDepthToViewZ(sceneDepth, cameraNear, cameraFar)
   material.maskNode = sceneZ.lessThan(cameraFar.negate().add(1))
 
   const bed = new THREE.Mesh(new THREE.PlaneGeometry(BED_SIZE, BED_SIZE), material)
   bed.name = 'Seabed'
   bed.rotation.x = -Math.PI / 2
   bed.position.y = BED_Y
-  // After the island mesh, so the mask sees its depth. Before the water, so the water reads this floor.
+  // After the island mesh, so the mask sees its depth. Before the water, so it shows through.
+  // Keep it the last opaque thing drawn: the water shares the depth copied here (sceneDepth).
   bed.renderOrder = 1
   scene.add(bed)
 }
