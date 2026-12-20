@@ -243,6 +243,8 @@
 .lobby .pause-card { width: 460px; }
 .lobby .pause-title { font-size: 46px; }
 .lobby [hidden] { display: none; }
+.lobby-foot { display: flex; flex-direction: column; gap: 12px; }
+.lobby-foot .btn + .btn { margin-top: 2px; }
 .name-form { display: flex; flex-direction: column; gap: 12px; }
 .name-label { font-size: 15px; letter-spacing: 0.1em; color: var(--cream); text-align: center; }
 .name-input {
@@ -260,6 +262,8 @@
   user-select: text;
 }
 .name-input:focus { outline: 3px solid var(--cream); outline-offset: 3px; }
+.paste-input { font: 600 15px/1.3 ui-monospace, monospace; letter-spacing: 0; text-align: left; padding-left: 16px; padding-right: 16px; }
+.paste-input::placeholder { color: rgba(246, 236, 210, 0.4); }
 .seats { display: flex; flex-direction: column; gap: 10px; }
 .seat {
   display: flex;
@@ -400,7 +404,7 @@
 .race-left { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .race-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .race.on { display: flex; }
-.pos, .race-time, .lap-time, .speed, .nitro-label, .bar-label, .callout {
+.pos, .race-time, .lap-time, .speed, .nitro-label, .callout {
   -webkit-text-stroke: 7px var(--ink);
   paint-order: stroke fill;
   text-shadow: 0 4px 0 var(--ink);
@@ -439,21 +443,6 @@
 .hud:not(.is-live) .dock { display: none; }
 .dock-left { display: flex; align-items: flex-end; gap: 16px; }
 .gauges { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-.bars { display: flex; gap: 6px; }
-.bars[hidden] { display: none; }
-.dock-left .bars { order: 2; }
-.bar-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.bar {
-  position: relative;
-  width: 8px;
-  height: 50px;
-  overflow: hidden;
-  border: 3px solid var(--ink);
-  border-radius: 999px;
-  background: var(--chequer);
-}
-.bar .fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0%; border-radius: 999px; background: var(--gloss); }
-.bar-label { font-size: 11px; letter-spacing: 0.04em; color: var(--cream); -webkit-text-stroke-width: 4px; text-shadow: 0 2px 0 var(--ink); }
 .speed { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; color: var(--gold); font-variant-numeric: tabular-nums; white-space: nowrap; -webkit-text-stroke-width: 10px; text-shadow: 0 6px 0 var(--ink); }
 .speed-num { font-size: 96px; line-height: 0.85; letter-spacing: 0.01em; }
 .speed-unit { font-size: 18px; letter-spacing: 0.06em; color: var(--cream); }
@@ -530,8 +519,8 @@
   overflow: hidden;
 }
 /* ---------- Settings ----------
-   A card over everything, opened from the main menu and from pause: tabs along the top, a row per
-   setting (name left, control right), RESET TAB and BACK at the bottom. Switches are small glossy pills,
+   A card over everything, opened from the main menu, from pause and from the friend-race lobby: tabs along
+   the top, a row per setting (name left, control right), RESET TAB and BACK at the bottom. Switches are small glossy pills,
    sliders are drawn like the loading bar, choices are the chip pills of the start picker. */
 .settings {
   position: fixed;
@@ -743,12 +732,16 @@
   .pause-title { font-size: 34px; }
   .lobby .pause-title { font-size: 28px; }
   .lobby .accent { display: none; }
+  .lobby-foot { flex-direction: row; gap: 8px; }
+  .lobby-foot .btn { flex: 1; padding-left: 12px; padding-right: 12px; }
+  .lobby-foot .btn + .btn { margin-top: 0; }
   .chat { left: 16px; bottom: 150px; width: 250px; font-size: 13px; }
   html.is-touch .chat { bottom: auto; top: 190px; }
   .seats { flex-direction: row; }
   .seat { flex: 1; padding: 7px 10px 6px; font-size: 13px; letter-spacing: 0.04em; gap: 6px; }
   .seat-state { font-size: 10px; }
   .lobby-link { padding: 6px 10px; font-size: 12px; }
+  .paste-input { font-size: 13px; padding: 10px 12px 9px; }
   .lobby-status { min-height: 1.4em; font-size: 13px; }
   .finish-title { font-size: 56px; }
   .lamp { width: 34px; }
@@ -808,9 +801,12 @@
 .ui-wiping .menu.is-in, .ui-wiping .menu.is-in > *, .ui-wiping .menu.is-in > h1 { animation-play-state: paused; }
 .menu.is-leaving { animation: panel-out 0.3s var(--ease-in) both; }
 .menu.is-leaving > * { animation: slide-out-left 0.26s var(--ease-in) both; animation-delay: calc(var(--i, 0) * 18ms); }
-/* Settings over the menu: the menu steps back. */
-.menu { transition: transform 0.35s var(--ease-out), opacity 0.3s; }
-.menu.has-settings { transform: translateX(-30px); opacity: 0.35; }
+/* A modal over the menu: the menu fades away, so only the card and the dimmed world remain.
+   Ease-out so the fade starts at once; ease-in hung at full opacity and then dropped.
+   Entrance animations pause so they cannot hold the panel opaque while the fade is trying to run. */
+.menu { transition: opacity 0.28s var(--ease-out); }
+.menu.has-settings { opacity: 0; pointer-events: none; transition: opacity 0.25s var(--ease-out); }
+.menu.has-settings, .menu.has-settings > * { animation-play-state: paused; }
 
 @keyframes panel-in { from { transform: translateX(-60px); opacity: 0; } }
 @keyframes panel-out { to { transform: translateX(-80px); opacity: 0; } }
@@ -836,6 +832,9 @@
 
 /* Pause: the game behind dims and softens, the card pops up, its buttons follow one by one. */
 .pause.on { animation: fade-in 0.22s ease-out backwards; backdrop-filter: blur(5px); }
+/* Blur on the first lobby frame hitches the menu fade. Dim first, soften once the menu is gone. */
+.pause.lobby.on { backdrop-filter: none; }
+.pause.lobby.on.is-blur { backdrop-filter: blur(5px); }
 .pause.on .pause-card { animation: card-pop 0.45s var(--ease-back) backwards; transition: transform 0.35s var(--ease-out), opacity 0.25s; }
 .pause.on .pause-card > * { animation: rise-up 0.4s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 35ms + 80ms); }
 .pause.on.is-leaving { animation: fade-out 0.2s ease-in both; }
@@ -847,7 +846,7 @@
 @keyframes card-drop { to { transform: translateY(24px) scale(0.94); opacity: 0; } }
 @keyframes rise-up { from { transform: translateY(14px); opacity: 0; } }
 
-/* Settings: rises in over the menu or the pause card (which steps back), rows follow down the page.
+/* Settings: rises in over the menu, pause card or lobby (which hide), rows follow down the page.
    A new tab's page slides in from the side its tab is on (--dir, set by hud.js). */
 .settings.on { animation: fade-in 0.2s ease-out backwards; }
 .settings.on .settings-card { animation: card-pop 0.45s var(--ease-back) backwards; }
@@ -1006,7 +1005,7 @@
 
 /* Phones: the blur behind pause costs too much there. */
 @media (max-height: 500px) {
-  .pause.on { backdrop-filter: none; }
+  .pause.on, .pause.lobby.on.is-blur { backdrop-filter: none; }
   .finish-ribbon { height: 70px; margin-top: -35px; background-size: 24px 24px; }
 }
 

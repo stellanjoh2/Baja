@@ -1,6 +1,6 @@
-// A race against a friend: the waiting screen, the shared start, and both trucks' news. Opened by RACE A FRIEND in
-// the menu or ?online in the address, which make a new race, or by ?race=CODE, the link a friend gets. Until then
-// nothing here runs.
+// A race against a friend: the waiting screen, the shared start, and both trucks' news. Opened by CREATE LOBBY
+// or ?online, which make a new race, by JOIN LOBBY, which asks for the invite, or by ?race=CODE, the link a
+// friend gets. A saved name joins at once; a first visit asks for one. Until then nothing here runs.
 import * as THREE from 'three/webgpu'
 import { BLUE, YELLOW } from '../palette.js'
 import { gridPose } from '../track.js'
@@ -41,6 +41,23 @@ function savedName() {
 
 const CODE = /^[A-Z2-9]{8}$/
 
+// The invite is a full link, or the eight-letter code on its own.
+export function raceCodeFrom(text) {
+  const raw = String(text ?? '').trim()
+  if (!raw) return ''
+  try {
+    const code = (new URL(raw).searchParams.get('race') ?? '').toUpperCase()
+    if (CODE.test(code)) return code
+  } catch {}
+  const upper = raw.toUpperCase()
+  if (CODE.test(upper)) return upper
+  return upper.match(/[?&]RACE=([A-Z2-9]{8})\b/)?.[1] ?? ''
+}
+
+function hostedCode(code, invited) {
+  try { return localStorage.getItem(HOST_KEY) === code } catch { return !invited }
+}
+
 export function friendRaceWanted() {
   const query = new URLSearchParams(location.search)
   return query.has('online') || query.has('race')
@@ -49,24 +66,35 @@ export function friendRaceWanted() {
 // Fetched as the page opens, ahead of the game's own files: asked for at JOIN LOBBY it waits behind them.
 if (friendRaceWanted()) import('trystero').catch(() => {})
 
-export function createFriendRace({ race, car, rivals, flow, props }) {
+export function createFriendRace({ race, car, rivals, flow, props, paste = false }) {
   // From the menu this is the first anyone hears of it: fetch it while the name is typed.
   import('trystero').catch(() => {})
   const query = new URLSearchParams(location.search)
   const asked = (query.get('race') ?? '').toUpperCase()
-  const invited = CODE.test(asked)
-  const code = invited ? asked : makeCode()
-  if (!invited) {
-    try { localStorage.setItem(HOST_KEY, code) } catch {}
-  }
-  const host = (() => {
-    try { return localStorage.getItem(HOST_KEY) === code } catch { return !invited }
-  })()
   const lag = Math.min(Math.max(Number(query.get('lag')) || 0, 0), 500)
-  query.delete('online')
-  query.set('race', code)
-  const link = `${location.origin}${location.pathname}?race=${code}`
   const local = /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/.test(location.hostname)
+  let code = ''
+  let host = false
+  let link = ''
+  let pasting = paste
+  let pasteError = ''
+
+  function enterRoom(next, hosting) {
+    code = next
+    host = hosting
+    pasting = false
+    pasteError = ''
+    if (hosting) try { localStorage.setItem(HOST_KEY, code) } catch {}
+    query.delete('online')
+    query.set('race', code)
+    link = `${location.origin}${location.pathname}?race=${code}`
+    history.replaceState(null, '', `${location.pathname}?${query}`)
+  }
+
+  if (!paste) {
+    if (CODE.test(asked)) enterRoom(asked, hostedCode(asked, true))
+    else enterRoom(makeCode(), true)
+  }
 
   let name = ''
   let friendName = ''
@@ -93,8 +121,12 @@ export function createFriendRace({ race, car, rivals, flow, props }) {
 
   function show() {
     if (mode !== 'lobby') return
+    if (pasting) {
+      game.hud.setLobby({ asking: true, pasting: true, name: savedName(), host: false, pasteError })
+      return
+    }
     if (!name) {
-      game.hud.setLobby({ asking: true, name: savedName() })
+      game.hud.setLobby({ asking: true, name: savedName(), host })
       return
     }
     const friend = friendName || 'Your friend'
@@ -130,8 +162,8 @@ export function createFriendRace({ race, car, rivals, flow, props }) {
     rivals.paintSolo()
     game.online = session
     game.hud.setOnline(true)
-    // Into the address, so a reload comes back to the same race.
-    history.replaceState(null, '', `${location.pathname}?${query}`)
+    // Into the address, so a reload comes back to the same race. JOIN waits with a plain address.
+    history.replaceState(null, '', code ? `${location.pathname}?${query}` : location.pathname)
     room?.say({ type: 'lobby' })
     show()
   }
@@ -318,6 +350,29 @@ export function createFriendRace({ race, car, rivals, flow, props }) {
       game.hud.setNametag(friendName || 'FRIEND', (tagAt.x + 1) / 2 * innerWidth, (1 - tagAt.y) / 2 * innerHeight, size)
     },
     openLobby,
+    // CREATE LOBBY from the menu, including after JOIN was opened and left.
+    openCreate() {
+      if (pasting || !code) enterRoom(code && host ? code : makeCode(), true)
+      openLobby()
+      joinLobby(savedName())
+    },
+    // JOIN LOBBY from the menu: paste the invite, even if this tab already made a room.
+    beginJoin() {
+      if (name) return
+      room?.close()
+      room = null
+      here = false
+      code = ''
+      host = false
+      link = ''
+      pasting = true
+      pasteError = ''
+      problem = ''
+      query.delete('online')
+      query.delete('race')
+      history.replaceState(null, '', location.pathname)
+      openLobby()
+    },
     toggleMic() {
       if (name) voice.toggle()
     },
@@ -344,17 +399,33 @@ export function createFriendRace({ race, car, rivals, flow, props }) {
     })
   }
 
+  // The room opens only once there is a name to bring.
+  function joinLobby(text) {
+    const wanted = cleanName(text)
+    if (name || !wanted) return
+    name = wanted
+    try { localStorage.setItem(NAME_KEY, name) } catch {}
+    show()
+    connect()
+  }
+
+  function takeJoin(payload) {
+    const typed = typeof payload === 'string' ? payload : payload?.name
+    if (pasting) {
+      const next = raceCodeFrom(typeof payload === 'object' ? payload.link : '')
+      if (!next) {
+        pasteError = 'Paste the invite link from your friend'
+        show()
+        return
+      }
+      enterRoom(next, hostedCode(next, true))
+    }
+    joinLobby(typed || savedName())
+  }
+
   game.hud.onLobby({
     maxName: MAX_NAME,
-    // The room opens only once there is a name to bring.
-    join(text) {
-      const wanted = cleanName(text)
-      if (name || !wanted) return
-      name = wanted
-      try { localStorage.setItem(NAME_KEY, name) } catch {}
-      show()
-      connect()
-    },
+    join: takeJoin,
     ready() {
       if (!here) return
       ready = !ready
@@ -395,6 +466,9 @@ export function createFriendRace({ race, car, rivals, flow, props }) {
   window.addEventListener('pagehide', () => room?.close())
 
   openLobby()
+  // A remembered name skips the name card, so a returning friend lands in the room from the link.
+  // JOIN LOBBY still waits for the invite to be pasted.
+  if (!pasting) joinLobby(savedName())
   // Dev only, for testing two games against each other.
   if (import.meta.env.DEV) globalThis.__friendRace = { voice, session, car, rivals, race, game }
   return session

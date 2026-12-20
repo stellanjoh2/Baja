@@ -50,8 +50,11 @@ window.addEventListener('keydown', (event) => {
     }
     if (event.code === 'KeyV') game.online.toggleMic()
   }
-  // The waiting screen: the keys work its buttons and drive nothing.
-  if (game.hud?.lobbyOpen()) return
+  // The waiting screen: the keys work its buttons and drive nothing. Esc leaves, same as LEAVE.
+  if (game.hud?.lobbyOpen()) {
+    if (event.code === 'Escape' && !event.repeat) game.hud.closeLobby()
+    return
+  }
   keys.add(event.code)
   if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault()
   if (game.placeMode && (event.code === 'F3' || event.code === 'F4' || event.code === 'Escape')) {
@@ -226,6 +229,7 @@ function pollPad(now) {
   }
   if (b) {
     if (inSettings) game.hud.closeSettings()
+    else if (game.hud.lobbyOpen()) game.hud.closeLobby()
     else if (game.paused || (game.online && !game.hud.lobbyOpen())) setPaused(false)
   }
 }

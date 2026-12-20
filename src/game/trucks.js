@@ -72,7 +72,6 @@ export async function createTrucks({ world, scene, sky, tuner }) {
     progress: playerProgress,
     driverActor,
     driverEyes,
-    suspension: [0, 0, 0, 0],
     // As drawn this frame, between two physics steps.
     velocity: new THREE.Vector3(),
     forward: new THREE.Vector3(),

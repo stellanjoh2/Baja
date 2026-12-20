@@ -285,12 +285,49 @@ async function main() {
   hideLoading()
   juice.loadBeds()
   let friendRace = null
+  let friendOpenTimer = 0
+  // Let the menu fade finish before friend-race setup. That work hitches the first frames of the fade.
+  const afterFade = (fn) => {
+    clearTimeout(friendOpenTimer)
+    friendOpenTimer = setTimeout(fn, 260)
+  }
+  const savedFriendName = () => {
+    try { return localStorage.getItem('bounce-club-name') || '' } catch { return '' }
+  }
+  const primeLobby = (paste) => {
+    game.hud.setLobby({ asking: true, pasting: paste, name: savedFriendName(), host: !paste })
+  }
   const openFriendRace = () => {
-    if (friendRace) friendRace.openLobby()
-    else friendRace = createFriendRace({ race, car, rivals, flow, props })
+    if (friendRace) {
+      primeLobby(false)
+      afterFade(() => {
+        if (game.hud.lobbyOpen()) friendRace.openCreate()
+      })
+      return
+    }
+    primeLobby(false)
+    afterFade(() => {
+      if (!game.hud.lobbyOpen()) return
+      if (!friendRace) friendRace = createFriendRace({ race, car, rivals, flow, props })
+    })
+  }
+  const joinFriendRace = () => {
+    if (friendRace) {
+      if (!friendRace.named) primeLobby(true)
+      afterFade(() => {
+        if (game.hud.lobbyOpen()) friendRace.beginJoin()
+      })
+      return
+    }
+    primeLobby(true)
+    afterFade(() => {
+      if (!game.hud.lobbyOpen()) return
+      if (!friendRace) friendRace = createFriendRace({ race, car, rivals, flow, props, paste: true })
+    })
   }
   game.hud.onFriend(openFriendRace)
-  if (friendRaceWanted()) openFriendRace()
+  game.hud.onJoin(joinFriendRace)
+  if (friendRaceWanted()) friendRace = createFriendRace({ race, car, rivals, flow, props })
   requestAnimationFrame(frame)
 }
 

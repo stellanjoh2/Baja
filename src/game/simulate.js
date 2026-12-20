@@ -2,7 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { advanceProgress, driveRacer, freePose, observe } from '../ai.js'
 import { crossedGate, onGate, tick } from '../race.js'
-import { GATES, gridPose, isOffLimits, pointAtT, TRACK_HALF, TRACK_LENGTH } from '../track.js'
+import { GATES, gridPose, isOffLimits, nearestOnTrack, pointAtS, pointAtT, TRACK_LENGTH } from '../track.js'
 import { AIR, airControl, applyDrag, placeBody, stepNitro } from '../vehicle.js'
 import { clamp } from '../track/math.js'
 import { readInput } from './input.js'
@@ -11,6 +11,47 @@ import { game } from './state.js'
 // The truck is stuck after this long on the pedals without getting this many meters away.
 const STUCK_SECONDS = 4
 const STUCK_RADIUS = 3
+
+// How far the nearest road point may jump in one step and still count as this stretch.
+// Bigger jumps are the lap folding back on itself, or a cut across the infield.
+const ROAD_S_STEP = 20
+// A missed checkpoint only pulls the truck back if it has just slipped past.
+const GATE_PULLBACK = 40
+// Still beside this stretch, including the shoulder and a wide hairpin.
+const STRETCH_DIST = 16
+
+function wrapS(s) {
+  return ((s % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH
+}
+
+function gapS(from, to) {
+  let d = wrapS(to - from)
+  if (d > TRACK_LENGTH / 2) d -= TRACK_LENGTH
+  return d
+}
+
+function crossedS(prev, now, mark) {
+  const span = wrapS(now - prev)
+  if (span < 1e-4 || span > ROAD_S_STEP) return false
+  const toMark = wrapS(mark - prev)
+  return toMark > 0 && toMark <= span
+}
+
+// Distance to this stretch of road, ignoring a hairpin's other leg.
+function stretchDist(x, z, roadS) {
+  let best = Infinity
+  for (let d = -8; d <= 16; d++) {
+    const p = pointAtS(roadS + d)
+    best = Math.min(best, Math.hypot(x - p.x, z - p.z))
+  }
+  return best
+}
+
+function finishGate(race, car, rivals, juice, gate) {
+  if (!gate.finished) return
+  car.finishPlace = 1 + rivals.finishedCount()
+  juice.startLine()
+}
 
 // Roof within about 26° of upright, and not still tumbling. Yaw rate does not count.
 function landingLevel(rotation, angvel) {
@@ -46,24 +87,37 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   const axleInAir = [false, false]
   const up = new THREE.Vector3()
   const tmpA = new THREE.Vector3()
+  // Last in-bounds spot, so shoulder progress can follow the truck's own motion.
+  let roadPrev = null
+  let lastIn = null
 
-  // Back on the road where the truck last had it, or just before a checkpoint it missed.
+  // Back on the road in the stretch the truck last had, a few meters behind.
   function resetCar(reason) {
     if (race.phase === 'countdown') {
       respawn(reason, gridPose(car.slot, car.startPoint?.s))
       return
     }
-    let s = car.roadS - 3
+    let s = car.roadS
+    // If tracking lagged on a hairpin, the last in-bounds spot still names this stretch.
+    if (lastIn) {
+      const hit = nearestOnTrack(lastIn.x, lastIn.z)
+      const ahead = gapS(car.roadS, hit.s)
+      if (ahead > -10 && ahead < 55) s = hit.s
+    }
+    s -= 3
     if (race.phase === 'racing') {
       const gateS = pointAtT(GATES[race.nextGate].t).s
-      const past = (car.roadS - gateS + TRACK_LENGTH) % TRACK_LENGTH
-      if (past < TRACK_LENGTH / 2) s = gateS - 6
+      const past = wrapS(s - gateS)
+      if (past < GATE_PULLBACK) s = gateS - 6
     }
     respawn(reason, freePose(rivals.list.map((r) => r.racer.me), s))
   }
 
   function respawn(reason, pose) {
     placeBody(body, vehicle, pose)
+    car.roadS = nearestOnTrack(pose.x, pose.z).s
+    roadPrev = null
+    lastIn = { x: pose.x, z: pose.z }
     car.hasLanded = false
     car.grounded = 0
     car.airTime = 0
@@ -115,7 +169,23 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     const aiPhase = race.phase === 'finished' ? 'racing' : race.phase
     observe(body, vehicle, playerView)
     playerView.progress = advanceProgress(playerProgress, playerView.s)
-    if (playerView.dist < TRACK_HALF) car.roadS = playerView.s
+    const prevRoadS = car.roadS
+    // Keep the last stretch while the truck is still in play, including the shoulder.
+    // Asphalt-only tracking froze as soon as a truck ran wide, so a later fall
+    // came back wherever it had last been on the racing surface.
+    if (!isOffLimits(playerView.x, playerView.y, playerView.z)) {
+      if (playerView.dist < 6) {
+        car.roadS = playerView.s
+      } else if (roadPrev && stretchDist(playerView.x, playerView.z, car.roadS) < STRETCH_DIST) {
+        // Off the asphalt, advance with the truck. Nearest-point tracking can
+        // stick on a hairpin entry, or jump to the other leg.
+        const along = pointAtS(car.roadS)
+        const step = (playerView.x - roadPrev.x) * along.fx + (playerView.z - roadPrev.z) * along.fz
+        car.roadS = wrapS(car.roadS + clamp(step, -3, 4))
+      }
+      roadPrev = { x: playerView.x, z: playerView.z }
+      lastIn = roadPrev
+    }
     rivals.beforeStep()
     rivals.drive(dt, aiPhase, playerView)
 
@@ -217,13 +287,13 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
         if (!crossedGate(before.x, before.z, pos.x, pos.z, GATES[i])) continue
         // HUD-free driving uses checkpoints without starting a timed race.
         if (race.phase === 'menu') race.lastGate = i
-        else {
-          const gate = onGate(race, i)
-          if (gate.finished) {
-            car.finishPlace = 1 + rivals.finishedCount()
-            juice.startLine()
-          }
-        }
+        else finishGate(race, car, rivals, juice, onGate(race, i))
+      }
+      // The painted line is only as wide as the asphalt. A truck that stays in
+      // bounds but runs wide still has to clear the checkpoint, or a later fall
+      // used to send it back there from anywhere in the next half lap.
+      if (race.phase === 'racing' && crossedS(prevRoadS, car.roadS, pointAtT(GATES[race.nextGate].t).s)) {
+        finishGate(race, car, rivals, juice, onGate(race, race.nextGate))
       }
     }
 

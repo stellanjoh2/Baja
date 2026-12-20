@@ -30,16 +30,23 @@ function racing(extra = {}) {
   hud.setMotion()
   hud.setSpeed(87)
   hud.setNitro(0.64, false)
-  hud.setBars([0.4, 0.55, 0.7, 0.3])
   hud.setMinimap(lap, 150, 90, 0.8, rivals)
 }
 
-// The chat is built once for the page, as in the game.
-let chatReady = false
-function previewChat() {
+// The lobby buttons and chat are wired once for the page, as in the game.
+let lobbyReady = false
+function wireLobby() {
+  if (lobbyReady) return
   const nothing = () => {}
-  if (!chatReady) hud.onLobby({ join: nothing, ready: nothing, leave: nothing, mic: nothing, link: '', maxName: 12, maxChat: 120, chat: (text) => hud.chatLine('Rosa', text, true) })
-  chatReady = true
+  hud.onLobby({
+    join: nothing, ready: nothing, leave: () => hud.setLobby(null), mic: nothing,
+    link: '', maxName: 12, maxChat: 120, chat: (text) => hud.chatLine('Rosa', text, true),
+  })
+  lobbyReady = true
+}
+
+function previewChat() {
+  wireLobby()
   hud.setOnline(true)
   hud.setMic('on')
   hud.chatLine('Maximilian', 'nice jump!', false)
@@ -48,6 +55,7 @@ function previewChat() {
 }
 
 function lobby(extra = {}) {
+  wireLobby()
   racing({ phase: 'menu' })
   hud.setMenuVisible(true)
   hud.setLobby({
@@ -107,9 +115,16 @@ const STATES = {
   },
   // The waiting screen of a race against a friend.
   'Lobby: name': () => lobby({ asking: true, name: '' }),
+  'Lobby: create': () => lobby({ asking: true, name: '', host: true }),
+  'Lobby: paste': () => lobby({ asking: true, pasting: true, name: 'Rosa' }),
+  'Lobby: paste name': () => lobby({ asking: true, pasting: true, name: '' }),
   'Lobby: waiting': () => lobby(),
   'Lobby: friend here': () => lobby({ friend: 'here', friendName: 'Maximilian', status: 'Maximilian is here', ping: 34 }),
   'Lobby: both ready': () => lobby({ friend: 'ready', ready: true, friendName: 'Maximilian', status: 'Maximilian is ready', ping: 34 }),
+  'Lobby: settings': () => {
+    lobby()
+    hud.openSettings()
+  },
   Chat: () => {
     racing()
     previewChat()
@@ -173,7 +188,10 @@ window.addEventListener('hashchange', () => {
 })
 window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyB' && !hud.settingsOpen()) bar.classList.toggle('is-hidden')
-  if (event.code === 'Escape') hud.closeSettings()
+  if (event.code === 'Escape') {
+    if (hud.settingsOpen()) hud.closeSettings()
+    else if (hud.lobbyOpen()) hud.closeLobby()
+  }
 })
 // For scripted recordings (scripts/record_ui_video.cjs): the HUD and the helpers above.
 globalThis.__preview = { hud, show, racing, lap, rivals }

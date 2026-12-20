@@ -8,7 +8,7 @@ import { game } from './state.js'
 import { settings } from '../settings.js'
 
 export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props }) {
-  const { model, truck, body, vehicle, nitro, velocity, forward, suspension } = car
+  const { model, truck, body, vehicle, nitro, velocity, forward } = car
   const { crowd, heli } = props
   const wheels = truck.wheels
   const hearDir = new THREE.Vector3()
@@ -39,7 +39,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     model.position.lerpVectors(prevPos, currPos, alpha)
     model.quaternion.slerpQuaternions(prevQuat, currQuat, alpha)
     velocity.lerpVectors(prevVel, currVel, alpha)
-    poseWheels(truck, vehicle, steerVisual, suspension)
+    poseWheels(truck, vehicle, steerVisual)
   }
 
   // Called before every physics step, so there is something to blend from.
@@ -103,7 +103,6 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     car.landingImpact = 0
     game.hud.setNitro(nitro.amount, nitro.active)
     game.hud.setSpeed(car.kmh)
-    game.hud.setBars(suspension)
   }
 
   return { rememberStep, update }

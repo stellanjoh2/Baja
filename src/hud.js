@@ -77,8 +77,10 @@ export function createHud(startNames = []) {
   add('span', 'tag-touch', tagline, 'Hold NITRO to boost.')
   const playBtn = add('button', 'btn btn-go', menu, 'RACE')
   playBtn.type = 'button'
-  const friendBtn = add('button', 'btn btn-alt', menu, 'RACE A FRIEND')
-  friendBtn.type = 'button'
+  const createBtn = add('button', 'btn btn-alt', menu, 'CREATE LOBBY')
+  createBtn.type = 'button'
+  const joinMenuBtn = add('button', 'btn btn-alt', menu, 'JOIN LOBBY')
+  joinMenuBtn.type = 'button'
   const autoBtn = add('button', 'btn btn-alt', menu, 'AUTO-RACE')
   autoBtn.type = 'button'
   const menuSettingsBtn = add('button', 'btn btn-alt', menu, 'SETTINGS')
@@ -173,13 +175,32 @@ export function createHud(startNames = []) {
   nameInput.type = 'text'
   nameInput.autocomplete = 'off'
   nameInput.spellcheck = false
+  const pasteLabel = add('label', 'name-label', nameForm, 'PASTE LINK')
+  pasteLabel.htmlFor = 'lobby-invite'
+  const pasteInput = add('input', 'name-input paste-input', nameForm)
+  pasteInput.id = 'lobby-invite'
+  pasteInput.type = 'text'
+  pasteInput.autocomplete = 'off'
+  pasteInput.spellcheck = false
+  pasteInput.placeholder = 'https://…/?race=…'
   // Letters typed here are not the game's keys (P opens the tuner, M the placer).
-  for (const kind of ['keydown', 'keyup']) nameInput.addEventListener(kind, (event) => event.stopPropagation())
+  // Esc still leaves, same as the LEAVE button.
+  for (const field of [nameInput, pasteInput]) {
+    for (const kind of ['keydown', 'keyup']) field.addEventListener(kind, (event) => {
+      event.stopPropagation()
+      if (kind === 'keydown' && event.code === 'Escape' && !event.repeat) closeLobby()
+    })
+  }
   const joinBtn = add('button', 'btn btn-go', nameForm, 'JOIN LOBBY')
   joinBtn.type = 'submit'
-  add('div', 'lobby-note', nameForm, 'Voice is optional. Press MIC in the lobby if you want it.')
-  const syncJoin = () => { joinBtn.disabled = !nameInput.value.trim() }
+  const lobbyNote = add('div', 'lobby-note', nameForm, 'Voice is optional. Press MIC in the lobby if you want it.')
+  const syncJoin = () => {
+    const needName = !nameInput.hidden
+    const needPaste = !pasteInput.hidden
+    joinBtn.disabled = (needName && !nameInput.value.trim()) || (needPaste && !pasteInput.value.trim())
+  }
   nameInput.addEventListener('input', syncJoin)
+  pasteInput.addEventListener('input', syncJoin)
   const seats = add('div', 'seats', lobbyCard)
   const [mySeat, friendSeat] = ['YOU', 'FRIEND'].map((name, i) => {
     const el = add('div', i ? 'seat is-friend' : 'seat', seats)
@@ -198,7 +219,10 @@ export function createHud(startNames = []) {
   lobbyMicBtn.type = 'button'
   const lobbyChatBtn = add('button', 'start-opt', talkRow, 'CHAT (T)')
   lobbyChatBtn.type = 'button'
-  const leaveBtn = add('button', 'btn btn-alt', lobbyCard, 'LEAVE')
+  const lobbyFoot = add('div', 'lobby-foot', lobbyCard)
+  const lobbySettingsBtn = add('button', 'btn btn-alt', lobbyFoot, 'SETTINGS')
+  lobbySettingsBtn.type = 'button'
+  const leaveBtn = add('button', 'btn btn-alt', lobbyFoot, 'LEAVE')
   leaveBtn.type = 'button'
   nameForm.hidden = true
   // On the pause card too, shown only online.
@@ -277,8 +301,7 @@ export function createHud(startNames = []) {
     }, 360)
   }
 
-  // Bottom of the screen: minimap left, speedometer and nitro right. The suspension gauges are a
-  // developer readout, shown beside the minimap in dev builds only.
+  // Bottom of the screen: minimap left, speedometer and nitro right.
   const dock = add('div', 'dock is-hidden', pane)
   const dockLeft = add('div', 'dock-left', dock)
   const gauges = add('div', 'gauges', dock)
@@ -290,15 +313,6 @@ export function createHud(startNames = []) {
   const nitroTrack = add('div', 'nitro-track', nitro)
   const nitroFill = add('div', 'nitro-fill', nitroTrack)
   add('span', 'nitro-label', nitro, 'NITRO')
-  const bars = add('div', 'bars', dockLeft)
-  bars.hidden = !import.meta.env.DEV
-  const fills = ['FL', 'FR', 'RL', 'RR'].map((name) => {
-    const col = add('div', 'bar-col', bars)
-    const bar = add('div', 'bar', col)
-    const fill = add('div', 'fill', bar)
-    add('span', 'bar-label', col, name)
-    return fill
-  })
 
   const map = add('canvas', 'minimap', dockLeft)
   const MAP = 168
@@ -358,12 +372,15 @@ export function createHud(startNames = []) {
   let resetFn = () => {}
   let restartFn = () => {}
   let friendFn = () => {}
+  let joinFn = () => {}
+  let leaveFn = () => {}
   let menuFn = () => {}
   let flashGen = 0
   let calloutGen = 0
   playBtn.addEventListener('click', () => playFn())
   // Not while a race is already on its way in under the wipe.
-  friendBtn.addEventListener('click', () => { if (!wiping) friendFn() })
+  createBtn.addEventListener('click', () => { if (!wiping) friendFn() })
+  joinMenuBtn.addEventListener('click', () => { if (!wiping) joinFn() })
   autoBtn.addEventListener('click', () => autoFn())
   againBtn.addEventListener('click', () => againFn())
   resumeBtn.addEventListener('click', () => resumeFn())
@@ -372,6 +389,7 @@ export function createHud(startNames = []) {
   menuBtn.addEventListener('click', () => menuFn())
   menuSettingsBtn.addEventListener('click', () => openSettings())
   pauseSettingsBtn.addEventListener('click', () => openSettings())
+  lobbySettingsBtn.addEventListener('click', () => openSettings())
 
   // Sounds for every control, in one place: hover over anything pressable, and a click by its kind.
   const PRESSABLE = '.btn, .start-opt, .settings-tab, .switch, .set-range'
@@ -394,7 +412,7 @@ export function createHud(startNames = []) {
 
   // ---------- Settings screen ----------
   // Built from SECTIONS in settings.js: a tab per section, a row per setting. Outside the HUD root, like
-  // the pause card, so it opens from the main menu and from pause alike.
+  // the pause card, so it opens from the main menu, from pause and from the friend-race lobby alike.
   const panel = add('div', 'settings', document.body)
   const panelCard = add('div', 'settings-card', panel)
   panelCard.setAttribute('role', 'dialog')
@@ -522,7 +540,9 @@ export function createHud(startNames = []) {
     syncPanel()
     layer(panel, true)
     pause.classList.add('has-settings')
+    lobby.classList.add('has-settings')
     menu.classList.add('has-settings')
+    menu.inert = true
     placeTabInk(false)
     tabBtns[tabIndex].focus({ preventScroll: true })
   }
@@ -531,7 +551,10 @@ export function createHud(startNames = []) {
     settingsOpen = false
     layer(panel, false, 220)
     pause.classList.remove('has-settings')
-    menu.classList.remove('has-settings')
+    lobby.classList.remove('has-settings')
+    // The lobby still covers the menu, so the menu stays hidden until the lobby itself leaves.
+    menu.classList.toggle('has-settings', lobbyShown)
+    menu.inert = lobbyShown
     reopenFocus?.focus?.({ preventScroll: true })
   }
   backBtn.addEventListener('click', closeSettings)
@@ -540,6 +563,20 @@ export function createHud(startNames = []) {
     if (!settingsOpen) return
     uiSound.back()
     closeSettings()
+  }
+  // Esc on the friend-race card leaves, same as LEAVE (input.js).
+  function closeLobby() {
+    if (!lobbyShown || settingsOpen) return
+    uiSound.back()
+    leaveFn()
+    // JOIN/CREATE can show the card a tick before friend-race wires LEAVE.
+    if (!lobbyShown) return
+    lobbyShown = false
+    layer(lobby, false, 200)
+    clearTimeout(lobby.blurTimer)
+    lobby.classList.remove('is-blur')
+    menu.classList.remove('has-settings')
+    menu.inert = false
   }
   resetTabBtn.addEventListener('click', () => resetSettings(SECTIONS[tabIndex].id))
   // A click on the dimmed backdrop, outside the card, closes it too.
@@ -684,6 +721,9 @@ export function createHud(startNames = []) {
     onFriend(fn) {
       friendFn = fn
     },
+    onJoin(fn) {
+      joinFn = fn
+    },
     onAuto(fn) {
       autoFn = fn
     },
@@ -723,6 +763,7 @@ export function createHud(startNames = []) {
     lobbyOpen() {
       return lobbyShown
     },
+    closeLobby,
     // The pause card and the chat as they are in a race against a friend, or back to the plain game's.
     setOnline(on) {
       chat.hidden = pauseMicBtn.hidden = !on
@@ -745,16 +786,19 @@ export function createHud(startNames = []) {
       nameInput.maxLength = maxName
       nameForm.addEventListener('submit', (event) => {
         event.preventDefault()
-        if (!nameInput.value.trim()) return
+        if (!nameInput.hidden && !nameInput.value.trim()) return
+        if (!pasteInput.hidden && !pasteInput.value.trim()) return
         nameInput.blur()
-        join(nameInput.value)
+        pasteInput.blur()
+        join({ name: nameInput.hidden ? '' : nameInput.value, link: pasteInput.hidden ? '' : pasteInput.value })
       })
       readyBtn.addEventListener('click', ready)
+      leaveFn = leave
       leaveBtn.addEventListener('click', leave)
       copyBtn.addEventListener('click', async () => {
         let done = true
         try {
-          await navigator.clipboard.writeText(link)
+          await navigator.clipboard.writeText(lobbyLink.textContent)
         } catch {
           // Not allowed: select it, so it can be copied by hand.
           done = false
@@ -773,7 +817,7 @@ export function createHud(startNames = []) {
       const ui = Number(document.documentElement.style.getPropertyValue('--ui')) || 1
       setStyle(tag, 'transform', `translate(${(x / ui).toFixed(1)}px, ${(y / ui).toFixed(1)}px) translate(-50%, -100%) scale(${size.toFixed(2)})`)
     },
-    // state: { asking, name } while the player types a name, then
+    // state: { asking, name, host, pasting, pasteError } while the player types a name or pastes a link, then
     // { link, status, ready, friend: 'waiting' | 'here' | 'ready', ping, name, friendName }. null hides it.
     setLobby(state) {
       const opening = !!state && !lobbyShown
@@ -781,19 +825,44 @@ export function createHud(startNames = []) {
         lobbyShown = !!state
         layer(lobby, lobbyShown, 200)
         menu.classList.toggle('has-settings', lobbyShown)
-        if (lobbyShown) touch.release()
+        menu.inert = lobbyShown
+        clearTimeout(lobby.blurTimer)
+        lobby.classList.remove('is-blur')
+        if (lobbyShown) {
+          touch.release()
+          lobby.blurTimer = setTimeout(() => lobby.classList.add('is-blur'), 250)
+        }
+        // A race can start, or the player can leave, while settings is open over the lobby.
+        else if (settingsOpen) closeSettings()
       }
       if (!state) return
       const asking = !!state.asking
+      const pasting = !!state.pasting
+      const needName = asking && !(pasting && state.name)
       if (nameForm.hidden === asking) {
         nameForm.hidden = !asking
-        if (asking) nameInput.value = state.name ?? ''
+        if (asking) {
+          nameInput.value = state.name ?? ''
+          pasteInput.value = ''
+        }
+      }
+      if (asking) {
+        nameLabel.hidden = nameInput.hidden = !needName
+        pasteLabel.hidden = pasteInput.hidden = !pasting
+        setText(lobbyNote, state.pasteError || 'Voice is optional. Press MIC in the lobby if you want it.')
+        setText(joinBtn, state.host ? 'CREATE LOBBY' : 'JOIN LOBBY')
         syncJoin()
       }
       seats.hidden = lobbyStatus.hidden = readyBtn.hidden = talkRow.hidden = asking
       if (asking) {
         lobbyLink.hidden = copyBtn.hidden = true
-        if (opening) nameInput.focus({ preventScroll: true })
+        if (opening) {
+          const field = pasting ? pasteInput : nameInput
+          // Focus after the fade has started, so the first frame of the menu leaving is not held up.
+          requestAnimationFrame(() => {
+            if (lobbyShown) field.focus({ preventScroll: true })
+          })
+        }
         return
       }
       const here = state.friend !== 'waiting'
@@ -877,14 +946,6 @@ export function createHud(startNames = []) {
     setSpeed(kmhNumber) {
       lastKmh = kmhNumber
       showSpeed()
-    },
-    setBars(travels) {
-      for (let i = 0; i < 4; i++) {
-        let t = +travels[i]
-        if (!(t > 0)) t = 0
-        else if (t > 1) t = 1
-        setStyle(fills[i], 'height', `${Math.round(t * 50) * 2}%`)
-      }
     },
     setNitro(amount, active) {
       // In steps of half a percent, about a pixel.

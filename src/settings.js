@@ -53,6 +53,8 @@ export const SECTIONS = [
         hint: 'Bumps, landings, nitro, gravel, start lights' },
       { key: 'worldVolume', label: 'World', type: 'slider', min: 0, max: 100, step: 5, unit: '%', default: 100, needs: 'sound',
         hint: 'Crowd, wind, helicopter, seagulls' },
+      { key: 'voiceVolume', label: 'Voice', type: 'slider', min: 0, max: 100, step: 5, unit: '%', default: 100, needs: 'sound',
+        hint: "Your friend's microphone in a race" },
       { key: 'uiSounds', label: 'Menu sounds', type: 'toggle', default: true, needs: 'sound' },
     ],
   },
