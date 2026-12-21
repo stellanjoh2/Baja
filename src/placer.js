@@ -3,6 +3,12 @@ import * as THREE from 'three/webgpu'
 // Same axis colors as Orby's transform gizmo.
 const AXIS_COLOR = { x: 0xff00c4, y: 0xc4ff00, z: 0x00c4ff }
 const CLICK_PX = 14
+// A handle grabs when the pointer is this close to it on screen, so thin arrows and rings are easy to hit.
+const HANDLE_PX = 24
+const ARROW_FROM = 0.1
+const ARROW_TO = 0.82
+const RING_RADIUS = 1.05
+const RING_STEPS = 48
 
 function wrapAngle(a) {
   return Math.atan2(Math.sin(a), Math.cos(a))
@@ -101,16 +107,35 @@ export function createPlacer(scene, camera, dom, onActive) {
     <div class="placer-name">Click a yacht, house, tent, bridge, or island</div>
     <div class="placer-pose"></div>
     <div class="placer-help">G grabs on the ground, shift lifts. R turns with the rings. T slides on an arrow.
+RESET TURN undoes rotation, RESET ALL puts it back.
 Right-drag looks. WASD flies, QE up and down.
 Copy the line and paste it back to save.</div>
+    <div class="placer-tools">
+      <button class="btn placer-reset-turn" type="button">RESET TURN</button>
+      <button class="btn placer-reset-all" type="button">RESET ALL</button>
+    </div>
     <button class="btn placer-copy" type="button">COPY</button>
   `
   const nameEl = root.querySelector('.placer-name')
   const poseEl = root.querySelector('.placer-pose')
   const copyBtn = root.querySelector('.placer-copy')
   const toolBtns = [...root.querySelectorAll('[data-tool]')]
+  const resetTurnBtn = root.querySelector('.placer-reset-turn')
+  const resetAllBtn = root.querySelector('.placer-reset-all')
+  // Each object's pose when it was first selected, so a messed-up turn or move can be undone.
+  const originals = new Map()
   let tool = 'grab'
   copyBtn.disabled = true
+  resetTurnBtn.disabled = true
+  resetAllBtn.disabled = true
+  resetTurnBtn.addEventListener('click', () => {
+    resetSelected(false)
+    resetTurnBtn.blur()
+  })
+  resetAllBtn.addEventListener('click', () => {
+    resetSelected(true)
+    resetAllBtn.blur()
+  })
   for (const btn of toolBtns) {
     btn.addEventListener('click', () => {
       setTool(btn.dataset.tool)
@@ -192,9 +217,12 @@ Copy the line and paste it back to save.</div>
       nameEl.textContent = 'Click a yacht, house, tent, bridge, or island'
       poseEl.textContent = ''
       copyBtn.disabled = true
+      resetTurnBtn.disabled = true
+      resetAllBtn.disabled = true
       gimbal.visible = false
       return
     }
+    remember(selected)
     const pose = readPose(selected)
     const deg = (rad) => `${(rad * 180 / Math.PI).toFixed(1)}°`
     const extra = [...touched].filter((obj) => obj !== selected).length
@@ -203,7 +231,45 @@ Copy the line and paste it back to save.</div>
     poseEl.textContent = `x ${pose.x.toFixed(2)}    y ${pose.y.toFixed(2)}    z ${pose.z.toFixed(2)}
 yaw ${pose.yaw.toFixed(3)}  ${deg(pose.yaw)}    pitch ${pose.pitch.toFixed(3)}  ${deg(pose.pitch)}    roll ${pose.roll.toFixed(3)}  ${deg(pose.roll)}${size}${extra ? `\ncopy also includes ${extra} other${extra === 1 ? '' : 's'}` : ''}`
     copyBtn.disabled = false
+    resetTurnBtn.disabled = false
+    resetAllBtn.disabled = false
     poseGimbal()
+  }
+
+  function remember(obj) {
+    if (originals.has(obj)) return
+    originals.set(obj, {
+      position: obj.position.clone(),
+      quaternion: obj.quaternion.clone(),
+      scale: obj.scale.clone(),
+    })
+  }
+
+  // Turn only: undo the rotation but keep the object's center where it is now.
+  // All: put it back exactly where it started and drop it from the copy list.
+  function resetSelected(all) {
+    if (!selected || dragging) return
+    const start = originals.get(selected)
+    if (!start) return
+    if (all) {
+      selected.position.copy(start.position)
+      selected.quaternion.copy(start.quaternion)
+      selected.scale.copy(start.scale)
+      touched.delete(selected)
+      showPose()
+      return
+    }
+    selected.updateMatrixWorld(true)
+    bounds.setFromObject(selected)
+    const before = bounds.isEmpty() ? null : bounds.getCenter(new THREE.Vector3())
+    selected.quaternion.copy(start.quaternion)
+    selected.updateMatrixWorld(true)
+    selected.getWorldPosition(worldPos)
+    if (before) {
+      bounds.setFromObject(selected)
+      if (!bounds.isEmpty()) worldPos.add(before).sub(bounds.getCenter(next))
+    }
+    writeWorld(selected, worldPos)
   }
 
   function writeWorld(obj, world) {
@@ -274,19 +340,68 @@ yaw ${pose.yaw.toFixed(3)}  ${deg(pose.yaw)}    pitch ${pose.pitch.toFixed(3)}  
     return out.applyQuaternion(gimbal.quaternion).normalize()
   }
 
+  const screenA = new THREE.Vector3()
+  const screenB = new THREE.Vector3()
+
+  function toScreen(v, rect) {
+    v.project(camera)
+    const front = v.z > -1 && v.z < 1
+    v.set((v.x + 1) * 0.5 * rect.width, (1 - v.y) * 0.5 * rect.height, front ? 1 : 0)
+    return v
+  }
+
+  function segmentPx(px, py, a, b) {
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const len = dx * dx + dy * dy
+    const t = len > 0 ? THREE.MathUtils.clamp(((px - a.x) * dx + (py - a.y) * dy) / len, 0, 1) : 0
+    return Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t))
+  }
+
+  function axisPoint(axis, along, out) {
+    return out.set(axis === 'x' ? along : 0, axis === 'y' ? along : 0, axis === 'z' ? along : 0)
+  }
+
+  function ringPoint(axis, angle, out) {
+    const c = Math.cos(angle) * RING_RADIUS
+    const n = Math.sin(angle) * RING_RADIUS
+    if (axis === 'x') return out.set(0, c, n)
+    if (axis === 'y') return out.set(c, 0, n)
+    return out.set(c, n, 0)
+  }
+
+  // Picks the handle nearest the pointer on screen, and only handles of the current tool.
+  // Hidden meshes still take raycasts, which is how hidden rings used to start a turn in MOVE.
   function pickHandle(event) {
-    if (!gimbal.visible) return null
-    setPointer(event)
-    raycaster.setFromCamera(pointer, camera)
-    const hits = raycaster.intersectObject(gimbal, true)
-    for (const entry of hits) {
-      let node = entry.object
-      while (node && node !== gimbal) {
-        if (node.userData.handle) return { handle: node.userData.handle, point: entry.point }
-        node = node.parent
+    if (!gimbal.visible || tool === 'grab') return null
+    const rect = dom.getBoundingClientRect()
+    const px = event.clientX - rect.left
+    const py = event.clientY - rect.top
+    const mode = tool === 'move' ? 'translate' : 'rotate'
+    let best = null
+    let bestPx = HANDLE_PX
+    for (const axis of Object.keys(AXIS_COLOR)) {
+      if (mode === 'translate') {
+        toScreen(gimbal.localToWorld(axisPoint(axis, ARROW_FROM, screenA)), rect)
+        toScreen(gimbal.localToWorld(axisPoint(axis, ARROW_TO, screenB)), rect)
+        if (!screenA.z || !screenB.z) continue
+        // An arrow pointing at the camera is a dot and cannot be dragged along, so skip it.
+        if (Math.hypot(screenB.x - screenA.x, screenB.y - screenA.y) < 14) continue
+        const d = segmentPx(px, py, screenA, screenB)
+        if (d < bestPx) { bestPx = d; best = axis }
+        continue
+      }
+      toScreen(gimbal.localToWorld(ringPoint(axis, 0, screenA)), rect)
+      for (let i = 1; i <= RING_STEPS; i++) {
+        toScreen(gimbal.localToWorld(ringPoint(axis, (i / RING_STEPS) * Math.PI * 2, screenB)), rect)
+        if (screenA.z && screenB.z) {
+          const d = segmentPx(px, py, screenA, screenB)
+          if (d < bestPx) { bestPx = d; best = axis }
+        }
+        screenA.copy(screenB)
       }
     }
-    return null
+    return best ? { handle: { mode, axis: best } } : null
   }
 
   function pick(event) {
@@ -521,9 +636,9 @@ yaw ${pose.yaw.toFixed(3)}  ${deg(pose.yaw)}    pitch ${pose.pitch.toFixed(3)}  
 
 function gimbalArrow(axis, material) {
   const group = new THREE.Group()
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.55, 8), material)
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.55, 8), material)
   shaft.position.y = 0.34
-  const head = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.2, 10), material)
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 10), material)
   head.position.y = 0.7
   group.add(shaft, head)
   if (axis === 'x') group.rotation.z = -Math.PI / 2
@@ -538,7 +653,7 @@ function gimbalArrow(axis, material) {
 }
 
 function gimbalRing(axis, material) {
-  const mesh = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.06, 8, 48), material)
+  const mesh = new THREE.Mesh(new THREE.TorusGeometry(RING_RADIUS, 0.06, 8, 48), material)
   if (axis === 'x') mesh.rotation.y = Math.PI / 2
   if (axis === 'y') mesh.rotation.x = Math.PI / 2
   mesh.userData.handle = { mode: 'rotate', axis }

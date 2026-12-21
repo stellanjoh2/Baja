@@ -53,6 +53,8 @@ export const LOOK = {
   carBrightness: 0.77,
   palmBrightness: 0.45,
   foliageHue: -7,
+  grassBrightness: 1,
+  grassHue: 0,
   foliageGloss: 0.2,
   foliageMetallic: 0.27,
   wind: 0.25,

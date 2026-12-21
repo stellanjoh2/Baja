@@ -35,7 +35,8 @@ AO_DISTANCE = 0.4
 # Raises the occlusion to this power: higher is darker and carries the soft end farther out.
 AO_POWER = 3
 # How much of the lightmap goes into the color: 0 is flat paint, 1 the full bake.
-BLEND_STRENGTH = 0.85
+# Halved from 0.85 on 2026-12-21: the user found the occlusion too dark on the paint.
+BLEND_STRENGTH = 0.425
 # Source material -> palette name.
 PAINTS = {'White': 'CREAM', 'material': 'RED', 'Green_Gras': 'GREEN', 'Black': 'CHARCOAL', 'ND-SOB': 'BLUE_DEEP'}
 

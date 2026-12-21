@@ -243,8 +243,16 @@
 .lobby .pause-card { width: 460px; }
 .lobby .pause-title { font-size: 46px; }
 .lobby [hidden] { display: none !important; }
-.lobby-foot { display: flex; flex-direction: column; gap: 12px; }
-.lobby-foot .btn + .btn { margin-top: 2px; }
+/* SETTINGS sits off the card, top right, while the lobby is open. .pause .btn is position: relative, so this
+   rule is more specific. It fades with the card when settings opens, and stays hidden until settings has left. */
+.pause.lobby .btn.lobby-settings {
+  position: absolute;
+  top: var(--edge-y);
+  right: var(--edge-x);
+  transition: transform 0.08s ease-out, box-shadow 0.08s ease-out, filter 0.12s, opacity 0.25s;
+}
+.lobby.has-settings .lobby-settings,
+.lobby.settings-hiding .lobby-settings { opacity: 0; pointer-events: none; }
 .name-form { display: flex; flex-direction: column; gap: 12px; }
 .name-label { font-size: 15px; letter-spacing: 0.1em; color: var(--cream); text-align: center; }
 .name-input {
@@ -732,12 +740,13 @@
   .pause-card { gap: 8px; padding: 14px 18px; }
   .pause-card .btn { padding: 10px 18px 9px; font-size: 15px; }
   .pause-title { font-size: 34px; }
-  .lobby .pause-card { gap: 6px; padding: 10px 16px 10px; }
+  /* 3- and 4-driver cards are taller now that LEAVE is its own row: tighter gaps and a little more
+     room so the button and its shadow stay inside the card. */
+  .lobby .pause-card { gap: 4px; padding: 8px 16px 12px; max-height: calc(100vh - 16px); }
   .lobby .pause-title { font-size: 26px; }
   .lobby .accent { display: none; }
-  .lobby-foot { flex-direction: row; gap: 8px; }
-  .lobby-foot .btn { flex: 1; padding-left: 12px; padding-right: 12px; }
-  .lobby-foot .btn + .btn { margin-top: 0; }
+  /* Match the card's smaller buttons so SETTINGS stays tappable and clear of the card. */
+  .pause.lobby .btn.lobby-settings { padding: 10px 18px 9px; font-size: 15px; }
   .chat { left: 16px; bottom: 150px; width: 250px; font-size: 13px; }
   html.is-touch .chat { bottom: auto; top: 190px; }
   .seats { flex-direction: row; gap: 6px; }
@@ -850,8 +859,10 @@
 .pause.lobby.on.is-blur { backdrop-filter: blur(5px); }
 .pause.on .pause-card { animation: card-pop 0.45s var(--ease-back) backwards; transition: transform 0.35s var(--ease-out), opacity 0.25s; }
 .pause.on .pause-card > * { animation: rise-up 0.4s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 35ms + 80ms); }
+.pause.lobby.on .lobby-settings { animation: card-pop 0.45s var(--ease-back) backwards; }
 .pause.on.is-leaving { animation: fade-out 0.2s ease-in both; }
 .pause.on.is-leaving .pause-card { animation: card-drop 0.2s var(--ease-in) both; }
+.pause.lobby.on.is-leaving .lobby-settings { animation: card-drop 0.2s var(--ease-in) both; }
 
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes fade-out { to { opacity: 0; } }

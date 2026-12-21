@@ -187,6 +187,8 @@ export function createLook(renderer, scene, camera, settings) {
     setNitro(amount) {
       u.nitro.value = amount
     },
+    // The scene's own pass, for building its shaders at load (game/warmup.js).
+    scenePass,
     // Dev profiling only.
     pipeline,
     want,

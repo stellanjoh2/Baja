@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
 import { nearStartArch, terrainHeight } from './track.js'
+import { outputFor } from './slowmoAudio.js'
 
 const MODEL_URL = '/models/low_poly_drone.glb'
 // Longest axis after the file's own node scale. Much smaller than the 20 m helicopter.
@@ -67,6 +68,162 @@ const ROTOR_DISC_URL = '/textures/vfx/Spinning%20Helicopter%20Rotor%20Disc.png'
 // tip to tip like the polygon blades did. Blades sit between y -27 and 65 there.
 const ROTOR_DISC_SPAN = 2 * 1041
 const ROTOR_DISC_Y = 20
+
+// Procedural whizz, modelled on a recorded quadcopter pass: four motors near the same pitch
+// that beat against each other (the fast wobble), their 2nd and 3rd harmonics as loud as the
+// fundamental, and a hiss band from the props around 4 kHz. Only heard when it is right by the
+// camera: full inside NEAR, gone past HEAR, both in metres.
+const WHIZZ_NEAR = 5.25
+const WHIZZ_HEAR = 19.5
+const WHIZZ_LEVEL = 0.48
+// Motor fundamental at hover, Hz. The reference sits near 320; this is a little higher and thinner.
+const WHIZZ_PITCH = 380
+// Detuned motors, as ratios of the fundamental. Their beats land around 8 to 50 Hz.
+const WHIZZ_MOTORS = [1, 1.022, 1.046, 1.13]
+// Harmonic amplitudes of one motor, fundamental first.
+const WHIZZ_HARMONICS = [1, 0.85, 1, 0.45, 0.32, 0.22, 0.14, 0.09]
+const WHIZZ_HISS = 0.55
+const WHIZZ_HISS_HZ = 4200
+// Doppler, exaggerated so a swoop past the lens bends the pitch you can hear.
+const WHIZZ_DOPPLER = 2.5
+const SOUND_SPEED = 343
+// Suspend the audio clock after this long silent, so it costs nothing while the drone is away.
+const WHIZZ_IDLE = 2
+
+function createDroneAudio() {
+  let ctx = null
+  let failed = false
+  let nodes = null
+  let quietFor = 0
+  let lastLX = 0
+  let lastLY = 0
+  let lastLZ = 0
+  let haveListener = false
+  // Camera velocity, smoothed, for the Doppler shift.
+  let lvx = 0
+  let lvy = 0
+  let lvz = 0
+
+  function build() {
+    const real = new Float32Array(WHIZZ_HARMONICS.length + 1)
+    const imag = new Float32Array(WHIZZ_HARMONICS.length + 1)
+    WHIZZ_HARMONICS.forEach((a, i) => {
+      imag[i + 1] = a
+    })
+    const wave = ctx.createPeriodicWave(real, imag)
+    const tone = ctx.createBiquadFilter()
+    tone.type = 'lowpass'
+    tone.frequency.value = 3000
+    tone.Q.value = 0.7
+    const pan = ctx.createStereoPanner()
+    const level = ctx.createGain()
+    level.gain.value = 0
+    tone.connect(pan)
+    pan.connect(level)
+    level.connect(outputFor(ctx, 'world'))
+    const motors = WHIZZ_MOTORS.map((ratio) => {
+      const osc = ctx.createOscillator()
+      osc.setPeriodicWave(wave)
+      osc.frequency.value = WHIZZ_PITCH * ratio
+      const g = ctx.createGain()
+      g.gain.value = 1 / WHIZZ_MOTORS.length
+      osc.connect(g)
+      g.connect(tone)
+      osc.start()
+      return { osc, ratio }
+    })
+    const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+    const data = noise.getChannelData(0)
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+    const hiss = ctx.createBufferSource()
+    hiss.buffer = noise
+    hiss.loop = true
+    const band = ctx.createBiquadFilter()
+    band.type = 'bandpass'
+    band.frequency.value = WHIZZ_HISS_HZ
+    band.Q.value = 0.9
+    const hissGain = ctx.createGain()
+    hissGain.gain.value = WHIZZ_HISS
+    hiss.connect(band)
+    band.connect(hissGain)
+    hissGain.connect(tone)
+    hiss.start()
+    return { tone, pan, level, motors, band }
+  }
+
+  return {
+    resume() {
+      if (failed) return
+      const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext
+      if (!Ctor) {
+        failed = true
+        return
+      }
+      try {
+        if (!ctx) ctx = new Ctor()
+        if (!nodes) nodes = build()
+        if (ctx.state === 'suspended' && quietFor < WHIZZ_IDLE) ctx.resume().catch(() => {})
+      } catch (err) {
+        try {
+          ctx?.close()
+        } catch (closeErr) {}
+        ctx = null
+        nodes = null
+        failed = true
+      }
+    },
+    // dt in real seconds. silent: muted, paused, hidden or riding on the drone itself.
+    update(dt, x, y, z, vx, vy, vz, load, l, silent) {
+      if (!nodes || !ctx || !(dt > 0)) return
+      // The listener's own velocity, from its movement. A jump means a camera cut: start over.
+      const jx = l.x - lastLX
+      const jy = l.y - lastLY
+      const jz = l.z - lastLZ
+      lastLX = l.x
+      lastLY = l.y
+      lastLZ = l.z
+      if (!haveListener || jx * jx + jy * jy + jz * jz > 400) {
+        haveListener = true
+        lvx = lvy = lvz = 0
+      } else {
+        const k = expK(0.08, dt)
+        lvx += (jx / dt - lvx) * k
+        lvy += (jy / dt - lvy) * k
+        lvz += (jz / dt - lvz) * k
+      }
+      const dx = x - l.x
+      const dy = y - l.y
+      const dz = z - l.z
+      const d = Math.hypot(dx, dy, dz) || 1e-3
+      const near = silent ? 0 : smooth01((WHIZZ_HEAR - d) / (WHIZZ_HEAR - WHIZZ_NEAR))
+      if (near <= 0) {
+        quietFor += dt
+        if (quietFor < WHIZZ_IDLE) {
+          try {
+            nodes.level.gain.setTargetAtTime(0, ctx.currentTime, 0.06)
+          } catch (err) {}
+        } else if (ctx.state === 'running') ctx.suspend().catch(() => {})
+        return
+      }
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {})
+      quietFor = 0
+      // Closing speed along the line between them, positive when it comes at the camera.
+      const closing = -((vx - lvx) * dx + (vy - lvy) * dy + (vz - lvz) * dz) / d
+      const doppler = clamp(SOUND_SPEED / (SOUND_SPEED - clamp(closing * WHIZZ_DOPPLER, -120, 120)), 0.72, 1.45)
+      const pitch = WHIZZ_PITCH * clamp(0.9 + 0.1 * load, 0.86, 1.08) * doppler
+      const side = clamp((dx * l.rx + dz * l.rz) / d, -1, 1)
+      const now = ctx.currentTime
+      try {
+        for (const m of nodes.motors) m.osc.frequency.setTargetAtTime(pitch * m.ratio, now, 0.04)
+        nodes.band.frequency.setTargetAtTime(WHIZZ_HISS_HZ * doppler, now, 0.04)
+        // Duller at the edge of hearing, bright and thin when it is right by the lens.
+        nodes.tone.frequency.setTargetAtTime(2400 + near * near * 13000, now, 0.05)
+        nodes.pan.pan.setTargetAtTime(side * 0.85, now, 0.05)
+        nodes.level.gain.setTargetAtTime(WHIZZ_LEVEL * near * near * clamp(0.85 + 0.15 * load, 0.8, 1.15), now, 0.04)
+      } catch (err) {}
+    },
+  }
+}
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
@@ -151,6 +308,7 @@ export async function createDrone(scene) {
     return pivot
   })
 
+  const audio = createDroneAudio()
   let phase = 'wait'
   let phaseT = 0
   let phaseDur = FIRST_WAIT
@@ -292,8 +450,14 @@ export async function createDrone(scene) {
     return false
   }
 
+  // The camera's position and right vector, for the whizz.
+  const listen = { x: 0, y: 0, z: 0, rx: 1, rz: 0 }
+
   return {
     root,
+    resume() {
+      audio.resume()
+    },
     reset() {
       phase = 'wait'
       phaseT = 0
@@ -306,9 +470,17 @@ export async function createDrone(scene) {
     },
     update(dt, sample) {
       const live = !!sample.live && Number.isFinite(sample.carX)
+      if (sample.listen) {
+        listen.x = sample.listen.x
+        listen.y = sample.listen.y
+        listen.z = sample.listen.z
+        listen.rx = sample.listen.rx
+        listen.rz = sample.listen.rz
+      }
       if (!live) {
         wasLive = false
         root.visible = false
+        audio.update(dt, px, py, pz, 0, 0, 0, 1, listen, true)
         return
       }
       if (!wasLive) {
@@ -450,6 +622,7 @@ export async function createDrone(scene) {
       }
       root.position.set(px, py, pz)
       orient(ax, ay + G, az)
+      audio.update(dt, px, py, pz, pvx, pvy, pvz, load, listen, !!(sample.paused || sample.silent))
     },
   }
 }

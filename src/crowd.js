@@ -124,7 +124,7 @@ const SPOTS = [
   { t: 0.94, side: -1, count: 55, spread: 28, depth: 7 },
   // Center chicane, appended so the spots above keep their draws. The outside of
   // the big hairpin over the mesa (CP2) and the outside of the bottom hairpin,
-  // behind the water barriers (outer face 6.43 m), like the start. The lake side
+  // behind the water barriers (outer face ~6.6 m), like the start. The lake side
   // of the run south is left to the farm fence.
   { t: 0.3968, side: -1, count: 85, spread: 44, depth: 9, lip: HAIRPIN_LIP },
   { t: 0.3628, side: 1, count: 45, spread: 24, depth: 7, lip: HAIRPIN_LIP },

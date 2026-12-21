@@ -94,6 +94,10 @@ const ENV = [
     ['foliageMetallic', 'Metallic', 0, 1, 0.01],
     ['wind', 'Wind sway', 0, 3, 0.05],
   ]],
+  ['Grass', [
+    ['grassBrightness', 'Brightness', 0.25, 2.5, 0.01],
+    ['grassHue', 'Hue', -180, 180, 1],
+  ]],
   ['Wood', [
     ['woodBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
     ['woodSaturation', 'Saturation', 0, 2.5, 0.01],

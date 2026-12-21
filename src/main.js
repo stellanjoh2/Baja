@@ -35,6 +35,7 @@ import { createSimulation } from './game/simulate.js'
 import { createSky } from './game/sky.js'
 import { createTrucks } from './game/trucks.js'
 import { createTruckVisuals } from './game/truckVisuals.js'
+import { warmPipelines } from './game/warmup.js'
 
 async function main() {
   preloadAssets(showProgress)
@@ -280,7 +281,7 @@ async function main() {
   rivals.reset()
   // Build every pipeline behind the overlay so the first frames don't stall on shader compiles.
   showLoading('Compiling shaders')
-  await renderer.compileAsync(scene, camera)
+  await warmPipelines({ renderer, scene, grade })
   releasePreload()
   hideLoading()
   juice.loadBeds()

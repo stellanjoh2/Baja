@@ -29,6 +29,24 @@ const REV_URLS = [1, 2, 3, 4, 5].map((i) => `/sounds/engine-rev-${i}.opus`)
 const REV_LEVEL = 2.6
 const ENGINE_NEAR = 22
 const ENGINE_HEAR = 155
+// Slope as heading.y (sine of the truck's pitch): 0.25, about 14 degrees, counts as a full hill.
+const ENGINE_GRADE = 4
+// The loudest the loop got before slope load existed. Hills never push it past this (music-mix headroom).
+const ENGINE_MAX_LEVEL = 2.2 + 4.05 + 0.9
+// Pretend gearbox for the note. Each gear runs from its start speed (m/s) to the next one's; the revs
+// climb from `base` by `span` across it and fall back at the shift. Top speed is about 34 m/s, nitro more.
+const GEARS = [
+  { from: 0, base: 0, span: 0.44 },
+  { from: 8, base: 0.14, span: 0.36 },
+  { from: 15, base: 0.24, span: 0.3 },
+  { from: 23, base: 0.32, span: 0.24 },
+  { from: 31, base: 0.38, span: 0.2, to: 42 },
+]
+// Speed under a gear's start (m/s) before it drops a gear, so it never hunts at a shift point.
+const GEAR_HOLD = 1.6
+// The note dips and goes quiet for a moment while the clutch is out.
+const SHIFT_TIME = 0.11
+const SHIFT_LEVEL = 0.5
 // A rival beside you, relative to the cockpit loop.
 const RIVAL_ENGINE = 0.62
 // Peaks near full scale. Full dirt pace stays under the engine.
@@ -1178,24 +1196,81 @@ export function createJuice(scene) {
     if (!voice.gain) return
     const step = clamp(dt || 0, 0, 0.05)
     const gas = car.paused ? 0 : clamp(car.throttle ?? 0, 0, 1)
-    if (voice.load == null) voice.load = gas
+    if (voice.load == null) {
+      voice.load = gas
+      voice.lastGas = gas
+      voice.kick = 0
+      voice.grade = 0
+      voice.spin = 0
+      voice.free = 0
+      voice.gear = 0
+      voice.shiftUntil = 0
+    }
     // The pedal opens the note. Road speed keeps lifting it, so a fast cruise sits above idle.
     const rising = gas > voice.load
     const tau = rising ? 0.09 : 0.28
     voice.load += (gas - voice.load) * (1 - Math.exp(-step / tau))
     const load = voice.load
     const drive = clamp(Math.abs(car.speed) / 40, 0, 1)
+    // A stab of the pedal flares the revs past where they settle; a lift dips them for a moment.
+    voice.kick = clamp(voice.kick * Math.exp(-step / 0.22) + (gas - voice.lastGas), -0.6, 1)
+    voice.lastGas = gas
+    // Hill under the wheels, in the direction of travel. Held in the air.
+    if (!car.airborne) {
+      const pitch = (car.grade ?? 0) * (car.speed < -1 ? -1 : 1)
+      const grade = clamp(pitch * ENGINE_GRADE, -1, 1)
+      voice.grade += (grade - voice.grade) * (1 - Math.exp(-step / 0.35))
+    }
+    const up = Math.max(voice.grade, 0)
+    const down = Math.max(-voice.grade, 0)
+    // Wheelspin and free wheels in the air let the engine run up.
+    const spin = car.airborne ? 0 : clamp(car.spin ?? 0, 0, 1)
+    voice.spin += (spin - voice.spin) * (1 - Math.exp(-step / (spin > voice.spin ? 0.08 : 0.25)))
+    const free = car.airborne ? gas : 0
+    voice.free += (free - voice.free) * (1 - Math.exp(-step / (free > voice.free ? 0.12 : 0.3)))
+    const coast = (1 - load) * drive
+    // Gears change on the ground only; the wheels decide the speed in the air.
+    const pace = Math.abs(car.speed)
+    if (!car.airborne && !car.paused) {
+      const next = GEARS[voice.gear + 1]
+      if (next && pace > next.from) {
+        voice.gear++
+        if (load > 0.3) voice.shiftUntil = now + SHIFT_TIME
+      } else if (voice.gear > 0 && pace < GEARS[voice.gear].from - GEAR_HOLD) {
+        voice.gear--
+      }
+    }
+    if (car.paused) voice.gear = 0
+    const gear = GEARS[voice.gear]
+    const gearEnd = GEARS[voice.gear + 1]?.from ?? gear.to
+    const inGear = clamp((pace - gear.from) / (gearEnd - gear.from), 0, 1)
+    const shifting = now < voice.shiftUntil
+    const revs = gear.base + inGear * gear.span - (shifting ? 0.06 : 0)
+    // Never a flat tone: a lumpy idle, and a slow lug when it pulls uphill.
+    const t = now + voice.phase * 7
+    const idle = (1 - load) * (1 - drive)
+    const wobble = (Math.sin(t * 10.7) * 0.6 + Math.sin(t * 19.5 + 1) * 0.4) * (0.008 + idle * 0.022)
+      + Math.sin(t * 33.3) * 0.014 * load * up
     const gasBoost = !muted && !car.paused && car.gainScale > 0.04 && car.nitro > 0.45 && car.throttle > 0.25
-    const rate = clamp((0.76 + load * 0.34 + drive * 0.52) * voice.detune, 0.72, 1.68)
-    const cutoff = 680 + load * 4600 + drive * 1800
-    let level = (2.2 + load * 4.05 + drive * 0.9) * car.gainScale
-    if (car.airborne) level *= 0.75
+    const rate = clamp((0.76 + load * 0.34 + revs
+      - load * up * 0.08 * (1 - voice.free)
+      + load * down * 0.08
+      + coast * down * 0.06
+      + voice.spin * load * 0.2
+      + voice.free * 0.26
+      + voice.kick * (voice.kick > 0 ? 0.14 : 0.07)
+      + wobble) * voice.detune, 0.7, 1.9)
+    const cutoff = 680 + load * 4600 + drive * 1800 + load * up * 1400 + (voice.spin + voice.free) * 900 - coast * 700
+    let level = (2.2 + load * 4.05 + drive * 0.9 + load * up * 1.2 - coast * 0.5 * (1 + down)) * car.gainScale
+    level = Math.min(level, ENGINE_MAX_LEVEL * car.gainScale)
+    if (car.airborne) level *= 0.75 + voice.free * 0.1
+    if (shifting) level *= SHIFT_LEVEL
     if (gasBoost) level *= 0.32
     if (voice === playerEngine && now < landDuck.until) level *= landDuck.level
     if (muted) level = 0
-    voice.source?.playbackRate.setTargetAtTime(rate, now, 0.04)
+    voice.source?.playbackRate.setTargetAtTime(rate, now, shifting ? 0.025 : 0.04)
     voice.filter?.frequency.setTargetAtTime(cutoff, now, rising ? 0.06 : 0.16)
-    voice.gain.gain.setTargetAtTime(level, now, rising ? 0.05 : 0.14)
+    voice.gain.gain.setTargetAtTime(level, now, now < voice.shiftUntil + 0.15 ? 0.03 : rising ? 0.05 : 0.14)
     voice.pan?.pan.setTargetAtTime(car.pan || 0, now, 0.08)
     if (gasBoost) {
       if (!voice.rev || now >= voice.rev.endAt - 0.1) {
@@ -1283,8 +1358,12 @@ export function createJuice(scene) {
       const fz = sample.spatial ? (sample.listen?.fz ?? 1) : (sample.heading?.z ?? 1)
       const self = sample.spatial ? enginePlace(px, pz, ox, oz, fx, fz) : { hear: 1, pan: 0 }
       playerHear = self.hear
+      let spin = 0
+      for (const w of sample.wheels || []) if (w.grounded) spin = Math.max(spin, w.slip || 0)
       updateEngine(playerEngine, {
         speed: sample.speed,
+        grade: sample.heading?.y ?? 0,
+        spin: clamp((spin - 1.5) / 6, 0, 1),
         throttle: sample.throttle,
         nitro: boost,
         airborne: sample.airborne,
@@ -1308,6 +1387,7 @@ export function createJuice(scene) {
         const along = r ? r.heading.x * r.velocity.x + r.heading.z * r.velocity.z : 0
         updateEngine(rivalEngines[i], {
           speed: sample.paused || !r ? 0 : along,
+          grade: r ? r.heading.y : 0,
           throttle: sample.paused || !r ? 0 : (r.racer?.input?.throttle ?? 0),
           nitro: sample.paused || !r ? 0 : (r.nitroVisual ?? 0),
           airborne: r ? r.grounded === 0 : false,

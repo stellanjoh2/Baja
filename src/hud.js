@@ -163,6 +163,9 @@ export function createHud(startNames = []) {
 
   // The waiting screen of a race against a friend (net/friendRace.js). A card like the pause card, over the menu.
   const lobby = add('div', 'pause lobby', document.body)
+  // SETTINGS is not a lobby control: it floats at the top right, outside the card, while the lobby is open.
+  const lobbySettingsBtn = add('button', 'btn btn-alt lobby-settings', lobby, 'SETTINGS')
+  lobbySettingsBtn.type = 'button'
   const lobbyCard = add('div', 'pause-card', lobby)
   add('div', 'pause-title', lobbyCard, 'FRIEND RACE')
   add('div', 'accent', lobbyCard)
@@ -238,10 +241,7 @@ export function createHud(startNames = []) {
   lobbyMicBtn.type = 'button'
   const lobbyChatBtn = add('button', 'start-opt', talkRow, 'CHAT (T)')
   lobbyChatBtn.type = 'button'
-  const lobbyFoot = add('div', 'lobby-foot', lobbyCard)
-  const lobbySettingsBtn = add('button', 'btn btn-alt', lobbyFoot, 'SETTINGS')
-  lobbySettingsBtn.type = 'button'
-  const leaveBtn = add('button', 'btn btn-alt', lobbyFoot, 'LEAVE')
+  const leaveBtn = add('button', 'btn btn-alt', lobbyCard, 'LEAVE')
   leaveBtn.type = 'button'
   nameForm.hidden = true
   // On the pause card too, shown only online.
@@ -563,6 +563,8 @@ export function createHud(startNames = []) {
     layer(panel, true)
     pause.classList.add('has-settings')
     lobby.classList.add('has-settings')
+    lobby.classList.remove('settings-hiding')
+    clearTimeout(lobby.settingsHideTimer)
     menu.classList.add('has-settings')
     menu.inert = true
     placeTabInk(false)
@@ -574,6 +576,12 @@ export function createHud(startNames = []) {
     layer(panel, false, 220)
     pause.classList.remove('has-settings')
     lobby.classList.remove('has-settings')
+    // Keep the floating SETTINGS hidden until the settings layer has left: its backdrop is only 55% opaque.
+    if (lobbyShown && !calm()) {
+      lobby.classList.add('settings-hiding')
+      clearTimeout(lobby.settingsHideTimer)
+      lobby.settingsHideTimer = setTimeout(() => lobby.classList.remove('settings-hiding'), 220)
+    } else lobby.classList.remove('settings-hiding')
     // The lobby still covers the menu, so the menu stays hidden until the lobby itself leaves.
     menu.classList.toggle('has-settings', lobbyShown)
     menu.inert = lobbyShown

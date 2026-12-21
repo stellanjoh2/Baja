@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { materialColor, mix, vec3 } from 'three/tsl'
 import { loadTexture } from './loaders.js'
 
 // ambientCG Concrete047A (CC0) at 512 px: the mission church's slab, and tinted on the villas' walls.
@@ -16,18 +17,26 @@ function load(kind) {
   return map
 }
 
+// How much of the concrete stain shows on painted walls. 1 is the raw texture.
+const WALL_STAIN = 0.5
+
 // Bare concrete, or painted: `paint` is the color the wall has on average.
 export function concreteMaterial(name, { paint, roughness = 0.92 } = {}) {
   if (!textures) {
     textures = { map: load('color'), normalMap: load('normal') }
     textures.map.colorSpace = THREE.SRGBColorSpace
   }
-  const mat = new THREE.MeshStandardMaterial({ ...textures, roughness, metalness: 0 })
-  mat.name = name
-  if (paint !== undefined) {
-    const { r, g, b } = new THREE.Color(paint)
-    mat.color.setRGB(r / MEAN[0], g / MEAN[1], b / MEAN[2])
+  if (paint === undefined) {
+    const mat = new THREE.MeshStandardMaterial({ ...textures, roughness, metalness: 0 })
+    mat.name = name
+    return mat
   }
+  const mat = new THREE.MeshStandardNodeMaterial({ ...textures, roughness, metalness: 0 })
+  mat.name = name
+  const { r, g, b } = new THREE.Color(paint)
+  mat.color.setRGB(r / MEAN[0], g / MEAN[1], b / MEAN[2])
+  // Mix toward the flat paint so the dirt sits at WALL_STAIN. The average stays the paint.
+  mat.colorNode = mix(vec3(r, g, b), materialColor.rgb, WALL_STAIN)
   return mat
 }
 

@@ -14,6 +14,7 @@ import { createFishingBoats } from '../fishingBoat.js'
 import { createFlag } from '../flag.js'
 import { advanceWind, createFlora } from '../flora.js'
 import { createFoodTruck } from '../foodTruck.js'
+import { updateGrass } from '../grass.js'
 import { createHelicopter } from '../helicopter.js'
 import { createJetskis } from '../jetski.js'
 import { createSunLensFlare } from '../lensFlare.js'
@@ -32,6 +33,7 @@ import { createTvVan } from '../tvVan.js'
 import { addVillas } from '../villas.js'
 import { createVistas } from '../vistas.js'
 import { createYacht } from '../yacht.js'
+import { createCruiseShip } from '../cruiseShip.js'
 import { showLoading } from './loading.js'
 import { clamp } from '../track/math.js'
 import { game, REPLAY_CAMS } from './state.js'
@@ -68,6 +70,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   sky.made.vistas = createVistas(scene, skyAt)
   refreshLook()
   createYacht(scene)
+  createCruiseShip(scene)
   await createDocks(scene)
   const beachfront = await createBeachfront(scene)
   await createFishingBoats(scene)
@@ -81,6 +84,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     juice.resume()
     crowd.resume()
     heli.resume()
+    drone.resume()
     seagulls.resume()
   }
   window.addEventListener('pointerdown', armAudio)
@@ -91,6 +95,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     rings.update(simDt)
   }
 
+  const grassTrucks = []
   // The helicopter also needs to know what the opening shots are looking at.
   function updateAir(dt, simDt, { car, race, rivals, racers, shots }) {
     const { model, velocity, forward } = car
@@ -121,6 +126,13 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     })
     flag.update(simDt)
     advanceWind(simDt)
+    // The player and the three rivals nearest the camera bend the grass.
+    grassTrucks.length = 0
+    for (const r of rivals.list) grassTrucks.push(r.model.position)
+    grassTrucks.sort((a, b) => a.distanceToSquared(camera.position) - b.distanceToSquared(camera.position))
+    grassTrucks.splice(3)
+    grassTrucks.unshift(model.position)
+    updateGrass(camera, grassTrucks)
     water.advance(simDt)
     heli.update(game.paused ? dt : simDt, {
       paused: game.paused,
@@ -145,10 +157,22 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     })
   }
 
+  // Camera position and right vector, so the drone is only heard when it passes the lens.
+  const droneListen = { x: 0, y: 0, z: 0, rx: 1, rz: 0 }
   function updateDrone(dt, simDt, { car, race, counting }) {
     const { model, velocity, forward } = car
+    const m = camera.matrixWorld.elements
+    droneListen.x = camera.position.x
+    droneListen.y = camera.position.y
+    droneListen.z = camera.position.z
+    droneListen.rx = m[0]
+    droneListen.rz = m[2]
     drone.update(game.paused ? dt : simDt, {
       paused: game.paused,
+      // Riding on the drone itself, or hidden in photo mode.
+      silent: !settings.sound || (game.autoRace && REPLAY_CAMS[game.replayCam] === 'drone')
+        || (game.photo.on && !game.photo.show.aircraft),
+      listen: droneListen,
       live: (race.phase === 'racing' || race.phase === 'finished') && !counting,
       carX: model.position.x,
       carY: model.position.y,

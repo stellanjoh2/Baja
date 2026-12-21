@@ -45,18 +45,34 @@ import { MISSION_BOULDERS, MISSION_PEARS, MISSION_SAGUAROS, onMission, onMission
 import { nearFence } from './fences.js'
 import { nearYacht } from './yacht.js'
 import { barrierSpots } from './barriers.js'
-import { roadBarrierSpots } from './roadBarriers.js'
+import { createGrass } from './grass.js'
+import { roadBarrierSpots, ROAD_BARRIER_R } from './roadBarriers.js'
 
-// Quixel Megascans "Desert American Plant Cactus Medium" 14 and 11, low LOD. Scanned at real size, so scaled up to read from the cab.
-const CACTI = [
-  { url: '/models/cactus_saguaro.glb', count: 22, scale: [5, 7.5] },
-  { url: '/models/cactus_pear.glb', count: 16, scale: [2.35, 3.6] },
-]
+// Stylized cactus pack, split by scripts/cacti_blender.py: Cactus_01/02 prickly pears (1.56 and 1.32 m at source),
+// Cactus_03/04 barrels (0.33 and 0.49 m). The scatter keeps its two groups of spots, so no random draw moves:
+// pears on the first 22, barrels on the last 16, the two kinds of a group taking turns at draw time.
+const CACTI = {
+  url: '/models/cacti.glb',
+  groups: [
+    { count: 22, kinds: ['Cactus_01', 'Cactus_02'] },
+    { count: 16, kinds: ['Cactus_03', 'Cactus_04'] },
+  ],
+}
+const CACTUS_SCALE = { Cactus_01: [2.55, 3.75], Cactus_02: [2.4, 3.45], Cactus_03: [3.6, 5.1], Cactus_04: [2.7, 3.9] }
 // How far a cactus may lean when spacing footprints. The pose itself follows the ground face.
 const CACTUS_TILT = 0.16
 const CACTUS_STRETCH = 0.1
-// Diffuse multiplier: the scans read dark against the graded sand.
-const CACTUS_BRIGHTNESS = 1.2
+// Extra cacti on open sand, placed after everything else (see EXTRA_CACTI in the scatter), and the gap they keep
+// from anything already standing.
+const EXTRA_CACTI = 22
+const CACTUS_ROOM = 2
+// The roadside band is mostly lawn now, so the extras may stand farther out, and alone where a pair has no room.
+const EXTRA_CACTUS_DEPTH = 30
+const CACTUS_KINDS = ['Cactus_01', 'Cactus_03', 'Cactus_02', 'Cactus_04']
+// Grass cover above this under a cactus, or anywhere on a ring CACTUS_GRASS_RING meters around it, hides it.
+// The ring keeps a cactus from standing at the edge of a lawn, among the grass tufts.
+const CACTUS_GRASS = 0.15
+const CACTUS_GRASS_RING = 2.5
 // Palm_01–04 from TankU's vegetation pack, via scripts/palms_from_tanku_blender.py; 4.3–6.3 m tall at source.
 const PALMS = { url: '/models/palms.glb', scale: [1.61, 2.3] }
 // A few centimeters into the triangle, on top of the usual trunk bury. The coarser
@@ -88,6 +104,10 @@ const SAND_REACH = 12
 // Bushes, broad leaves and dry ground cover from the same pack, via scripts/plants_from_tanku_blender.py.
 // Authored about 0.2–3.4 m tall, drawn at 1.5–1.875 times that. Weights match TankU's vegetation catalog.
 const PLANTS = { url: '/models/plants.glb', count: 158, scale: [1.5, 1.875] }
+// Every low plant is drawn this much larger than it was placed, so its polygons read at their size. Applied when the
+// instance is drawn, so no random draw moves. Each one still keeps TRUCK_REACH clear of the road; garden beds are walled
+// and keep their size.
+const PLANT_GROW = 1.2
 const PLANT_WEIGHT = {
   Bush_01: 1.1, Bush_02: 1, Bush_03: 0.7, Bush_04: 0.85,
   Plant_01: 0.9, Plant_02: 0.9, Plant_03: 1, Plant_04: 0.55,
@@ -276,14 +296,28 @@ const ROCKLETS = { url: '/models/rocks_small.glb', clusters: 340, perCluster: [2
 const ROCKLET_LIFT = [0.8, 1.25]
 // Meters from the centerline.
 const ROCKLET_BAND = [7.2, 25]
+// Widest rocklet the trucks can reach. They have no collider, so a bigger one would be driven through.
+const ROCKLET_DRIVABLE_MAX = 0.8
 // Footprint width: from the smallest, up to the second value by the road and the third at the band's far side.
-const ROCKLET_WIDTH = [0.3, 0.825, 2.25]
-// The 1438-face slab and the 600-face block turn up less than the rest.
-const ROCKLET_WEIGHT = { Rock_03: 0.25, Rock_04: 0.5 }
+// About 1.6x the pack's first sizes at the small end and 1.15x at the far end, so pebbles read from the cab
+// without the big ones turning into boulders. Every rock's edge stays outside ROCKLET_BAND[0].
+const ROCKLET_WIDTH = [0.48, 1.1, 2.6]
+// Pick weights by object name; 1 when unlisted. After the decimation every rock is 36 to 159 faces
+// (the slab, Rock_03, is the most), so none is held back for cost any more.
+const ROCKLET_WEIGHT = {}
 // Mean linear albedo of the pack's color map, printed by the script.
 const ROCKLET_ALBEDO = [0.28, 0.256, 0.223]
-// Small rocks are mostly shadowed side, so they carry the sand's albedo or a bit over to read as the same palette.
-const ROCKLET_SHADE = 1.15
+// Small rocks are mostly side faces turned from the sun. Under the scene's sun (33 degrees up), hemisphere
+// and environment light, a rounded rock seen from the cab gets 0.76 to 0.85 of the light flat ground gets,
+// so the albedo is lifted by about 1/0.8 for the lit rock to come out the ground's color.
+const ROCKLET_SHADE = 1.25
+// The big TankU rocks keep the lift they were tuned with.
+const TANKU_SHADE = 1.15
+// The ground shader's lawn blend: GRASS_WEIGHT through its height fray (src/track/groundMaterial.js),
+// against the 0.34 that groundColorAt uses. On solid lawn the shader paints all grass.
+const LAWN_SHADER_WEIGHT = 0.72
+const LAWN_SHADER_SOFTEN = 0.525
+const LAWN_CPU_WEIGHT = 0.34
 // TankU Rocks_low through Rocks_low.004, via scripts/rocks_from_tanku_blender.py.
 // Authored size, so the 1 m stone and the 6 m one stay different rocks.
 const TANKU_ROCKS = { url: '/models/tanku_rocks.glb', count: 32, scale: [0.9, 1.15], tilt: 0.22 }
@@ -517,13 +551,13 @@ function placeGreenGroves(rand, nearCrowd, palms, groves, cacti) {
 }
 
 // Small stands past the reset line, kept off the palm groves so the two read as different patches.
-function placeCacti(total, rand, nearCrowd, palms) {
+function placeCacti(total, rand, nearCrowd, palms, room = () => true, depth = CACTUS_DEPTH, minPatch = 2) {
   const placed = []
-  const ok = (x, z, extra) => clear(x, z, placed, CACTUS_SPACING) && clear(x, z, extra, CACTUS_SPACING) && clear(x, z, palms, 6) && fits(x, z, nearCrowd)
+  const ok = (x, z, extra) => clear(x, z, placed, CACTUS_SPACING) && clear(x, z, extra, CACTUS_SPACING) && clear(x, z, palms, 6) && fits(x, z, nearCrowd) && room(x, z)
   for (let tries = 0; tries < total * 40 && placed.length < total; tries++) {
     const s = scatterS(rand())
     const side = roadSide(rand)
-    const anchor = pastLine(s, side, CACTUS_NEAR + rand() ** 1.6 * CACTUS_DEPTH)
+    const anchor = pastLine(s, side, CACTUS_NEAR + rand() ** 1.6 * depth)
     if (!ok(anchor.x, anchor.z, []) || !clear(anchor.x, anchor.z, placed, CACTUS_PATCH_GAP)) continue
     const want = Math.min(2 + Math.floor(rand() * 3), total - placed.length)
     const patch = [{ x: anchor.x, z: anchor.z }]
@@ -536,7 +570,7 @@ function placeCacti(total, rand, nearCrowd, palms) {
       if (!ok(x, z, patch)) continue
       patch.push({ x, z })
     }
-    if (patch.length < 2) continue
+    if (patch.length < minPatch) continue
     placed.push(...patch)
   }
   return placed
@@ -745,7 +779,10 @@ function placeRocklets(rand, nearCrowd, plants, boulders) {
   const tryAt = (x, z) => {
     if (!rockletFits(x, z, nearCrowd, bridge)) return
     const far = Math.min(1, Math.max(0, (roadDistance(x, z) - band0) / (band1 - band0)))
-    const width = w0 + rand() ** 2.2 * (wNear + (wFar - wNear) * far - w0)
+    let width = w0 + rand() ** 2.2 * (wNear + (wFar - wNear) * far - w0)
+    // Trucks pass through rocklets, so inside the drivable band they stay pebble-sized. Clamped after the draw.
+    if (pastReach(x, z) < width / 2) width = Math.min(width, ROCKLET_DRIVABLE_MAX)
+    if (roadDistance(x, z) < band0 + width / 2) return
     if (!clear(x, z, plants, 1.4 + width / 2)) return
     if (boulders.some((b) => Math.hypot(b.x - x, b.z - z) < b.width / 2 + width)) return
     if (placed.some((r) => Math.hypot(r.x - x, r.z - z) < (r.width + width) * 0.5)) return
@@ -767,19 +804,24 @@ function placeRocklets(rand, nearCrowd, plants, boulders) {
   return placed
 }
 
+// The ground shader's height fray at mean height: the larger side wins outright past `soften`.
+function frayMean(patch, soften) {
+  const cut = Math.max(patch, 1 - patch) - soften
+  const g = Math.max(patch - cut, 0)
+  return g / (g + Math.max(1 - patch - cut, 0))
+}
+
+// Tints are set once the lawns are down (tintRocklets). Here each spot keeps the ground color
+// without lawn: setForestPatches has not run yet, so groundColorAt leaves the grass out.
 function addRocklets(drawn, parts, spots, rand) {
-  if (!spots.length) return
+  if (!spots.length) return null
   layRock(parts)
   const tall = unitRock(parts)
   const dummy = new THREE.Object3D()
-  const tint = new THREE.Color()
-  const soil = [0, 0, 0]
   const meshes = parts.map(({ geometry, material }) => new THREE.InstancedMesh(geometry, material, spots.length))
   spots.forEach((p, j) => {
-    groundColorAt(p.x, p.z, soil)
-    const shade = ROCKLET_SHADE * (0.9 + rand() * 0.2)
-    tint.setRGB(...soil.map((g, c) => (g * shade) / ROCKLET_ALBEDO[c]), THREE.LinearSRGBColorSpace)
-    for (const mesh of meshes) mesh.setColorAt(j, tint)
+    p.bare = groundColorAt(p.x, p.z, [0, 0, 0])
+    p.shade = ROCKLET_SHADE * (0.9 + rand() * 0.2)
     const lift = ROCKLET_LIFT[0] + rand() * (ROCKLET_LIFT[1] - ROCKLET_LIFT[0])
     const tx = (rand() - 0.5) * ROCKLETS.tilt
     const tz = (rand() - 0.5) * ROCKLETS.tilt
@@ -797,6 +839,21 @@ function addRocklets(drawn, parts, spots, rand) {
     mesh.receiveShadow = true
     drawn.push(mesh)
   }
+  return { meshes, spots }
+}
+
+// After setForestPatches. groundColorAt now mixes the lawn in at its own 0.34; the shader paints it
+// far stronger, so the lawn share is rescaled from the bare color to what the ground shows.
+function tintRocklets({ meshes, spots }) {
+  const tint = new THREE.Color()
+  const soil = [0, 0, 0]
+  spots.forEach((p, j) => {
+    groundColorAt(p.x, p.z, soil)
+    const cpu = LAWN_CPU_WEIGHT * grassCoverAt(p.x, p.z)
+    const gain = cpu > 1e-4 ? frayMean(cpu * (LAWN_SHADER_WEIGHT / LAWN_CPU_WEIGHT), LAWN_SHADER_SOFTEN) / cpu : 0
+    tint.setRGB(...p.bare.map((g, c) => ((g + (soil[c] - g) * gain) * p.shade) / ROCKLET_ALBEDO[c]), THREE.LinearSRGBColorSpace)
+    for (const mesh of meshes) mesh.setColorAt(j, tint)
+  })
 }
 
 // A plant is its meshes baked into its root's space, one { geometry, material } per part.
@@ -892,19 +949,49 @@ function swungRadius(width, lift, tilt) {
 
 // Body half-width 0.3 m at the crowd scale of 1.08, plus the 2 m step back off the road.
 const PERSON_R = 0.3 * 1.08 + 2
-// Crowd barrier is 2.3 × 0.72 m; the water barrier is 2 × 0.6 m. The circle covers the rectangle.
+// Crowd barrier is 2.3 × 0.72 m; the water barrier (ROAD_BARRIER_R) is 2.7 × 0.81 m. The circles cover the rectangles.
 const BARRIER_R = Math.hypot(1.15, 0.36)
-const ROAD_BARRIER_R = Math.hypot(1, 0.3)
+
+function nearGrass(x, z) {
+  if (grassCoverAt(x, z) >= CACTUS_GRASS) return true
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4
+    if (grassCoverAt(x + Math.cos(a) * CACTUS_GRASS_RING, z + Math.sin(a) * CACTUS_GRASS_RING) >= CACTUS_GRASS) return true
+  }
+  return false
+}
+
+function hideOnGrass(spots, meshes) {
+  const m = new THREE.Matrix4()
+  spots.forEach((p, j) => {
+    if (p.hidden || !nearGrass(p.x, p.z)) return
+    for (const mesh of meshes) {
+      mesh.getMatrixAt(j, m)
+      const at = new THREE.Vector3().setFromMatrixPosition(m)
+      mesh.setMatrixAt(j, m.makeScale(0, 0, 0).setPosition(at))
+    }
+  })
+}
+
+// Spots per cactus kind, in kind order. `home` gives each group's spots a turn through offMission first.
+function cactusSpots(cacti, home = (spots) => spots) {
+  const byKind = new Map()
+  let next = 0
+  CACTI.groups.forEach((group, g) => {
+    const spots = home(cacti.slice(next, next + group.count), g)
+    next += group.count
+    group.kinds.forEach((name, k) => byKind.set(name, spots.filter((_, j) => j % group.kinds.length === k)))
+  })
+  return byKind
+}
 
 function sceneryCircles(people, palms, cacti, cactusKinds, boulders, rocklets) {
   const circles = []
   for (const p of palms) circles.push({ x: p.x, z: p.z, r: PALM_TRUNK })
-  let next = 0
-  CACTI.forEach((kind, i) => {
-    const r = grownRadius(partBounds(cactusKinds[i]), kind.scale[1], CACTUS_TILT, CACTUS_STRETCH)
-    for (const p of cacti.slice(next, next + kind.count)) circles.push({ x: p.x, z: p.z, r })
-    next += kind.count
-  })
+  for (const [name, spots] of cactusSpots(cacti)) {
+    const r = grownRadius(partBounds(cactusKinds.get(name)), CACTUS_SCALE[name][1], CACTUS_TILT, CACTUS_STRETCH)
+    for (const p of spots) circles.push({ x: p.x, z: p.z, r })
+  }
   for (const b of boulders) circles.push({ x: b.x, z: b.z, r: swungRadius(b.width, b.lift ?? BOULDERS.height[1], BOULDERS.tilt) })
   for (const p of rocklets) circles.push({ x: p.x, z: p.z, r: swungRadius(p.width, ROCKLET_LIFT[1], ROCKLETS.tilt) })
   for (const p of people) circles.push({ x: p.x, z: p.z, r: PERSON_R })
@@ -1675,7 +1762,7 @@ function addInstances(drawn, parts, spots, range, tilt, rand, stretch = 0, castS
   const meshes = parts.map(({ geometry, material }) => new THREE.InstancedMesh(geometry, material, spots.length))
   spots.forEach((p, j) => {
     const drawn = p.scale ?? range[0] + rand() * (range[1] - range[0])
-    const scale = p.size ?? drawn
+    const scale = (p.size ?? drawn) * (p.grow ?? 1)
     const face = onFace ? groundFace(p.x, p.z) : null
     const bury = (p.bury ?? 0.04 * scale) + (face ? sink : 0)
     dummy.position.set(p.x, (face ? face.y : terrainHeight(p.x, p.z)) - bury, p.z)
@@ -1808,13 +1895,72 @@ function offMission(spots, homes = [], reach = 0) {
   })
 }
 
+// Wild grass tufts on the green patches, on a jittered grid. Own seed. Only where the ground shader paints the lawn
+// (stands, not villa yards), off the road surface, and clear of trunks, rocks, people and buildings.
+const GRASS_STEP = 0.62
+const GRASS_COVER = 0.45
+// Meters inside the reset line grass may reach: the shoulder, not the racing surface.
+const GRASS_SHOULDER = 5
+// Milliseconds of placement per slice. It runs after the rest of the scenery is up, a slice a frame, so loading
+// never stalls on it. Patches nearest the start line go first.
+const GRASS_SLICE = 6
+async function grassSpots(patches, avoid) {
+  const rand = mulberry32(6007)
+  const seen = new Set()
+  const spots = []
+  const soil = [0, 0, 0]
+  const reach = Math.sqrt(GRASS_FADE[1])
+  const start = pointAtS(0)
+  const order = patches.filter((p) => p.a > 0.5).sort((a, b) => Math.hypot(a.x - start.x, a.z - start.z) - Math.hypot(b.x - start.x, b.z - start.z))
+  let since = performance.now()
+  for (const p of order) {
+    const span = Math.max(p.a, p.b) * reach
+    const i0 = Math.floor((p.x - span) / GRASS_STEP)
+    const i1 = Math.ceil((p.x + span) / GRASS_STEP)
+    const j0 = Math.floor((p.z - span) / GRASS_STEP)
+    const j1 = Math.ceil((p.z + span) / GRASS_STEP)
+    for (let i = i0; i <= i1; i++) {
+      if (performance.now() - since > GRASS_SLICE) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        since = performance.now()
+      }
+      for (let j = j0; j <= j1; j++) {
+        const key = i * 100003 + j
+        if (seen.has(key)) continue
+        // Jitter from the cell itself, so a cell is the same whichever patch reaches it first.
+        const r1 = Math.sin(i * 127.1 + j * 311.7) * 43758.5453
+        const r2 = Math.sin(i * 269.5 + j * 183.3) * 43758.5453
+        const x = (i + r1 - Math.floor(r1)) * GRASS_STEP
+        const z = (j + r2 - Math.floor(r2)) * GRASS_STEP
+        const dx = x - p.x
+        const dz = z - p.z
+        if (((dx * p.fx + dz * p.fz) / p.a) ** 2 + ((dx * p.lx + dz * p.lz) / p.b) ** 2 > GRASS_FADE[1]) continue
+        seen.add(key)
+        if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) continue
+        const cover = grassCoverAt(x, z)
+        if (cover < GRASS_COVER) continue
+        // Thinner toward the patch's edge.
+        if (rand() > THREE.MathUtils.smoothstep(cover, GRASS_COVER, 0.8) * 0.85 + 0.15) continue
+        if (pastReach(x, z) < -GRASS_SHOULDER || overlaps(x, z, -STAND_GAP + 0.15, avoid)) continue
+        if (nearVillas(x, z, 1) || nearVillaLane(x, z, 1.5) || onMission(x, z, 1) || nearLighthouse(x, z, 1) || nearStartArch(x, z, 2)) continue
+        if (nearFoodTruck(x, z, 1) || nearParkedCar(x, z, 1) || nearTvVan(x, z, 1) || nearBillboard(x, z, 0.5)) continue
+        const y = terrainHeight(x, z)
+        if (y < WATER_LEVEL + 0.5) continue
+        groundColorAt(x, z, soil)
+        spots.push({ x, y, z, cover, soil: [...soil] })
+      }
+    }
+  }
+  return spots
+}
+
 export async function createFlora(scene, crowdSpots = []) {
   const rand = mulberry32(4242)
   // Whole-island meshes, one per kind and scatter. They reach the scene cut into groups, as the last step.
   const drawn = []
   const nearCrowd = crowdGrid(crowdSpots)
   const { palms, groves } = placePalms(rand, nearCrowd)
-  const cacti = placeCacti(CACTI.reduce((n, k) => n + k.count, 0), rand, nearCrowd, palms)
+  const cacti = placeCacti(CACTI.groups.reduce((n, g) => n + g.count, 0), rand, nearCrowd, palms)
   const extraRand = mulberry32(7717)
   const firstPalms = palms.length
   placeGreenGroves(extraRand, nearCrowd, palms, groves, cacti)
@@ -1826,14 +1972,15 @@ export async function createFlora(scene, crowdSpots = []) {
   for (const b of boulders) b.hidden ||= Math.hypot(b.x - LIGHTHOUSE.x, b.z - LIGHTHOUSE.z) < LIGHTHOUSE_OPEN
   const rockletRand = mulberry32(5150)
   const rocklets = placeRocklets(rockletRand, nearCrowd, [...palms, ...cacti], boulders)
-  const [rock, rockletScene, palmKinds, plantNodes, tankuNodes, ...cactusKinds] = await Promise.all([
+  const [rock, rockletScene, palmKinds, plantNodes, tankuNodes, cactusList] = await Promise.all([
     loadPlant(BOULDERS.url),
     new GLTFLoader().loadAsync(ROCKLETS.url).then((gltf) => gltf.scene),
     loadPlants(PALMS.url),
     loadNamed(PLANTS.url),
     loadNamed(TANKU_ROCKS.url, TANKU_ROCK_WEIGHT),
-    ...CACTI.map((k) => loadPlant(k.url)),
+    loadPlants(CACTI.url),
   ])
+  const cactusKinds = new Map(cactusList.map((parts) => [parts[0].name, parts]))
   const bayRocks = bayRockSpots()
   addBoulders(drawn, rock, [...offMission(boulders, MISSION_BOULDERS, 10), ...bayRocks], rockRand)
 
@@ -1844,7 +1991,7 @@ export async function createFlora(scene, crowdSpots = []) {
     const kind = rockletKinds.find((k) => (pick -= k.weight) < 0) ?? rockletKinds.at(-1)
     kind.spots.push(p)
   }
-  for (const kind of rockletKinds) addRocklets(drawn, kind.parts, offMission(kind.spots), rockletRand)
+  const rockletSets = rockletKinds.map((kind) => addRocklets(drawn, kind.parts, offMission(kind.spots), rockletRand)).filter(Boolean)
 
   const palmHeights = palmKinds.map((parts) => partBounds(parts).height)
   // The green groves draw from their own stream, so the original palms keep their turn.
@@ -1879,12 +2026,12 @@ export async function createFlora(scene, crowdSpots = []) {
   palmKinds.forEach((parts, i) => addInstances(drawn, parts, palms.slice(0, firstPalms).filter((p) => p.kind === i), PALMS.scale, 0, rand, PALM_STRETCH, true, true, PALM_SINK))
   palmKinds.forEach((parts, i) => addInstances(drawn, parts, palms.slice(firstPalms).filter((p) => p.kind === i), PALMS.scale, 0, extraRand, PALM_STRETCH, true, true, PALM_SINK))
   palmKinds.forEach((parts, i) => addInstances(drawn, parts, garden.filter((p) => p.kind === i), PALMS.scale, 0, gardenRand, PALM_STRETCH, true, true, PALM_SINK))
-  let next = 0
-  CACTI.forEach((kind, i) => {
-    for (const { material } of cactusKinds[i]) material.color.multiplyScalar(CACTUS_BRIGHTNESS)
-    addInstances(drawn, cactusKinds[i], offMission(cacti.slice(next, next + kind.count), i ? MISSION_PEARS : MISSION_SAGUAROS, 4), kind.scale, 0, rand, CACTUS_STRETCH, true, true)
-    next += kind.count
-  })
+  // The mission's tall spots go to the pears, its short ones to the barrels.
+  const cactusHome = (spots, g) => offMission(spots, g ? MISSION_PEARS : MISSION_SAGUAROS, 4)
+  const cactusSets = []
+  for (const [name, spots] of cactusSpots(cacti, cactusHome)) {
+    cactusSets.push({ spots, meshes: addInstances(drawn, cactusKinds.get(name), spots, CACTUS_SCALE[name], 0, rand, CACTUS_STRETCH, true, true) })
+  }
 
   const plantRand = mulberry32(7721)
   const taken = sceneryCircles(crowdSpots, palms, cacti, cactusKinds, boulders, rocklets)
@@ -1898,7 +2045,7 @@ export async function createFlora(scene, crowdSpots = []) {
     const meshes = addInstances(drawn, kind.parts, offMission(spots), TANKU_ROCKS.scale, TANKU_ROCKS.tilt, tankuRand)
     spots.forEach((p, j) => {
       groundColorAt(p.x, p.z, tankuSoil)
-      const shade = ROCKLET_SHADE * (0.9 + tankuShade() * 0.2)
+      const shade = TANKU_SHADE * (0.9 + tankuShade() * 0.2)
       tankuTint.setRGB(...tankuSoil.map((g, c) => (g * shade) / TANKU_ALBEDO[c]), THREE.LinearSRGBColorSpace)
       for (const mesh of meshes) mesh.setColorAt(j, tankuTint)
     })
@@ -1975,10 +2122,39 @@ export async function createFlora(scene, crowdSpots = []) {
   lawns.unshift(...PARK_LAWNS, ...SEA_LAWNS)
   lawns.push(island.lawn)
   setForestPatches(lawns)
+  for (const set of rockletSets) tintRocklets(set)
+  // Rule: cacti grow only on sand. The lawns exist only now, so any cactus at or beside one is hidden here,
+  // after its random draws, and everything scattered after it stays put.
+  for (const { spots, meshes } of cactusSets) hideOnGrass(spots, meshes)
+  // More cacti, to make up for those the lawns hid. Placed last with their own seed, on open sand only,
+  // clear of everything already standing, so nothing placed before them moves.
+  const standing = [
+    ...taken,
+    ...roadside.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 1 })),
+    ...islandPalms.map((p) => ({ x: p.x, z: p.z, r: PALM_TRUNK })),
+    ...island.placed.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 1 })),
+    ...bayTaken,
+    ...gardenPlants.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 1 })),
+  ]
+  const sandRoom = (x, z) =>
+    !nearGrass(x, z) && !onMission(x, z, 4) && !onMissionPaving(x, z, PAVING_GAP) && standing.every((c) => Math.hypot(c.x - x, c.z - z) >= c.r + CACTUS_ROOM)
+  const extraCactusRand = mulberry32(3343)
+  const extraCacti = placeCacti(EXTRA_CACTI, extraCactusRand, nearCrowd, palms, sandRoom, EXTRA_CACTUS_DEPTH, 1)
+  CACTUS_KINDS.forEach((name, k) => {
+    addInstances(drawn, cactusKinds.get(name), extraCacti.filter((_, j) => j % CACTUS_KINDS.length === k), CACTUS_SCALE[name], 0, extraCactusRand, CACTUS_STRETCH, true, true)
+  })
   // Rule: green leafy plants and bushes only grow on grass. The patches above try to cover every
   // stem, but the shader keeps grass off sand (outside yards) and pavement, and drops patches past
   // its slot limit, so each stem is checked against what the ground actually paints.
   const onGrass = (p) => p.kind.name.startsWith('Dry_') || onLawn(p.x, p.z)
+  // Grown where there is room: the larger footprint must still stay past the truck's reach (the park's fence edge there).
+  const grow = (edge) => (p) => {
+    const room = (pastReach(p.x, p.z) - edge) / Math.max(p.r ?? 0, 0.3)
+    p.grow = THREE.MathUtils.clamp(room, 1, PLANT_GROW)
+  }
+  roadside.forEach(grow(TRUCK_REACH))
+  island.placed.forEach(grow(TRUCK_REACH))
+  bayPlants.forEach(grow(PARK_EDGE))
   // Shrubs are under a shadow texel. Palms, cacti and the larger rocks still cast.
   for (const kind of plantNodes) {
     addInstances(drawn, kind.parts, offMission(roadside.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, plantRand, PLANT_STRETCH, false, true)
@@ -1987,4 +2163,6 @@ export async function createFlora(scene, crowdSpots = []) {
     addInstances(drawn, kind.parts, bayPlants.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, bayRand, PLANT_STRETCH, false, true)
   }
   addInstanceGroups(scene, drawn, swayReach, WIND_GAIN)
+  const grassAvoid = [...taken, ...islandPalms.map((p) => ({ x: p.x, z: p.z, r: PALM_TRUNK })), ...bayTaken]
+  grassSpots(lawns, grassAvoid).then((spots) => createGrass(scene, spots, { clock: WIND_CLOCK, gain: WIND_GAIN }))
 }

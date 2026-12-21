@@ -14,6 +14,7 @@ import {
   vec2,
 } from 'three/tsl'
 import { setFoliageHue, setLeafFinish, setPalmBrightness, setWind } from '../flora.js'
+import { setGrassLook } from '../grass.js'
 import { LOOK } from '../look.js'
 import { SeaHemisphereLight } from '../seaLight.js'
 import { setAsphaltSun, terrainHeight } from '../track.js'
@@ -119,6 +120,7 @@ export async function createSky({ renderer, scene, debug }) {
     if (made.truckModel) setTruckBrightness(made.truckModel, s.carBrightness)
     setPalmBrightness(s.palmBrightness)
     setFoliageHue(s.foliageHue)
+    setGrassLook(s.grassBrightness, s.grassHue)
     setLeafFinish(s.foliageGloss, s.foliageMetallic)
     setWind(s.wind)
     setWoodLook(s.woodBrightness, s.woodSaturation)
