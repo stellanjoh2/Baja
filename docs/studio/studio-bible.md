@@ -36,7 +36,7 @@ If the first two pull against each other, or speed would cost visible quality, s
 - **The user is creative director.** They play the game, judge feel and looks, and have the final say.
 - **The main session is producer.** It does small tweaks itself. For bigger work it briefs one agent.
 - **Makers** edit: `vehicle-engineer`, `race-designer`, `world-artist`, `asset-artist`,
-  `graphics-engineer`, `ui-camera-designer`, `audio-designer`.
+  `graphics-engineer`, `ui-camera-designer`, `cinematographer`, `audio-designer`.
 - **Checkers** only report: `placement-auditor`, `qa-tester`, `performance-auditor`, `ui-reviewer`.
 
 ## Producer rules
