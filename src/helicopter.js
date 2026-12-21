@@ -5,12 +5,10 @@ import { PALM_TOPS } from './flora.js'
 import { poleTops } from './powerline.js'
 import { villaTops } from './villas.js'
 import { MISSION_TOPS } from './missionSite.js'
-import { outputFor } from './slowmoAudio.js'
+import { createHeliAudio } from './heliSound.js'
 import { nearStartArch, onPavement, pointAtS, roadDistance, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
-import { assetUrl } from './assetUrl.js'
 
 const MODEL_URL = '/models/low_poly_helicopter.glb'
-const SOUND_URL = '/sounds/heli-loop.opus'
 const MAIN_ROTOR_DISC_URL = '/textures/vfx/Spinning%20Helicopter%20Rotor%20Disc.png'
 const TAIL_ROTOR_DISC_URL = '/textures/vfx/Snurrande%20rotor%20med%20metallnav.png'
 // Raw mesh is ~5 km in FBX units; this lands near a 20 m news ship.
@@ -22,10 +20,6 @@ const TAIL_ROTOR_SPAN = 382
 // 1 revolution per second. The disc textures already read as a blur.
 const MAIN_ROTOR_SPIN = Math.PI * 2
 const TAIL_ROTOR_SPIN = Math.PI * 2
-const HEAR_DIST = 140
-const FULL_DIST = 36
-// Close pass, still under the music.
-const HELI_LEVEL = 0.22 * 10 ** (8 / 20)
 // High coverage vs low chase — he mostly hangs above, then drops in on you.
 const HIGH_ALT = 36
 const LOW_ALT = 12
@@ -159,70 +153,6 @@ export function cineHeliPose(shot, u, pack, yaw, time = 0) {
     fz: hz / h,
     rx,
     rz,
-  }
-}
-
-function createHeliAudio() {
-  let ctx = null
-  let gain = null
-  let raw = null
-  let failed = false
-  let starting = null
-  fetch(assetUrl(SOUND_URL))
-    .then((res) => res.arrayBuffer())
-    .then((data) => {
-      raw = data
-    })
-    .catch(() => {})
-
-  async function start() {
-    if (failed || gain || !raw) return
-    const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext
-    if (!Ctor) {
-      failed = true
-      return
-    }
-    try {
-      if (!ctx) ctx = new Ctor()
-      const buffer = await ctx.decodeAudioData(raw.slice(0))
-      const source = ctx.createBufferSource()
-      source.buffer = buffer
-      source.loop = true
-      gain = ctx.createGain()
-      gain.gain.value = 0
-      source.connect(gain)
-      gain.connect(outputFor(ctx, 'world'))
-      source.start()
-    } catch (err) {
-      try {
-        ctx?.close()
-      } catch (closeErr) {}
-      ctx = null
-      gain = null
-      failed = true
-    }
-  }
-
-  return {
-    resume() {
-      if (failed) return
-      if (!starting) starting = start().finally(() => { starting = null })
-      if (ctx?.state === 'suspended') ctx.resume().catch(() => {})
-    },
-    update(hx, hz, listenX, listenZ, silent) {
-      if (!gain || !ctx) return
-      let level = 0
-      if (!silent) {
-        const d = Math.hypot(hx - listenX, hz - listenZ)
-        if (d < HEAR_DIST) {
-          const fade = clamp((HEAR_DIST - d) / (HEAR_DIST - FULL_DIST), 0, 1)
-          level = HELI_LEVEL * fade * fade
-        }
-      }
-      try {
-        gain.gain.setTargetAtTime(level, ctx.currentTime, 0.18)
-      } catch (err) {}
-    },
   }
 }
 
@@ -914,7 +844,9 @@ export async function createHelicopter(scene) {
       hvx = pvx
       hvz = pvz
 
-      audio.update(root.position.x, root.position.z, sample.listenX, sample.listenZ, sample.paused || sample.silent)
+      if (sample.listen) {
+        audio.update(dt, root.position.x, root.position.y, root.position.z, sample.listen, sample.paused || sample.silent)
+      }
     },
     // Which part of a flyby he is flying, or null on station.
     get flyby() {

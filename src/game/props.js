@@ -97,6 +97,8 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
 
   const grassTrucks = []
   // The helicopter also needs to know what the opening shots are looking at.
+  // Camera position and right vector, for the heli's distance, pan and Doppler.
+  const heliListen = { x: 0, y: 0, z: 0, rx: 1, rz: 0 }
   function updateAir(dt, simDt, { car, race, rivals, racers, shots }) {
     const { model, velocity, forward } = car
     const { counting, introBlend, cineShot } = shots
@@ -134,6 +136,12 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     grassTrucks.unshift(model.position)
     updateGrass(camera, grassTrucks)
     water.advance(simDt)
+    const cm = camera.matrixWorld.elements
+    heliListen.x = camera.position.x
+    heliListen.y = camera.position.y
+    heliListen.z = camera.position.z
+    heliListen.rx = cm[0]
+    heliListen.rz = cm[2]
     heli.update(game.paused ? dt : simDt, {
       paused: game.paused,
       silent: !settings.sound,
@@ -147,8 +155,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
       carX: model.position.x,
       carY: model.position.y,
       carZ: model.position.z,
-      listenX: camera.position.x,
-      listenZ: camera.position.z,
+      listen: heliListen,
       cineShot: introBlend ? 5 : cineShot,
       cineU: introBlend ? clamp(1 - race.intro / MAP_INTRO, 0, 1) : cineShot ? clamp(cineShot - race.countdown, 0, 1) : 0,
       cineTime: cineClock(race),
