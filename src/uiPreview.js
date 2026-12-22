@@ -102,6 +102,33 @@ const STATES = {
     racing()
     hud.callout('STUCK IT')
   },
+  'Callout: pass': () => {
+    racing()
+    hud.callout('NICE')
+  },
+  'Callout: two laps': () => {
+    racing()
+    hud.callout('TWO LAPS REMAINING', 2)
+  },
+  'Callout: one lap': () => {
+    racing({ lap: 'LAP 3 / 3' })
+    hud.callout('ONE LAP REMAINING', 2)
+  },
+  // Stays until another screen is chosen.
+  'Callout: wrong way': () => {
+    racing()
+    hud.setWarning('WRONG WAY')
+  },
+  'Callout: left': () => {
+    racing()
+    hud.callout('MAXIMILIAN LEFT', 2)
+  },
+  // Taking turns: NICE comes when STUCK IT has gone.
+  'Callout: queue': () => {
+    racing()
+    hud.callout('STUCK IT')
+    setTimeout(() => hud.callout('NICE'), 300)
+  },
   Paused: () => {
     racing()
     hud.setPaused(true)
@@ -209,6 +236,7 @@ function show(name) {
   hud.closeSettings()
   hud.setLobby(null)
   hud.setNametags(null)
+  hud.clearCallouts()
   forceTouch(false)
   hud.setOff(false)
   STATES[name]()

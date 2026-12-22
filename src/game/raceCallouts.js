@@ -1,0 +1,94 @@
+// Watches the race and decides when to say NICE, how many laps are left, and WRONG WAY.
+// How the messages look and take turns is in callouts.js. Tested by scripts/callouts.test.mjs.
+
+const LAPS = 3
+// A pass counts once the rival has gone from this far ahead to this far behind (meters along the lap), so
+// two trucks side by side don't set it off over and over.
+const PASS_GAP = 4
+// The scramble off the line, under the start lights, says nothing (seconds).
+const PASS_FROM = 3
+// Two trucks taken in one move are one NICE (seconds).
+const PASS_REST = 2.5
+// Facing back down the road (cosine to the road's direction) and rolling that way (m/s) for this long.
+// Turning past square to the road takes the warning away. Further off the road than WRONG_DIST (meters),
+// the nearest stretch may be another one, so it says nothing.
+const WRONG_FACING = -0.3
+const WRONG_SPEED = 2
+const WRONG_AFTER = 1
+const WRONG_DIST = 15
+
+const LEFT = { 1: 'ONE LAP REMAINING', 2: 'TWO LAPS REMAINING' }
+
+// hud: callout, setWarning and clearCallouts from hud.js.
+export function createRaceCallouts(hud) {
+  let live = false
+  let lap = 1
+  let nicedAt = -Infinity
+  let wrongFrom = null
+  let wrong = false
+  // Rival -> true while they are ahead of the player.
+  let ahead = new Map()
+
+  function stop() {
+    if (!live) return
+    live = false
+    hud.clearCallouts()
+  }
+
+  function start(race) {
+    live = true
+    lap = race.lap
+    nicedAt = -Infinity
+    wrongFrom = null
+    wrong = false
+    ahead = new Map()
+  }
+
+  function watchLaps(race) {
+    if (race.lap === lap) return
+    lap = race.lap
+    const left = LEFT[LAPS + 1 - lap]
+    if (left) hud.callout(left, 2)
+  }
+
+  function watchPasses(race, progress, rivals) {
+    let passed = false
+    const now = new Map()
+    // Rebuilt from who is here, so a friend leaving is never a pass.
+    for (const r of rivals) {
+      const gap = r.racer.progress.value - progress
+      const was = ahead.get(r) ?? gap > 0
+      const is = was ? gap > -PASS_GAP : gap > PASS_GAP
+      if (was && !is) passed = true
+      now.set(r, is)
+    }
+    ahead = now
+    if (!passed || race.raceTime < PASS_FROM || race.raceTime - nicedAt < PASS_REST) return
+    nicedAt = race.raceTime
+    hud.callout('NICE')
+  }
+
+  function watchDirection(race, view, autoRace) {
+    const facing = view.fwd.x * view.tfx + view.fwd.z * view.tfz
+    if (autoRace || view.dist > WRONG_DIST || facing > 0) {
+      wrong = false
+      wrongFrom = null
+    } else if (!wrong) {
+      if (facing < WRONG_FACING && view.vAlong < -WRONG_SPEED) {
+        wrongFrom ??= race.raceTime
+        wrong = race.raceTime - wrongFrom >= WRONG_AFTER
+      } else wrongFrom = null
+    }
+    hud.setWarning(wrong ? 'WRONG WAY' : null)
+  }
+
+  // Every frame. Timed on the race clock, which stands still while the game is paused.
+  // view: the player's, from observe() in ai.js. progress: meters driven since the start line.
+  return function update({ race, view, progress, rivals, autoRace }) {
+    if (race.phase !== 'racing') return stop()
+    if (!live) start(race)
+    watchLaps(race)
+    watchPasses(race, progress, rivals)
+    watchDirection(race, view, autoRace)
+  }
+}

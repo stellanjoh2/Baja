@@ -606,7 +606,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       const theirs = d.remote?.finishTime ?? d.finishTime
       if (theirs != null) goneTimes.push(theirs)
       const left = (d.name || 'FRIEND').toUpperCase()
-      game.hud.callout(`${left} LEFT`)
+      game.hud.callout(`${left} LEFT`, 2)
       const keep = drivers().slice().sort((a, b) => a.slot - b.slot)
       if (keep.length) seatRemotes(keep)
       else {
@@ -697,7 +697,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         if (mode === 'race' && d.remote) {
           const theirs = d.remote.finishTime ?? d.finishTime
           if (theirs != null) goneTimes.push(theirs)
-          game.hud.callout(`${(d.name || 'FRIEND').toUpperCase()} LEFT`)
+          game.hud.callout(`${(d.name || 'FRIEND').toUpperCase()} LEFT`, 2)
           d.remote = null
           d.rival = null
           const keep = drivers().filter((x) => x.remote).sort((a, b) => a.slot - b.slot)

@@ -5,6 +5,7 @@ import { PLAYER_SLOT } from '../rivals.js'
 import { CENTERLINE, gridPose, nearestOnTrack, START_POINTS } from '../track.js'
 import { settings } from '../settings.js'
 import { actions, cycleCamera } from './input.js'
+import { createRaceCallouts } from './raceCallouts.js'
 import { game, replayLabel, setPaused } from './state.js'
 
 const MAP_LINE = [...CENTERLINE, CENTERLINE[0]]
@@ -23,6 +24,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   const { endCrash } = crashCam
   const { respawn, resetCar } = sim
   let lastStartLabel = ''
+  const updateCallouts = createRaceCallouts(game.hud)
 
   // slot: the player's place on the grid in a race against a friend; left out, the plain race.
   function startRace(asAuto = false, slot = null) {
@@ -132,6 +134,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
       }
       lastStartLabel = startLabel
     }
+    updateCallouts({ race, view: playerView, progress: playerProgress.value, rivals: rivals.list, autoRace: game.autoRace })
     // The friend's finish time can arrive after this player's own.
     if (game.online && race.phase === 'finished') car.finishPlace = game.online.place()
     game.hud.setRace({

@@ -29,7 +29,7 @@ built in this style, and everything else follows it.
 ### The preview page
 
 Run `npx vite`, then open **http://localhost:5173/ui.html**. Buttons along the bottom switch screens: menu,
-each start light, racing, nitro on and low, a callout, paused, each settings tab, finished, the screen wipe,
+each start light, racing, nitro on and low, every callout, paused, each settings tab, finished, the screen wipe,
 HUD off, and the friend-race lobby (create with the slot picker, waiting, 3 drivers, 4 drivers, 4 ready). The
 settings screens change the real saved settings, the same ones the game reads.
 **B** hides the buttons for a clean screenshot. The screen's name goes in the address (`ui.html#Paused`), so a
@@ -136,7 +136,7 @@ other racing games have taught them to.
   and drone shots show no race HUD at all (`.is-aerial`), only the cards and touch buttons.
 - **Top middle, the start lights:** three lamps that turn red one a second, then all green on GO, which
   pops and fades out. Lights only, no countdown number.
-- **Upper middle, callouts** such as "STUCK IT", which pop in for about a second.
+- **Upper middle, callouts** such as "STUCK IT", for one to two seconds each (section 6c).
 - **Bottom left, the minimap:** cream road with an ink outline, rivals as coloured dots, the player as a
   yellow arrow.
 - **Bottom right, the speedometer and nitro bar.**
@@ -231,7 +231,8 @@ the HUD's elements.
 | `setSpeed(kmh)`, `setNitro(amount, active)` | `truckVisuals.js`, each frame | Speedometer and nitro |
 | `setMinimap(points, x, z, yaw, others)` | `raceFlow.js`, each frame | Redraws the minimap canvas |
 | `setMotion({ x, y, roll, yaw, pitch, boost })` | `game/hudMotion.js`, each frame | Moves the race HUD's pane with the driving (section 6b) |
-| `callout(text)` | `simulate.js` | Pops a callout for 1.1 s |
+| `callout(text, priority = 1)` | `raceCallouts.js`, `simulate.js`, `friendRace.js` | Shows a big message, or puts it in line (section 6c) |
+| `setWarning(text)`, `clearCallouts()` | `raceCallouts.js` | A message that stays until set to null; everything gone at once |
 | `setPaused(bool)`, `setFinished(title, sub)` | `state.js`, `raceFlow.js` | Cards |
 | `toggle()` | `input.js` (H) | Flips the Show HUD setting, which is saved |
 | `setOff(bool)`, `flash()` | preview page, various | Hides the race HUD for now without saving; a dark flash |
@@ -325,6 +326,25 @@ every control in one place, by its kind. They follow Sound, Master volume, Effec
    exception, as it dims everything behind it.
 9. **Developer things stay out of the player's way:** they keep their plain look and sit where the player won't
    look.
+
+### 6c. Callouts
+
+One system for every big message: `src/callouts.js` draws them all the same way and moves them with GSAP.
+Letters flip up from the middle, a glint runs along them, and they flip on over the top to leave. Only the
+colour of a warning differs (red). **Rule:** a new message gets no look or move of its own.
+
+`src/game/raceCallouts.js` decides when to say the race ones; `node scripts/callouts.test.mjs` checks that.
+
+| Message | Priority | When |
+|---|---|---|
+| STUCK IT | 1 | A real jump landed flat |
+| NICE | 1 | A rival goes from 4 m ahead to 4 m behind. Not in the first 3 s, at most every 2.5 s |
+| TWO LAPS REMAINING, ONE LAP REMAINING | 2 | Starting lap 2 and lap 3 |
+| NAME LEFT | 2 | A friend leaves mid-race |
+| WRONG WAY | 3, `setWarning` | Facing and driving back down the road for 1 s, until the truck is turned round. Not in auto-race |
+
+One shows at a time, longer for a longer text. A higher priority cuts in. The rest wait, and are dropped when
+old (2.5 s for priority 1, 5 s for 2). With interface animations off they simply appear and go.
 
 ---
 

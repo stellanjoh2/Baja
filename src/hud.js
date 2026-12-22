@@ -1,5 +1,6 @@
 import './hud.css'
 import { assetUrl } from './assetUrl.js'
+import { createCallouts } from './callouts.js'
 import { BLUE, CREAM, GREEN, RED, YELLOW, css } from './palette.js'
 import { onSettings, resetSettings, SECTIONS, setSetting, settings } from './settings.js'
 import { createTouchControls } from './touchControls.js'
@@ -389,7 +390,7 @@ export function createHud(startNames = []) {
   coarse.addEventListener?.('change', () => applyHudSettings())
 
   const status = add('div', 'status', pane)
-  const calloutEl = add('div', 'callout', pane)
+  const callouts = createCallouts(add('div', 'callout', pane), calm)
   const flashEl = add('div', 'flash', root)
 
   let playFn = () => {}
@@ -403,7 +404,6 @@ export function createHud(startNames = []) {
   let leaveFn = () => {}
   let menuFn = () => {}
   let flashGen = 0
-  let calloutGen = 0
   playBtn.addEventListener('click', () => playFn())
   // Not while a race is already on its way in under the wipe.
   createBtn.addEventListener('click', () => { if (!wiping) friendFn() })
@@ -1099,15 +1099,10 @@ export function createHud(startNames = []) {
     setStatus(text) {
       setText(status, text)
     },
-    callout(text) {
-      const gen = ++calloutGen
-      calloutEl.textContent = text
-      replay(calloutEl, 'on')
-      setTimeout(() => {
-        if (gen !== calloutGen) return
-        calloutEl.classList.remove('on')
-      }, 1100)
-    },
+    // Big messages in the upper middle (callouts.js): callout(text, priority), setWarning(text or null).
+    callout: callouts.say,
+    setWarning: callouts.setWarning,
+    clearCallouts: callouts.clear,
     setMinimap(points, x, z, yaw, others = [], selfColor = YELLOW) {
       const now = performance.now()
       if (!root.classList.contains('is-live') || root.classList.contains('is-aerial') || now - mapAt < READOUT_STEP) return

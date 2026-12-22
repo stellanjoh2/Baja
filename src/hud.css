@@ -418,7 +418,7 @@
 .race-left { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .race-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .race.on { display: flex; }
-.pos, .race-time, .lap-time, .speed, .nitro-label, .callout {
+.pos, .race-time, .lap-time, .speed, .nitro-label {
   -webkit-text-stroke: 7px var(--ink);
   paint-order: stroke fill;
   text-shadow: 0 4px 0 var(--ink);
@@ -500,23 +500,17 @@
   background: var(--panel);
   box-shadow: 0 5px 0 var(--ink), 0 10px 20px rgba(0, 0, 0, 0.35);
 }
-.callout {
-  position: absolute;
-  left: 50%;
-  top: 30%;
-  z-index: 2;
-  font-size: 46px;
-  letter-spacing: 0.06em;
-  color: var(--gold);
-  -webkit-text-stroke-width: 9px;
-  text-shadow: 0 6px 0 var(--ink);
-  white-space: nowrap;
-  opacity: 0;
-  /* Leaving: floats up and fades. Arriving is a slam (Motion). */
-  transform: translate(-50%, -26px) scale(0.92);
-  transition: opacity 0.3s ease, transform 0.4s var(--ease-out);
-}
-.callout.on { opacity: 1; transform: translate(-50%, 0) scale(1); transition: none; animation: callout-in 0.5s var(--ease-out) both; }
+.callout { position: absolute; left: 50%; top: 30%; z-index: 2; }
+/* One message (callouts.js), the same look for all. GSAP moves the letters; .co itself only centres them. */
+.co { position: absolute; left: 0; top: 0; width: max-content; transform: translateX(-50%); font-size: 60px; letter-spacing: 0.03em; white-space: nowrap; }
+.co-fill, .co-shine { position: absolute; inset: 0; }
+.co span { display: inline-block; will-change: transform, opacity; }
+.co-ink { color: var(--ink); -webkit-text-stroke: 12px var(--ink); text-shadow: 0 6px 0 var(--ink); }
+/* The gradient is per letter. The padding keeps the slanted corners from being cut off. */
+.co-fill span { margin: -0.1em -0.2em; padding: 0.1em 0.2em; background: var(--gloss); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.co-shine { color: rgba(255, 255, 255, 0); }
+/* Only the colour tells a warning apart. */
+.co.is-warning .co-fill span { background-image: linear-gradient(to bottom, #ffb09a 0%, #ff4a2e 45%, #c9170f 100%); }
 .status {
   position: absolute;
   left: 50%;
@@ -754,6 +748,7 @@
   .lobby .accent { display: none; }
   /* Match the card's smaller buttons so SETTINGS stays tappable and clear of the card. */
   .pause.lobby .btn.lobby-settings { padding: 10px 18px 9px; font-size: 15px; }
+  .co { zoom: 0.6; }
   .chat { left: 16px; bottom: 150px; width: 250px; font-size: 13px; }
   html.is-touch .chat { bottom: auto; top: 190px; }
   .seats { flex-direction: row; gap: 6px; }
@@ -933,13 +928,6 @@
 }
 .nitro.is-low .nitro-track { animation: low-blink 0.9s ease-in-out infinite; }
 @keyframes low-blink { 50% { box-shadow: 0 3px 0 var(--ink), 0 0 14px rgba(255, 90, 40, 0.9); } }
-/* Callouts slam in big and tilted, then settle. */
-@keyframes callout-in {
-  0% { transform: translate(-50%, 0) scale(2.1) rotate(-7deg); opacity: 0; }
-  45% { transform: translate(-50%, 0) scale(0.94) rotate(1deg); opacity: 1; }
-  70% { transform: translate(-50%, 0) scale(1.04) rotate(0); }
-}
-
 /* Results, in steps: the backdrop darkens, a chequered ribbon unrolls across the screen, the card drops
    and slams down (with confetti, at 0.52 s, from hud.js), the time counts up, then the place line and
    DRIVE AGAIN. */
