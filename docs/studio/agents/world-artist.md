@@ -19,7 +19,7 @@ are inside `prototype/`; run commands from there. Lessons are in
   `src/lighthouse.js`, `src/roofs.js`, `src/concrete.js`, `src/wood.js`
 - Props: `src/beach.js`, `src/billboards.js`, `src/dock.js`, `src/fences.js`, `src/flag.js`, `src/foodTruck.js`,
   `src/paddock.js`, `src/parkedCars.js`, `src/powerline.js`, `src/rings.js`, `src/tvVan.js`
-- Sea and air: `src/fishingBoat.js`, `src/jetski.js`, `src/yacht.js`, `src/balloons.js`, `src/balloonPrints.js`,
+- Sea and air: `src/fishingBoat.js`, `src/jetski.js`, `src/oceanRun.js`, `src/surf.js`, `src/yacht.js`, `src/balloons.js`, `src/balloonPrints.js`,
   `src/helicopter.js`, `src/drone.js`, `src/plane.js`
 - Tools: `src/placer.js`, `src/recolor.js`
 

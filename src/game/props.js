@@ -29,6 +29,7 @@ import { createRings } from '../rings.js'
 import { addRoadBarriers } from '../roadBarriers.js'
 import { createSeagulls } from '../seagulls.js'
 import { buildWorld } from '../track.js'
+import { createSurf } from '../surf.js'
 import { createTvVan } from '../tvVan.js'
 import { addVillas } from '../villas.js'
 import { createVistas } from '../vistas.js'
@@ -75,7 +76,8 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   await createDocks(scene)
   const beachfront = await createBeachfront(scene)
   await createFishingBoats(scene)
-  const jetskis = await createJetskis(scene)
+  const surf = createSurf(scene)
+  const jetskis = await createJetskis(scene, surf)
   const flag = await createFlag(scene, world, RAPIER)
   await createFoodTruck(scene, world, RAPIER)
   await createBillboards(scene, world, RAPIER)
@@ -122,7 +124,9 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     }
     balloons.update(ambientDt)
     plane.update(ambientDt)
-    jetskis.update(ambientDt)
+    const driver = { s: car.view.s ?? 0, speed: Math.hypot(velocity.x, velocity.z) }
+    surf.update(ambientDt, camera, driver)
+    jetskis.update(ambientDt, driver)
     seagulls.update(ambientDt, {
       listenX: camera.position.x,
       listenZ: camera.position.z,

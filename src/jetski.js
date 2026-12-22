@@ -6,7 +6,8 @@ import { BRIDGE_S, WATER_LEVEL, pointAtS } from './track.js'
 import { markAfloat } from './seaLight.js'
 import { swellAt } from './water.js'
 import { SPOT, YAW } from './yacht.js'
-import { BLUE, CREAM, GREEN, MAGENTA, ORANGE, RED } from './palette.js'
+import { buildPath, oceanLoop, PACE, paceFor, PATROL_SPEED } from './oceanRun.js'
+import { BLUE, CREAM, GREEN, MAGENTA, ORANGE, RED, TEAL } from './palette.js'
 import { recolor } from './recolor.js'
 import { aoVeil } from './aoMarks.js'
 import { mergeProp } from './mergeProp.js'
@@ -46,7 +47,6 @@ const LOOP = [
   [12, 46],
   [4, 30],
 ]
-const SPEED = 11
 // Keel is near local y = 0. This puts the waterline about a quarter up the hull.
 const DRAFT = 0.24
 // Nose is model -X. Mixamo faces +Z, so the rider yaws onto the bars.
@@ -104,6 +104,7 @@ const LAKE_LOOP = [
   [46, -14],
   [50, -8],
 ]
+const OCEAN_RIDERS = [{ color: TEAL, skin: 31, phase: 0 }]
 const LAKE_RIDERS = [{ color: MAGENTA, skin: 27, phase: 0 }]
 
 // [bone, pitch, swing] in degrees. Thighs straddle the side decks, arms reach the bars.
@@ -127,62 +128,6 @@ const RIDE = [
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
-}
-
-function cr(p0, p1, p2, p3, u) {
-  const u2 = u * u
-  const u3 = u2 * u
-  return 0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 + (-p0 + 3 * p1 - 3 * p2 + p3) * u3)
-}
-
-function catmull(points, t) {
-  const n = points.length
-  const scaled = t * n
-  const i = Math.floor(scaled) % n
-  const u = scaled - Math.floor(scaled)
-  const p = (k) => points[(i + k + n) % n]
-  return {
-    x: cr(p(-1).x, p(0).x, p(1).x, p(2).x, u),
-    z: cr(p(-1).z, p(0).z, p(1).z, p(2).z, u),
-  }
-}
-
-function buildPath(points) {
-  const samples = 280
-  const pts = []
-  for (let i = 0; i <= samples; i++) pts.push(catmull(points, i / samples))
-  const dist = [0]
-  for (let i = 1; i < pts.length; i++) {
-    dist.push(dist[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
-  }
-  const length = dist[dist.length - 1]
-
-  function at(distance) {
-    let d = distance % length
-    if (d < 0) d += length
-    let lo = 0
-    let hi = dist.length - 1
-    while (lo + 1 < hi) {
-      const mid = (lo + hi) >> 1
-      if (dist[mid] <= d) lo = mid
-      else hi = mid
-    }
-    const span = dist[hi] - dist[lo] || 1
-    const u = (d - dist[lo]) / span
-    const a = pts[lo]
-    const b = pts[hi]
-    const fx = b.x - a.x
-    const fz = b.z - a.z
-    const fl = Math.hypot(fx, fz) || 1
-    return {
-      x: a.x + (b.x - a.x) * u,
-      z: a.z + (b.z - a.z) * u,
-      fx: fx / fl,
-      fz: fz / fl,
-    }
-  }
-
-  return { length, at }
 }
 
 function bridgeLoop() {
@@ -288,16 +233,19 @@ function prepareSki(root) {
   })
 }
 
-export async function createJetskis(scene) {
+// surf: takes the racing one's spray (surf.js).
+export async function createJetskis(scene, surf) {
   const gltf = await new GLTFLoader().loadAsync(MODEL_URL)
   prepareSki(gltf.scene)
   mergeProp(gltf.scene)
   const foam = wakeMaterial()
   const skis = []
+  const ocean = oceanLoop()
   const patrols = [
     { path: buildPath(bridgeLoop()), riders: BRIDGE_RIDERS },
     { path: buildPath(yachtLoop()), riders: YACHT_RIDERS },
     { path: buildPath(lakeLoop()), riders: LAKE_RIDERS },
+    { path: ocean.path, riders: OCEAN_RIDERS, races: true },
   ]
 
   for (const patrol of patrols) {
@@ -325,14 +273,38 @@ export async function createJetskis(scene) {
       })
       markAfloat(root)
 
-      skis.push({ root, wake, path: patrol.path, phase: spec.phase, bank: 0 })
+      skis.push({ root, wake, path: patrol.path, phase: spec.phase, bank: 0, races: !!patrol.races, along: 0, speed: PATROL_SPEED })
     }
   }
 
   let time = 0
 
+  // The jet off the stern and the sheets off the bow, more of both the faster it goes.
+  let owed = 0
+  function throwSpray(ski, here, step) {
+    const push = clamp((ski.speed - PACE.spray) / 16, 0, 1)
+    owed += push * step * 60
+    for (; owed >= 1; owed--) {
+      const side = Math.random() < 0.5 ? -1 : 1
+      const jet = Math.random() < 0.45
+      const back = jet ? 1.7 : -0.3
+      const x = here.x - here.fx * back + here.fz * side * (jet ? 0.1 : 0.55)
+      const z = here.z - here.fz * back - here.fx * side * (jet ? 0.1 : 0.55)
+      const out = side * (jet ? Math.random() * 0.9 : 2 + Math.random() * 2.2)
+      const along = ski.speed * (jet ? 0.25 : 0.55)
+      surf.splash(
+        x, WATER_LEVEL + 0.15, z,
+        here.fx * along + here.fz * out, (jet ? 4 : 1.8) + Math.random() * 2.2 * push, here.fz * along - here.fx * out,
+        0.5 + Math.random() * 0.6 * push, Math.random() < 0.18,
+      )
+    }
+  }
+
   function place(ski, step) {
-    const dist = ski.phase * ski.path.length + time * SPEED
+    const dist = ski.races ? ski.along : ski.phase * ski.path.length + time * PATROL_SPEED
+    // 1 at the patrol's speed. A slow ski sits down in the water and its wake shrinks.
+    const going = ski.races ? clamp(ski.speed / PATROL_SPEED, 0, 1) : 1
+    const hurry = ski.races ? clamp((ski.speed - PATROL_SPEED) / 18, 0, 1) : 0
     const here = ski.path.at(dist)
     const ahead = ski.path.at(dist + 8)
     const yaw0 = Math.atan2(here.fz, -here.fx)
@@ -341,15 +313,18 @@ export async function createJetskis(scene) {
     const bankT = clamp(-turn * 1.5, -0.22, 0.22)
     if (step > 0) ski.bank += (bankT - ski.bank) * (1 - Math.exp(-3.2 * step))
     else ski.bank = bankT
+    // Flat out it skips from wave to wave.
+    const skip = hurry * Math.max(0, Math.sin(time * 5.1) * 0.6 + Math.sin(time * 3.3 + 1) * 0.5) * 0.42
     const bob = Math.sin(time * 2.3 + ski.phase * 6.2) * 0.05
     const rock = Math.sin(time * 1.5 + ski.phase * 4) * 0.035
-    ski.root.position.set(here.x, WATER_LEVEL + swellAt(here.x, here.z) - DRAFT + bob, here.z)
-    ski.root.rotation.set(0.07 + bob, yaw0, ski.bank + rock, 'YXZ')
+    ski.root.position.set(here.x, WATER_LEVEL + swellAt(here.x, here.z) - DRAFT + bob + skip, here.z)
+    ski.root.rotation.set(0.07 + bob, yaw0, ski.bank + rock - skip * 0.22, 'YXZ')
+    if (ski.races && surf && step > 0 && skip < 0.2) throwSpray(ski, here, step)
 
     const pos = ski.wake.geometry.attributes.position
     for (let i = 0; i < WAKE_STEPS; i++) {
-      const back = ski.path.at(dist - WAKE_START - i * WAKE_GAP)
-      const spread = 0.42 + (i / (WAKE_STEPS - 1)) ** 1.15 * 2.5
+      const back = ski.path.at(dist - WAKE_START - i * WAKE_GAP * going * (1 + hurry * 0.5))
+      const spread = 0.42 + (i / (WAKE_STEPS - 1)) ** 1.15 * 2.5 * going
       const rx = back.fz
       const rz = -back.fx
       const y = WATER_LEVEL + swellAt(back.x, back.z) + 0.06
@@ -367,10 +342,14 @@ export async function createJetskis(scene) {
   for (const ski of skis) place(ski, 0)
 
   return {
-    update(dt) {
+    // truck: the player's { s, speed }, meters along the lap and m/s.
+    update(dt, truck) {
       const step = clamp(dt, 0, 0.05)
       time += step
-      for (const ski of skis) place(ski, step)
+      for (const ski of skis) {
+        if (ski.races) paceFor(ski, step, truck, ski.path.length, ocean.match)
+        place(ski, step)
+      }
     },
   }
 }

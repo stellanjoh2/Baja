@@ -73,7 +73,9 @@ a terrace, a neighbourhood, a beachfront, an old mission church with tile roofs,
 
 **[Built] The event.** A race weekend. A start arch, a paddock, a food truck, a TV broadcast van, billboards showing a
 promo video, flags, a TV helicopter following the leaders, a drone, a plane circling, hot-air balloons, yachts and
-fishing boats offshore, a jetski, seagulls. Spectators stand along the road, cheer the trucks past and gather at the
+fishing boats offshore, jetskis, seagulls. On the ocean drive waves break up the rock wall beside the road and a
+jetski waits by the dock, then races the player along the water on their left (`src/surf.js`, `src/oceanRun.js`). The
+beaches by the dock and round the beach loop have surf too; add a stretch to `SHORES` for more. Spectators stand along the road, cheer the trucks past and gather at the
 finish.
 
 **[Built] Time of day.** Warm afternoon sun (elevation 33°), orange bounce light from the sand, a turquoise sea, a
