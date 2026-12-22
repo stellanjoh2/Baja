@@ -366,10 +366,12 @@ export function createHud(startNames = []) {
   // One scale for the whole interface (--ui in hud.css): 1 at 1600×900, growing with the window up to 4K
   // and down to 0.8 on small laptops. Phones held sideways (500 px high or less) keep 1: hud.css has
   // their own sizes.
+  const upright = matchMedia('(max-width: 600px) and (orientation: portrait)')
   function fitUi() {
     const w = window.innerWidth
     const h = window.innerHeight
-    const ui = h <= 500 ? 1 : Math.min(3, Math.max(0.8, Math.min(h / 900, w / 1600)))
+    // Phones held upright: 1 at 390 px wide, with their own sizes in hud.css too.
+    const ui = upright.matches ? Math.min(1.4, Math.max(0.8, w / 390)) : h <= 500 ? 1 : Math.min(3, Math.max(0.8, Math.min(h / 900, w / 1600)))
     document.documentElement.style.setProperty('--ui', ui.toFixed(3))
     slideReach = Math.min(1, h / ui / 900)
     tiltReach = Math.min(1, 1600 / (w / ui))
@@ -1040,9 +1042,11 @@ export function createHud(startNames = []) {
       last.full = full
       nitro.classList.toggle('is-on', !!active)
       nitro.classList.toggle('is-low', !active && amount < 0.2)
+      touch.setNitro(Math.max(0, Math.min(1, amount)), !!active, !active && amount < 0.2)
     },
     setRace({ phase, lights, lap, raceTime, lapTime, bestText, position, camera = '', aerial = false }) {
       root.classList.toggle('is-aerial', aerial)
+      root.classList.toggle('is-watching', !!camera)
       // "2nd / 4": the place large, the field small.
       const [place = '', field = ''] = (position ?? '').split(' / ')
       setText(posN, place)

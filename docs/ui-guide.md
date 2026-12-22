@@ -160,6 +160,7 @@ every screen:
 | 2560×1440, 3440×1440 (ultrawide) | 1.6 |
 | 3840×2160 (4K) | 2.4 (up to 3) |
 | 500 px high or less (phones on their side) | 1, with the phone sizes below |
+| 600 px wide or less, upright (phones, 9:16) | Width ÷ 390, from 0.8 to 1.4, with the upright sizes below |
 
 How: `fitUi()` in `hud.js` sets `--ui` to the smaller of height ÷ 900 and width ÷ 1600, on load and on every
 resize, and `hud.css` puts `zoom: var(--ui)` on `.hud`, `.pause` and `.settings`. On an ultrawide screen the height
@@ -172,7 +173,7 @@ Write a fixed size for 1600×900, and let the scale do the rest.
 The loading screen runs before `hud.js`, so its sizes in `index.html` follow the window directly with
 `min(…vw, …vh)`.
 
-Check a change at 1280×720, 1600×900, 3840×2160 and 814×380.
+Check a change at 1280×720, 1600×900, 3840×2160, 814×380 and 390×700.
 
 ### The other screens
 
@@ -191,20 +192,33 @@ Below 500 px of height, a media query at the end of `hud.css` makes everything a
 speed, place, minimap (120 px) and cards, and the start lights move closer to the top. Check every change at
 814×380 (an iPhone 14 Pro Max on its side) as well as at desktop size.
 
+### Phones held upright
+
+Desktop at 16:9 is the main platform; **upright (9:16) is the main way to play on a phone**. The last media query in
+`hud.css` has its sizes, drawn for a screen 390 px wide. While racing only what the race needs is up:
+
+- **Top:** place, lap and an 84 px map on the left, clock and speed on the right, PAUSE (40 px, with a larger tap area)
+  between them. No lap clock and no best lap.
+- **Bottom:** the stick (104 px) on the left; GAS (84 px), BRAKE, NITRO and DRIFT (54–62 px) in an arc round the right thumb.
+- **Nitro** has no bar: its charge is the ring round the NITRO button, red when nearly empty.
+- **CAM** is only there in auto-race, where the driving controls go away (on every touch screen) as there is nothing to steer.
+
+Check every change at 390×700 and on a small phone, 360×560.
+
 ### Touch controls
 
 `src/touchControls.js`, built by `hud.js` inside the HUD, styled in the **Touch** section of `hud.css`. They show
 while racing when `html` has `.is-touch`: **Touch controls** in the settings is On, or Auto on a touch screen
-(`pointer: coarse`). The preview page has *Touch: racing* and *Touch: lights*.
+(`pointer: coarse`). The preview page has *Touch: racing*, *Touch: watching* and *Touch: lights*.
 
 | Part | Where | Does |
 |---|---|---|
-| Stick | Left 42% of the screen, below the top quarter; rests bottom left | Centres where the thumb lands, steers by the sideways slide (56 px to full lock, small dead zone) |
+| Stick | Left 42% of the screen, below the top quarter; rests bottom left | Centres where the thumb lands, steers by the sideways slide (56 px to full lock, 49 upright, small dead zone) |
 | GAS | Bottom right, 108 px, gloss yellow | Throttle; also skips the intro flight, as W does |
 | BRAKE | Left of GAS, 80 px, dark | Brake and reverse |
 | NITRO | Above GAS, 80 px, orange | Nitro, and drives too (one thumb can't hold both) |
 | DRIFT | Between, 70 px, dark | Handbrake |
-| II, CAM | Top centre, 52 px | Pause; next camera |
+| II, CAM | Top centre, 52 px | Pause; next camera (upright: CAM in auto-race only) |
 
 Around them the HUD moves: the minimap goes to the top left under the place, speed and nitro to the bottom
 centre, the status line above them, the start lights lower. Dragging the picture itself turns the view.
@@ -354,7 +368,7 @@ Each plays one short whoosh and hit, WRONG WAY two low buzzes (`uiSound.js`), an
 
 ## 8. Checking a change
 
-1. On `ui.html`: every screen your change touches, at 1600×900, 3840×2160 and 814×380.
+1. On `ui.html`: every screen your change touches, at 1600×900, 3840×2160, 814×380 and 390×700.
 2. In the game: drive a lap, pause, finish a race, and try auto-race. Watch for text over bright sand and
    anything that flickers.
 3. `npx vite build` still passes.

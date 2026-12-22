@@ -213,6 +213,10 @@ const STATES = {
     racing()
     forceTouch(true)
   },
+  'Touch: watching': () => {
+    racing({ camera: 'BROADCAST · CHASE' })
+    forceTouch(true)
+  },
   'Touch: lights': () => {
     racing({ phase: 'countdown', lights: { red: 2, go: false } })
     forceTouch(true)

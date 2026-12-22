@@ -21,7 +21,8 @@ export function createTouchControls(parent) {
   const zone = add('div', 'stick-zone', el)
   const stick = add('div', 'stick', zone)
   const knob = add('div', 'stick-knob', stick)
-  const REACH = 56
+  // How far the thumb slides for full lock: less on the smaller stick of an upright phone.
+  const reach = () => Math.min(56, stick.offsetWidth * 0.47)
   let stickId = null
   let originX = 0
 
@@ -42,9 +43,10 @@ export function createTouchControls(parent) {
   })
   zone.addEventListener('pointermove', (event) => {
     if (event.pointerId !== stickId) return
-    const dx = Math.max(-REACH, Math.min(REACH, (event.clientX - originX) * scale()))
+    const full = reach()
+    const dx = Math.max(-full, Math.min(full, (event.clientX - originX) * scale()))
     knob.style.transform = `translateX(${dx}px)`
-    const t = dx / REACH
+    const t = dx / full
     // A small dead zone, then a slightly eased curve: fine corrections near the middle, full lock at the edge.
     state.steer = Math.abs(t) < 0.08 ? 0 : Math.sign(t) * ((Math.abs(t) - 0.08) / 0.92) ** 1.3
   })
@@ -88,7 +90,7 @@ export function createTouchControls(parent) {
   }
   holdButton('t-gas', 'GAS', 'gas', () => handlers.gas())
   holdButton('t-brake', 'BRAKE', 'brake')
-  holdButton('t-nitro', 'NITRO', 'nitro')
+  const nitroBtn = holdButton('t-nitro', 'NITRO', 'nitro')
   holdButton('t-drift', 'DRIFT', 'drift')
 
   // Tap buttons along the top.
@@ -118,6 +120,12 @@ export function createTouchControls(parent) {
   return {
     state,
     release,
+    // The charge as a ring round NITRO, where an upright phone has no bar for it (hud.css). amount: 0 to 1.
+    setNitro(amount, on, low) {
+      nitroBtn.style.setProperty('--charge', `${Math.round(amount * 72) * 5}deg`)
+      nitroBtn.classList.toggle('is-on', on)
+      nitroBtn.classList.toggle('is-low', low)
+    },
     // name: 'pause', 'camera' or 'gas' (pressed, for skipping the intro flight).
     on(name, fn) {
       handlers[name] = fn

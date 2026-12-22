@@ -1132,6 +1132,108 @@ html.is-touch .wire-hud { top: 76px; }
   .tbtn-sm { width: 46px; height: 46px; }
 }
 
+/* Only watching (auto-race): nothing to steer. */
+.hud.is-watching .stick-zone, .hud.is-watching .tbtn { display: none; }
+
+/* ---------- Phones held upright (9:16) ----------
+   Sizes here are for a screen 390 px wide; hud.js (fitUi) scales them to the phone. While racing only what the
+   race needs is up: place, lap, map, clock and speed at the top, and the controls. */
+@media (max-width: 600px) and (orientation: portrait) {
+  :root { --edge-x: 14px; --edge-y: 12px; }
+
+  .pos-n { font-size: 40px; }
+  .pos-of { margin-left: 4px; font-size: 18px; }
+  .lap { font-size: 11px; }
+  .race-time { font-size: 27px; }
+  .lap-time, .best { display: none; }
+  .cam { padding: 5px 9px 4px; }
+  .cam .best-k { display: none; }
+  .cam-v { font-size: 11px; }
+  .race-left, .race-right { gap: 4px; }
+
+  .dock { top: var(--edge-y); }
+  .dock-left { position: absolute; left: 0; top: 84px; }
+  .minimap { width: 84px; height: 84px; border-width: 3px; border-radius: 16px; }
+  .gauges { position: absolute; right: 0; top: 36px; }
+  html.is-touch .dock-left { top: 84px; }
+  html.is-touch .gauges { left: auto; right: 0; top: 36px; bottom: auto; align-items: flex-end; transform: none; }
+  html.is-touch .dock:not(.is-hidden) .gauges { animation-name: from-right; }
+  .hud.is-watching .gauges { top: 70px; }
+  .speed { gap: 4px; -webkit-text-stroke-width: 7px; text-shadow: 0 4px 0 var(--ink); }
+  .speed-num { font-size: 36px; }
+  .speed-unit { font-size: 11px; }
+  .nitro-key, .nitro-label { display: none; }
+  .nitro-track { width: 110px; height: 12px; }
+  /* The ring round NITRO shows it instead. */
+  html.is-touch .nitro { display: none; }
+
+  .touch { --tey: 20px; }
+  .touch .stick-zone { top: 45%; width: 50%; }
+  .stick { width: 104px; height: 104px; margin: -52px 0 0 -52px; left: calc(var(--tex) + 52px); top: calc(100% - var(--tey) - 52px); opacity: 0.6; }
+  .stick-knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
+  .t-gas { width: 84px; height: 84px; font-size: 18px; }
+  .t-brake { right: calc(var(--tex) + 94px); width: 60px; height: 60px; font-size: 11px; }
+  .t-nitro { right: calc(var(--tex) + 11px); bottom: calc(var(--tey) + 102px); width: 62px; height: 62px; font-size: 11px; }
+  .t-drift { right: calc(var(--tex) + 86px); bottom: calc(var(--tey) + 76px); width: 54px; height: 54px; font-size: 11px; }
+  .t-nitro::before {
+    content: '';
+    position: absolute;
+    inset: -11px;
+    border-radius: 50%;
+    background: conic-gradient(var(--gold) var(--charge, 360deg), rgba(20, 18, 16, 0.7) 0);
+    -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+    mask: radial-gradient(closest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+  }
+  .hud.no-nitro .t-nitro::before { display: none; }
+  .t-nitro.is-on::before { filter: brightness(1.2) drop-shadow(0 0 5px var(--gold)); }
+  .t-nitro.is-low::before { background: conic-gradient(#ff4a36 var(--charge, 360deg), rgba(20, 18, 16, 0.7) 0); }
+  .touch-top { top: var(--edge-y); }
+  .tbtn-sm { position: relative; width: 40px; height: 40px; border-width: 3px; font-size: 11px; }
+  /* Small to look at, still a full thumb to hit. */
+  .tbtn-sm::after { content: ''; position: absolute; inset: -7px; }
+  .t-pause { font-size: 14px; }
+  .t-cam { display: none; }
+  .hud.is-watching .t-cam { display: block; }
+  .hud.is-watching .touch-top { top: auto; bottom: 20px; }
+
+  .countdown, html.is-touch .countdown { padding-top: 215px; }
+  .lamp { width: 44px; }
+  .co { zoom: 0.52; }
+  html.is-touch .status { bottom: 210px; }
+  html.is-touch .wire-hud { top: 180px; }
+  .chat, html.is-touch .chat { left: 14px; right: auto; top: 250px; bottom: auto; width: 230px; font-size: 13px; }
+
+  .menu { padding: 28px 26px; }
+  .menu h1 img { max-height: 150px; }
+  .menu .btn { padding: 13px 20px 12px; font-size: 17px; }
+  .menu .btn + .btn { margin-top: 11px; }
+  .pause-card { padding: 18px 20px; }
+  .pause-title { font-size: 40px; }
+  .pause-card .btn { padding: 12px 18px 11px; font-size: 16px; }
+  /* SETTINGS floats above the lobby card, which starts below it. */
+  .pause.lobby .btn.lobby-settings { padding: 9px 16px 8px; font-size: 13px; }
+  .lobby .pause-card { gap: 7px; margin-top: 44px; max-height: calc(100% - 60px); }
+  .lobby .pause-title { font-size: 32px; }
+  .lobby .accent { display: none; }
+  .seat { padding: 9px 14px 8px; }
+  .settings-card { width: calc(100% - 20px); }
+  .settings-head { padding: 14px 16px 12px; }
+  .settings-title { font-size: 34px; }
+  .settings-tabs { gap: 4px; margin-top: 10px; }
+  .settings-tab { padding: 8px 7px 7px; font-size: 11px; letter-spacing: 0.02em; }
+  .settings-body { padding: 4px 16px; }
+  .set-label { font-size: 14px; }
+  .set-range { width: 116px; }
+  .set-slider { gap: 6px; }
+  .set-choice { flex-shrink: 1; }
+  .set-choice .start-opt { padding: 7px 10px 6px; font-size: 12px; }
+  .set-row { gap: 12px; }
+  .settings-foot { justify-content: space-between; padding: 12px 16px 14px; }
+  .settings-hint, .pause-hint { display: none; }
+  .finish-title { font-size: 58px; }
+  .finish-card { padding: 14px 20px 22px; }
+}
+
 /* Gamepad on a menu or card: the chosen control gets a ring (game/input.js adds .pad-nav). */
 html.pad-nav :is(.hud, .pause, .settings) :is(button, input):focus { outline: 4px solid var(--cream); outline-offset: 4px; }
 
