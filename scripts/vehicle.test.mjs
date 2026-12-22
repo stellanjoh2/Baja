@@ -237,11 +237,33 @@ await scenario('boost lifts the front briefly', () => 0, (t) => input({
   expect(up.every((sample) => sample.t > 1.5 && sample.rearDown === 2), 'rear left the ground or lift outside the boost')
   expect(late.every((sample) => sample.grounded === 4), 'front came up again during the burn')
   expect(up.every((sample) => sample.rearComp > -0.1), 'body floated on extended rear springs')
-  expect(peak < 0.26, `nose peaked at ${peak.toFixed(3)}`)
-  const snap = Math.max(...s.samples.map((sample, i, all) => (sample.t > 1.5 && i ? Math.abs(sample.frontComp - all[i - 1].frontComp) : 0)))
-  expect(snap < 0.06, `front tires jumped ${(snap * 100).toFixed(0)} cm in one frame`)
-  expect(s.minUp > 0.95, `up ${s.minUp}`)
+  expect(peak < 0.44, `nose peaked at ${peak.toFixed(3)}`)
+  // The tires may move as fast as the front of the body does, but never jump further than that.
+  const snap = Math.max(...s.samples.map((sample, i, all) => {
+    if (sample.t <= 1.5 || !i) return 0
+    const last = all[i - 1]
+    // The springs are read before the body moves, so they show the frame before's motion.
+    const move = (a, b) => Math.abs(a.y - b.y) + Math.abs(a.nose - b.nose) * 1.45
+    const moved = Math.max(move(sample, last), move(last, all[i - 2]))
+    return Math.abs(sample.frontComp - last.frontComp) - moved
+  }))
+  expect(snap < 0.03, `front tires jumped ${(snap * 100).toFixed(1)} cm further than the body moved in one frame`)
+  expect(s.minUp > 0.9, `up ${s.minUp}`)
 }, 5)
+
+for (const hold of [0.3, 0.4, 0.5]) {
+  await scenario(`boost let go mid-climb after ${hold} s`, () => 0, (t) => input({
+    throttle: t > 0.35 ? 1 : 0,
+    nitro: t > 2.5 && t < 2.5 + hold ? 1 : 0,
+  }), (s) => {
+    const after = s.samples.filter((sample) => sample.t > 2.5)
+    expect(after.every((sample) => sample.rearDown === 2), 'rear hopped off the ground')
+    expect(after.some((sample) => sample.frontDown === 0), 'front never lifted')
+    const slam = s.vehicle.takeFrontSlam()
+    expect(slam > 3 && slam < 9, `front slammed at ${slam.toFixed(1)} m/s`)
+    expect(s.vehicle.takeFrontSlam() === 0, 'reading a slam did not clear it')
+  }, 5)
+}
 
 await scenario('tapping boost cannot hold a wheelie', () => 0, (t) => input({
   throttle: 1,
@@ -360,6 +382,7 @@ async function scenario(name, heightAt, script, check, seconds) {
     }
     const stats = {
       samples,
+      vehicle,
       minUp,
       minGrounded,
       end: samples[samples.length - 1],

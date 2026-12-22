@@ -91,6 +91,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       wheels: tireContacts,
       velocity,
       impact: car.landingImpact,
+      frontSlam: vehicle.takeFrontSlam(),
       position: model.position,
       speed: game.paused ? 0 : forward.dot(velocity),
       slip: game.paused ? 0 : clamp(Math.abs(car.lateral) / 10, 0, 1),

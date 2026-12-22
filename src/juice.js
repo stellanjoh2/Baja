@@ -11,6 +11,11 @@ import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTextu
 
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
 const POOL = 2250
+// Front slam speed (m/s) where dust starts, and where the burst is full. A full boost lands at about 7.
+const SLAM_MIN = 3
+const SLAM_FULL = 7
+// Rubber smoke where the nose slams on asphalt, which has no dust to give.
+const SLAM_SMOKE = [0.5, 0.5, 0.52]
 // A puff ends once its fade is down to this share of full, instead of staying on at full size unseen.
 const FADE_END = 0.02
 // Puffs at the lens fade out; one alone can cover the screen. Distance over puff size.
@@ -477,10 +482,44 @@ export function createJuice(scene) {
     }
   }
 
+  // The nose slapping down after a boost: each front tire blasts a fan of dust out to its own side.
+  // It keeps most of the truck's speed and rises past the fenders, or the chase camera never sees it.
+  // Soft touchdowns stay clean. On asphalt it is only a faint gray puff.
+  function frontSlamBurst(sample) {
+    const hard = clamp((sample.frontSlam - SLAM_MIN) / (SLAM_FULL - SLAM_MIN), 0, 1)
+    if (hard <= 0) return
+    const hx = sample.heading.x
+    const hz = sample.heading.z
+    const vel = sample.velocity
+    const n = Math.round((10 + 22 * hard) * (sample.slamShare ?? 1))
+    for (const w of sample.wheels) {
+      if (!w.front) continue
+      const puffs = w.paved ? Math.ceil(n * 0.35) : n
+      const thin = w.paved ? 0.3 : 1
+      const slow = w.paved ? 0.5 : 1
+      const out = Math.sign((w.x - sample.position.x) * hz - (w.z - sample.position.z) * hx) || 1
+      for (let k = 0; k < puffs; k++) {
+        const a = rand(-1.3, 1.3)
+        const side = Math.cos(a) * out
+        const along = Math.sin(a)
+        const dx = hz * side + hx * along
+        const dz = -hx * side + hz * along
+        const kick = rand(2, 6.5) * (0.6 + 0.6 * hard) * slow
+        spawn(
+          w.paved ? SLAM_SMOKE : w.color,
+          w.x + dx * rand(0.2, 0.7), w.y + rand(0.05, 0.3), w.z + dz * rand(0.2, 0.7),
+          dx * kick + vel.x * 0.85, rand(1, 6) * (0.6 + 0.6 * hard) * slow, dz * kick + vel.z * 0.85,
+          rand(1.4, 3), rand(0.3, 0.55), rand(1.6, 3) * (0.7 + 0.4 * hard), rand(0.75, 1) * thin,
+        )
+      }
+    }
+  }
+
   function updateDust(dt, sample) {
     const step = sample.paused ? 0 : clamp(dt, 0, 0.05)
     if (step > 0) {
       if (sample.impact > 2.5) landingBurst(sample)
+      else if (sample.frontSlam > SLAM_MIN) frontSlamBurst(sample)
       tireDust(step, sample, emit)
       gravel.spray(step, sample, sample.nitro)
     }
@@ -1648,6 +1687,7 @@ export function createJuice(scene) {
       const step = clamp(dt, 0, 0.05)
       if (step <= 0) return
       if (sample.impact > 2.5) landingBurst(sample)
+      else if (sample.frontSlam > SLAM_MIN) frontSlamBurst(sample)
       tireDust(step, sample, emitState)
       gravel.spray(step, sample, sample.nitro, 0.5)
     },

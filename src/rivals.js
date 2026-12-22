@@ -143,6 +143,8 @@ export function createRivals(world, scene, template) {
           velocity: r.velocity,
           heading: r.heading,
           impact: r.impact,
+          frontSlam: r.vehicle.takeFrontSlam(),
+          slamShare: 0.5,
           position: r.model.position,
           nitro: r.nitroVisual,
           // Rival clouds fill the screen when you sit in their wake, so they emit at a quarter.

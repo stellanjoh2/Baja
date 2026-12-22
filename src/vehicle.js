@@ -178,15 +178,31 @@ const PULL_FALL = 18
 const NITRO_FORCE = 10500
 const NITRO_POWER = 0.6
 const LIFT_RISE = 0.1
-const LIFT_HOLD = 0.5
-const LIFT_FADE = 0.3
+const LIFT_HOLD = 0.35
+const LIFT_FADE = 0.15
 // Seconds off the boost before the next burn kicks again, so tapping it cannot hold a wheelie.
 const LIFT_REARM = 0.7
 // Kick as a multiple of what holds the front axle up, and the nose angle where it lets go.
-const LIFT_KICK = 1.5
-const LIFT_NOSE = 0.206
+const LIFT_KICK = 2.5
+const LIFT_NOSE = 0.4
 const LIFT_NOSE_FADE = 0.08
 const LIFT_DAMP = 9000
+// Extra weight over the nose once the kick lets go, as a share of what holds the front axle up,
+// so the front drops faster than it rose.
+// It needs ground to land on: once the ground under the front tires falls LIFT_EDGE meters below
+// the slope the rear stands on, the nose comes down gently instead of diving off the edge.
+const LIFT_DROP = 0.85
+const LIFT_EDGE = 0.3
+const LIFT_LOOK = 1.5
+// Seconds the straps take to stop the body.
+const LIFT_STRAP = 0.035
+// Shorter hops of the front tires than this (s) are ripples, not slams.
+const SLAM_AIR = 0.12
+// Hydraulic stop for the front after a slam: for SLAM_CATCH seconds it brakes the last part of the
+// spring's travel, stopping the nose in about SLAM_STOP seconds, or the tires sink into the ground.
+const SLAM_CATCH = 0.25
+const SLAM_STOP = 0.03
+const SLAM_FROM = 0.05
 // The front tires are the steering. With both of them off the ground, yaw
 // dies quickly and the burn holds a straight line.
 const NITRO_STRAIGHT = 42000
@@ -399,6 +415,10 @@ export function createVehicle(world, body, corners) {
   let burn = 0
   let rest = LIFT_REARM
   let lift = 0
+  // Seconds both front tires have been up, and the speed (m/s) they last slapped down at.
+  let frontAir = 0
+  let frontSlam = 0
+  let caught = 0
   let pedalGive = 0
 
   function setMassScale(scale) {
@@ -424,6 +444,9 @@ export function createVehicle(world, body, corners) {
     burn = 0
     rest = LIFT_REARM
     lift = 0
+    frontAir = 0
+    frontSlam = 0
+    caught = 0
     pedalGive = 0
     setMassScale(1)
     for (const wheel of wheels) {
@@ -541,7 +564,8 @@ export function createVehicle(world, body, corners) {
       const origin = add(pos, rotate(q, { x: wheel.x, y: wheel.y + REST, z: wheel.z }))
       const hit = world.castRayAndGetNormal(
         new RAPIER.Ray(origin, down),
-        maxToi,
+        // A lifted front looks further down, to know how far below it the ground is.
+        wheel.front && droop < DROOP ? maxToi + LIFT_LOOK : maxToi,
         false,
         undefined,
         RAY_GROUPS,
@@ -549,6 +573,7 @@ export function createVehicle(world, body, corners) {
         body,
       )
       const raw = hit ? hit.timeOfImpact - wheel.radius : REST + DROOP + 1
+      wheel.gap = hit ? raw - REST : LIFT_LOOK
       let ny = hit ? hit.normal.y : 0
       let nx = hit ? hit.normal.x : 0
       let nz = hit ? hit.normal.z : 0
@@ -876,6 +901,34 @@ export function createVehicle(world, body, corners) {
     // off left nothing to see once the rears were loaded.
     const frontDown = (wheels[0].grounded ? 1 : 0) + (wheels[1].grounded ? 1 : 0)
     const rearDown = (wheels[2].grounded ? 1 : 0) + (wheels[3].grounded ? 1 : 0)
+    if (frontDown === 0) frontAir += dt
+    else {
+      // The nose dropping onto its front tires with the rear still planted. A whole jump is not this.
+      if (frontAir > SLAM_AIR && rearDown > 0) {
+        const wheel = wheels[0].grounded ? wheels[0] : wheels[1]
+        const vel = body.velocityAtPoint(add(pos, rotate(q, { x: 0, y: wheel.y, z: wheel.z })))
+        frontSlam = Math.max(frontSlam, -(vel.x * wheel.nx + vel.y * wheel.ny + vel.z * wheel.nz))
+        caught = SLAM_CATCH
+      }
+      frontAir = 0
+    }
+    if (caught > 0) {
+      caught -= dt
+      const deep = REST - (wheels[0].length + wheels[1].length) / 2
+      const grip = clamp((deep - SLAM_FROM) / 0.12, 0, 1)
+      if (frontDown === 2 && rearDown > 0 && grip > 0) {
+        const arm = wheels[0].z - COM.z
+        const vel = body.velocityAtPoint(add(pos, rotate(q, { x: 0, y: COM.y, z: wheels[0].z })))
+        const fall = -dot(vel, up)
+        // What the front axle feels of the truck's mass, since the hit both stops and turns it.
+        const felt = 1 / (1 / MASS + (arm * arm) / INERTIA.x)
+        if (fall > 0) {
+          const push = (felt * fall * grip) / SLAM_STOP
+          body.addForce(scale(up, push), true)
+          body.addTorque(scale(left, -push * arm), true)
+        }
+      }
+    }
     if (nitro > 0 && frontDown === 0 && rearDown > 0) {
       const av = body.angvel()
       const yawRate = av.x * up.x + av.y * up.y + av.z * up.z
@@ -892,7 +945,9 @@ export function createVehicle(world, body, corners) {
       ? clamp(burn / LIFT_RISE, 0, 1) * clamp((LIFT_HOLD + LIFT_FADE - burn) / LIFT_FADE, 0, 1) * (1 - 0.5 * Math.abs(steerIn))
       : 0
     lift = Math.max(kick, lift - dt / LIFT_FADE)
-    if (lift > 0 && rearDown === 2) {
+    // Still up from a boost: the short front reach marks it, so jumps and bumps are left alone.
+    const dropping = frontDown === 0 && wheels[0].droop < DROOP && wheels[1].droop < DROOP
+    if ((lift > 0 || dropping) && rearDown === 2) {
       const nx = (wheels[2].nx + wheels[3].nx) / 2
       const ny = (wheels[2].ny + wheels[3].ny) / 2
       const nz = (wheels[2].nz + wheels[3].nz) / 2
@@ -902,7 +957,21 @@ export function createVehicle(world, body, corners) {
       const hold = MASS * GRAVITY * (COM.z - wheels[2].z)
       const av = body.angvel()
       const pitchRate = av.x * left.x + av.y * left.y + av.z * left.z
-      body.addTorque(scale(left, -hold * LIFT_KICK * kick * room - pitchRate * LIFT_DAMP * lift), true)
+      const frontGap = (wheels[0].gap + wheels[1].gap) / 2
+      const rearGap = (wheels[2].gap + wheels[3].gap) / 2
+      const edge = frontGap - rearGap - nose * (wheels[0].z - wheels[2].z)
+      const firm = clamp((LIFT_EDGE - edge) / 0.2, 0, 1)
+      // The damping smooths the climb. On the way down it goes with the kick, so nothing holds the nose up.
+      const damp = LIFT_DAMP * (pitchRate > 0 ? kick + (lift - kick) * (1 - firm) : lift)
+      const drop = dropping ? LIFT_DROP * (1 - kick) * firm : 0
+      body.addTorque(scale(left, hold * (drop - LIFT_KICK * kick * room) - pitchRate * damp), true)
+      // A real weight on the front axle pulls the truck down as well as turning it. Turning alone, let go
+      // mid-climb, threw the rear off the ground.
+      body.addForce(scale({ x: nx, y: ny, z: nz }, (-hold * drop) / (wheels[0].z - COM.z)), true)
+      // Limit straps: only the nose should fly, so the body stops rising once the rear springs stretch.
+      const stretch = clamp(((wheels[2].length + wheels[3].length) / 2 - REST) / 0.04, 0, 1)
+      const climb = lin.x * nx + lin.y * ny + lin.z * nz
+      if (climb > 0) body.addForce(scale({ x: nx, y: ny, z: nz }, (-MASS * climb * stretch * firm) / LIFT_STRAP), true)
     }
 
     // Weight only while the wheels are on the ground. A bounce mid-landing
@@ -930,6 +999,12 @@ export function createVehicle(world, body, corners) {
     },
     get flow() {
       return flow
+    },
+    // Speed (m/s) of the hardest front slam since the last call, 0 if none. Reading it clears it.
+    takeFrontSlam() {
+      const hit = frontSlam
+      frontSlam = 0
+      return hit
     },
     get steerAngle() {
       return steerAngle
