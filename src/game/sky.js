@@ -132,6 +132,7 @@ export async function createSky({ renderer, scene, debug }) {
       made.lensFlare.intensity = s.flareIntensity
       made.lensFlare.ghostIntensity = s.flareGhostIntensity
       made.lensFlare.scale = s.flareScale
+      made.lensFlare.enabled = !debug.wireframe
     }
     SUN_OFFSET.setFromSphericalCoords(
       SUN_DISTANCE,

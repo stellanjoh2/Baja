@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
 import { pointAtS, terrainHeight, TRACK_HALF } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { makeStepBlend } from './stepBlend.js'
 
 // Road cone from models/source/RoadCone.obj. The MTL had no texture, so the
 // glb is a 0.92 m cone with an orange body and a white band. SCALE lifts that
@@ -157,6 +158,8 @@ export function addCones(world, scene, RAPIER) {
   const local = new THREE.Vector3()
   const knocks = []
   let echoing = false
+  const blend = makeStepBlend()
+  const pickBody = (cone) => cone.body
 
   function overlaps(body, truck) {
     const t = truck.translation()
@@ -232,13 +235,17 @@ export function addCones(world, scene, RAPIER) {
     return out
   }
 
-  function sync() {
+  // Before each physics step in slow motion, so sync(alpha) can blend.
+  function rememberStep() {
+    blend.remember(bodies, pickBody)
+  }
+
+  // alpha: how far the frame is between the last two steps; null at full speed.
+  function sync(alpha = null) {
+    blend.frame(alpha)
     if (meshes.length === 0) return
     for (let i = 0; i < bodies.length; i++) {
-      const t = bodies[i].body.translation()
-      const r = bodies[i].body.rotation()
-      dummy.position.set(t.x, t.y, t.z)
-      dummy.quaternion.set(r.x, r.y, r.z, r.w)
+      blend.pose(bodies[i].body, alpha, dummy.position, dummy.quaternion)
       dummy.scale.setScalar(SCALE)
       foot.set(0, -HEIGHT / 2, 0).applyQuaternion(dummy.quaternion)
       dummy.position.add(foot)
@@ -259,5 +266,5 @@ export function addCones(world, scene, RAPIER) {
     }
     sync()
   })
-  return { sync, hit, knock, takeKnocks }
+  return { sync, rememberStep, hit, knock, takeKnocks }
 }

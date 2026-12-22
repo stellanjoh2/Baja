@@ -31,7 +31,7 @@ const FAR = 78
 const CHUNK = 32
 // Linear colors. The root is the soil's own color, darkened, so tufts grow out of the ground.
 // Tips go from olive to straw. The grade cuts green, so these sit greener than they read.
-const ROOT_SHADE = 0.65
+const ROOT_SHADE = 0.88
 const TIP_GREEN = new THREE.Color().setRGB(0.19, 0.33, 0.05, THREE.LinearSRGBColorSpace)
 const TIP_STRAW = new THREE.Color().setRGB(0.36, 0.31, 0.1, THREE.LinearSRGBColorSpace)
 // Wind, meters of tip travel at gain 1, and how fast. Shares the foliage clock, so gusts move together.
@@ -131,7 +131,7 @@ function grassMaterial(clock, gain) {
   // Tips take some of the soil's brightness, so tufts in shade-tinted ground stay in step with it.
   const light = length(soil).div(0.27).clamp(0.6, 1.4)
   // The dev menu's Grass brightness and hue, its own pair: the foliage pair is tuned for texture maps.
-  m.colorNode = shiftHue(mix(soil.mul(ROOT_SHADE), tip.mul(light), smoothstep(0, 0.85, blade.x)), GRASS_HUE).mul(GRASS_GAIN)
+  m.colorNode = shiftHue(mix(soil.mul(ROOT_SHADE), tip.mul(light), smoothstep(0, 0.6, blade.x)), GRASS_HUE).mul(GRASS_GAIN)
   aoOff(m)
   return m
 }

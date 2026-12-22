@@ -54,7 +54,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   showLoading('Placing crowd')
   const crowd = await createCrowd(scene)
   showLoading('Planting')
-  createFlora(scene, crowd.spots)
+  createFlora(scene, crowd.spots, { world, RAPIER })
   showLoading('Loading props')
   const heli = await createHelicopter(scene)
   if (import.meta.env.DEV) globalThis.__baja.heli = heli

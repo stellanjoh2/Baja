@@ -20,15 +20,15 @@ const WASH_GAIN = 1
 // Rotor wash noise band, Hz.
 const WASH_LOW = 230
 const WASH_HIGH = 1600
-// How hard the blades chop the wash: 0 steady, 1 gaps between slaps. More under load.
-const CHOP_DEPTH = 0.8
-const CHOP_LOAD = 0.25
-// Makes the voice as loud as the old heli-loop.opus at the same gain, so the mix holds.
-const VOICE_TRIM = 0.126
+// How hard the blades chop the wash: 0 steady, higher is a harder whop. More under load.
+const CHOP_DEPTH = 1.25
+const CHOP_LOAD = 0.3
+// Voice RMS ~0.2 at full gain: about 9 dB over the old recorded loop, which was too quiet to notice.
+const VOICE_TRIM = 0.34
 
 // Hearing range, metres: full inside FULL, gone past HEAR.
-const HEAR_DIST = 140
-const FULL_DIST = 36
+const HEAR_DIST = 220
+const FULL_DIST = 40
 // Close pass, still under the music.
 const HELI_LEVEL = 0.22 * 10 ** (8 / 20)
 // Brightness: a muffled thud at the edge of hearing, the full wash close by.
@@ -101,10 +101,10 @@ export function buildHeliVoice(ctx) {
   low.connect(high)
   high.connect(chop)
   chop.connect(out)
-  // Slap shape: a raised cosine squared, 3/8 - cos/2 + cos2/8, as a zero-mean wave that
-  // swings the wash's gain around WASH_GAIN, at the blade rate.
+  // Slap shape: a raised cosine to the 4th, a short whop with a gap after it, as a zero-mean
+  // wave (it swings between -0.27 and 0.73) that swings the wash's gain around WASH_GAIN.
   const slap = ctx.createOscillator()
-  slap.setPeriodicWave(periodic(ctx, [-0.5, 0.125], true))
+  slap.setPeriodicWave(periodic(ctx, [-0.4375, 0.21875, -0.0625, 0.0078125], true))
   slap.frequency.value = BLADE_HZ
   const slapDepth = ctx.createGain()
   slapDepth.gain.value = WASH_GAIN * CHOP_DEPTH

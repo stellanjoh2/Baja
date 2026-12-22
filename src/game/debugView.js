@@ -1,6 +1,7 @@
 // Views over the picture: wireframe (F4, dev) and the frame and triangle counter (F, Show FPS in the
 // settings, or ?fps in the address, so a phone can show it too).
 import * as THREE from 'three/webgpu'
+import { color, vec4 } from 'three/tsl'
 import { actions } from './input.js'
 
 // `getCamera`, because the camera is made after this. `onWireframe` runs after a switch.
@@ -8,6 +9,8 @@ export function createDebugView({ renderer, scene, getCamera, onWireframe }) {
   // F4: force every mesh through one wire material so density reads clearly.
   let wireframeOn = false
   const wireMat = new THREE.MeshBasicNodeMaterial({ color: 0x44ffc4, fog: false, wireframe: true })
+  // A fixed output, or three multiplies in each instance's tint: the ground-matched boulders came out blue.
+  wireMat.outputNode = vec4(color(0x44ffc4), 1)
   const wireSaved = new Map()
   const wireHud = document.createElement('div')
   wireHud.className = 'wire-hud'

@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { pointAtS, pointAtT, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { makeStepBlend } from './stepBlend.js'
 import { RED, YELLOW } from './palette.js'
 import { aoOff } from './aoMarks.js'
 
@@ -20,8 +21,9 @@ const RAIL_R = 0.022
 const POST_R = 0.024
 const BAR_R = 0.009
 
-function tube(radius, length, axis, x, y, z, segments) {
-  const geo = new THREE.CylinderGeometry(radius, radius, length, segments)
+// open: no end caps, for tubes whose ends sit inside a post or rail.
+function tube(radius, length, axis, x, y, z, segments, open = false) {
+  const geo = new THREE.CylinderGeometry(radius, radius, length, segments, 1, open)
   if (axis === 'z') geo.rotateX(Math.PI / 2)
   else if (axis === 'x') geo.rotateZ(Math.PI / 2)
   geo.translate(x, y, z)
@@ -48,8 +50,8 @@ export function barrierGeometry() {
   const steel = [
     tube(POST_R, topY - 0.02, 'y', 0, (topY + 0.02) / 2, postZ, 8),
     tube(POST_R, topY - 0.02, 'y', 0, (topY + 0.02) / 2, -postZ, 8),
-    tube(RAIL_R, railLen, 'z', 0, topY, 0, 8),
-    tube(0.018, railLen, 'z', 0, botY, 0, 8),
+    tube(RAIL_R, railLen, 'z', 0, topY, 0, 8, true),
+    tube(0.018, railLen, 'z', 0, botY, 0, 8, true),
     box(FOOT, 0.02, 0.07, 0, 0.01, postZ),
     box(FOOT, 0.02, 0.07, 0, 0.01, -postZ),
   ]
@@ -58,7 +60,7 @@ export function barrierGeometry() {
   const barLen = topY - botY
   for (let i = 0; i < bars; i++) {
     const z = -inner / 2 + (inner / (bars - 1)) * i
-    steel.push(tube(BAR_R, barLen, 'y', 0, (topY + botY) / 2, z, 6))
+    steel.push(tube(BAR_R, barLen, 'y', 0, (topY + botY) / 2, z, 6, true))
   }
 
   const span = railLen - 0.14
@@ -189,12 +191,17 @@ export function addStartBarriers(world, scene, RAPIER) {
     bodies.push(body)
   })
 
-  function sync() {
+  const blend = makeStepBlend()
+  // Before each physics step in slow motion, so sync(alpha) can blend.
+  function rememberStep() {
+    blend.remember(bodies)
+  }
+
+  // alpha: how far the frame is between the last two steps; null at full speed.
+  function sync(alpha = null) {
+    blend.frame(alpha)
     for (let i = 0; i < bodies.length; i++) {
-      const t = bodies[i].translation()
-      const r = bodies[i].rotation()
-      dummy.position.set(t.x, t.y, t.z)
-      dummy.quaternion.set(r.x, r.y, r.z, r.w)
+      blend.pose(bodies[i], alpha, dummy.position, dummy.quaternion)
       foot.set(0, -HEIGHT / 2, 0).applyQuaternion(dummy.quaternion)
       dummy.position.add(foot)
       dummy.updateMatrix()
@@ -214,5 +221,5 @@ export function addStartBarriers(world, scene, RAPIER) {
     group.add(mesh)
   }
   scene.add(group)
-  return { sync }
+  return { sync, rememberStep }
 }

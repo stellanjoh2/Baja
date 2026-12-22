@@ -51,6 +51,8 @@ async function main() {
     scene,
     getCamera: () => camera,
     onWireframe: () => {
+      // Wireframe is raw: no tone mapping here, and no post chain in the frame loop.
+      renderer.toneMapping = debug.wireframe ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping
       applyLook(tuner.settings)
       grade?.invalidate()
     },
@@ -160,11 +162,18 @@ async function main() {
     // World time. Cameras and the HUD stay on the real clock.
     const simDt = photoStep ? 1 / 60 + 1e-6 : dt * timeScale
     if (!game.paused) crashCam.advance(dt, simDt, timeScale)
+    // Slow motion steps physics less often than frames: blend flying props between steps then.
+    const slowMo = !photoStep && timeScale > 0 && timeScale < 1
     if (!game.paused) {
       accumulator += simDt
       let steps = 0
       while (accumulator >= 1 / 60 && steps < 4) {
         visuals.rememberStep()
+        if (slowMo) {
+          props.startBarriers.rememberStep()
+          props.cones.rememberStep()
+          props.fences.rememberStep()
+        }
         game.online?.beginStep(now - (accumulator - 1 / 60) * 1000)
         try {
           car.input = sim.simulate(1 / 60)
@@ -181,10 +190,12 @@ async function main() {
     } else {
       accumulator = 0
     }
-    props.startBarriers.sync()
-    props.cones.sync()
-    props.fences.sync()
-    visuals.update(dt, simDt, clamp(accumulator * 60, 0, 1))
+    const stepAlpha = clamp(accumulator * 60, 0, 1)
+    const propAlpha = slowMo ? stepAlpha : null
+    props.startBarriers.sync(propAlpha)
+    props.cones.sync(propAlpha)
+    props.fences.sync(propAlpha)
+    visuals.update(dt, simDt, stepAlpha)
 
     const shots = intro.read(simDt)
     const { counting, introBlend, cineShot } = shots
@@ -255,8 +266,11 @@ async function main() {
     }
     game.online?.placeTag(camera)
     try {
-      grade.setSun(flareDir)
-      grade.render()
+      if (debug.wireframe) renderer.render(scene, camera)
+      else {
+        grade.setSun(flareDir)
+        grade.render()
+      }
       game.photo.afterRender()
     } catch (error) {
       game.hud.setStatus(error.message || String(error))

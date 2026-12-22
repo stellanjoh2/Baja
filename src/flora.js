@@ -47,6 +47,7 @@ import { nearYacht } from './yacht.js'
 import { barrierSpots } from './barriers.js'
 import { createGrass } from './grass.js'
 import { roadBarrierSpots, ROAD_BARRIER_R } from './roadBarriers.js'
+import { WORLD_GROUPS } from './vehicle.js'
 
 // Stylized cactus pack, split by scripts/cacti_blender.py: Cactus_01/02 prickly pears (1.56 and 1.32 m at source),
 // Cactus_03/04 barrels (0.33 and 0.49 m). The scatter keeps its two groups of spots, so no random draw moves:
@@ -121,6 +122,80 @@ const PLANT_STRETCH = 0.08
 const GARDEN_PLANT_STRETCH = 0.05
 // Air between footprints, so a plant stands on its own ground.
 const STAND_GAP = 0.5
+// Palms at the foot of the bluff on the ocean drive's waterfront, leaning out over the road so trucks on
+// the inland lane pass under the fronds (asked for on 2026-12-21). t is where the sea runs beside the road
+// and the bluff rises on the other side. They stand inside the trucks' reach, so each trunk gets a
+// collider. Placed last, with their own seed, clear of everything already standing, so nothing placed
+// before them moves.
+const OVERHANG = {
+  t: [0.4484, 0.4731],
+  step: [6.5, 9],
+  // Meters from the centerline, inland: 4 m up the bluff, whose foot is about 11 m out. Any closer and the
+  // chase camera clips the trunks.
+  lateral: [15.2, 16.8],
+  // Past the first two, which the trucks meet first, the rest stand looser: uneven gaps, some further
+  // up the bluff, so they read as grown rather than planted in a row.
+  looseStep: [8.5, 17],
+  looseLateral: [15.2, 20.5],
+  size: [1.75, 2.1],
+  // Radians the whole tree tips toward the road on top of its own lean, and how far a lean may swing
+  // off pointing straight at the road.
+  tip: [0.16, 0.26],
+  swing: 0.3,
+  spacing: 5.5,
+  // Meters clear of a spectator's feet. Tighter than CROWD_CLEAR: these stand right behind the shore crowd.
+  people: 1.6,
+  trunk: { r: 0.5, h: 3.4 },
+}
+
+function placeOverhangPalms(rand, crowdSpots, standing) {
+  const placed = []
+  const s0 = pointAtT(OVERHANG.t[0]).s
+  const s1 = pointAtT(OVERHANG.t[1]).s
+  const room = (x, z) =>
+    standing.every((c) => Math.hypot(c.x - x, c.z - z) >= c.r + PALM_TRUNK) &&
+    clear(x, z, placed, OVERHANG.spacing) &&
+    crowdSpots.every((c) => Math.hypot(c.x - x, c.z - z) >= OVERHANG.people) &&
+    !nearBillboard(x, z) && !nearPowerLine(x, z, 2) && !nearFence(x, z) &&
+    terrainHeight(x, z) > WATER_LEVEL + 0.8
+  const loose = () => placed.length >= 2
+  for (let s = s0 + rand() * 3; s < s1; ) {
+    const p = pointAtS(s)
+    const [d0, d1] = loose() ? OVERHANG.looseLateral : OVERHANG.lateral
+    for (let k = 0; k < 8; k++) {
+      // Inland is the negative side: (x - fz d, z + fx d).
+      const d = d0 + rand() * (d1 - d0)
+      const x = p.x - p.fz * d
+      const z = p.z + p.fx * d
+      if (!room(x, z)) continue
+      placed.push({ x, z })
+      break
+    }
+    const [a, b] = loose() ? OVERHANG.looseStep : OVERHANG.step
+    s += a + rand() * (b - a)
+  }
+  return placed
+}
+
+// A trunk collider for each, up the trunk's first meters as it leans and tips.
+function addOverhangTrunks(palms, lean, physics) {
+  if (!physics) return
+  const { world, RAPIER } = physics
+  const { r, h } = OVERHANG.trunk
+  for (const p of palms) {
+    const stem = lean.stemAt(h / 2 / p.size)
+    const out = Math.hypot(stem.x, stem.z) * p.size + Math.sin(p.tip) * (h / 2)
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
+    world.createCollider(
+      RAPIER.ColliderDesc.cylinder(h / 2, r)
+        .setTranslation(p.x + Math.cos(p.heading) * out, terrainHeight(p.x, p.z) + h / 2 - 0.3, p.z + Math.sin(p.heading) * out)
+        .setFriction(0.6)
+        .setCollisionGroups(WORLD_GROUPS),
+      body,
+    )
+  }
+}
+
 // A truck's far corner reaches this far past the reset line. Same figure the palms use.
 const TRUCK_REACH = 2.8
 // A few meters past the truck's reach. Farther than this and a low plant drops out of the cab view.
@@ -1752,6 +1827,8 @@ function layFoot(face, out) {
   return left
 }
 
+const _tip = new THREE.Quaternion()
+const _tipAxis = new THREE.Vector3()
 // stretch: how far height and girth may drift apart, so repeats of one mesh read as different plants.
 // onFace: sit on the ground triangle and lean halfway with it. sink is extra bury, used by palms.
 function addInstances(drawn, parts, spots, range, tilt, rand, stretch = 0, castShadow = true, onFace = false, sink = 0) {
@@ -1772,6 +1849,8 @@ function addInstances(drawn, parts, spots, range, tilt, rand, stretch = 0, castS
       const left = layFoot(face ?? { nx: 0, ny: 1, nz: 0 }, dummy.quaternion)
       dummy.position.y -= Math.sin(left) * PALM_FOOT * scale
       dummy.rotateY(Math.atan2(lean.z, lean.x) - p.heading)
+      // An extra tip toward the heading, for palms meant to hang out over something.
+      if (p.tip) dummy.quaternion.premultiply(_tip.setFromAxisAngle(_tipAxis.set(Math.sin(p.heading), 0, -Math.cos(p.heading)), p.tip))
     } else if (face) {
       dummy.quaternion.setFromUnitVectors(_up, leanHalfway(face))
       dummy.rotateY(rand() * Math.PI * 2)
@@ -1783,6 +1862,10 @@ function addInstances(drawn, parts, spots, range, tilt, rand, stretch = 0, castS
     dummy.updateMatrix()
     if (palmHeight) {
       const crown = palmCrown({ ...p, size: scale }, lean)
+      if (p.tip) {
+        crown.x += Math.cos(p.heading) * Math.sin(p.tip) * palmHeight * scale
+        crown.z += Math.sin(p.heading) * Math.sin(p.tip) * palmHeight * scale
+      }
       PALM_TOPS.push({ x: crown.x, z: crown.z, top: dummy.position.y + palmHeight * dummy.scale.y })
     }
     if (p.hidden) dummy.matrix.makeScale(0, 0, 0).setPosition(dummy.position)
@@ -1954,7 +2037,7 @@ async function grassSpots(patches, avoid) {
   return spots
 }
 
-export async function createFlora(scene, crowdSpots = []) {
+export async function createFlora(scene, crowdSpots = [], physics = null) {
   const rand = mulberry32(4242)
   // Whole-island meshes, one per kind and scatter. They reach the scene cut into groups, as the last step.
   const drawn = []
@@ -2162,7 +2245,23 @@ export async function createFlora(scene, crowdSpots = []) {
     addInstances(drawn, kind.parts, offMission(island.placed.filter((p) => p.kind === kind && onGrass(p))), PLANTS.scale, 0, islandRand, PLANT_STRETCH, false, true)
     addInstances(drawn, kind.parts, bayPlants.filter((p) => p.kind === kind && onGrass(p)), PLANTS.scale, 0, bayRand, PLANT_STRETCH, false, true)
   }
+  const overRand = mulberry32(4127)
+  const overPalms = placeOverhangPalms(overRand, crowdSpots, [
+    ...standing,
+    ...extraCacti.map((p) => ({ x: p.x, z: p.z, r: 1 })),
+    ...palms.map((p) => ({ x: p.x, z: p.z, r: PALM_TRUNK })),
+  ])
+  const leaner = palmKinds.findIndex((parts) => parts.lean)
+  for (const p of overPalms) {
+    p.kind = leaner
+    p.size = OVERHANG.size[0] + overRand() * (OVERHANG.size[1] - OVERHANG.size[0])
+    p.tip = OVERHANG.tip[0] + overRand() * (OVERHANG.tip[1] - OVERHANG.tip[0])
+    const road = nearestOnTrack(p.x, p.z)
+    p.heading = Math.atan2(road.z - p.z, road.x - p.x) + (overRand() * 2 - 1) * OVERHANG.swing
+  }
+  addInstances(drawn, palmKinds[leaner], overPalms, PALMS.scale, 0, overRand, PALM_STRETCH, true, true, PALM_SINK)
+  addOverhangTrunks(overPalms, palmKinds[leaner].lean, physics)
   addInstanceGroups(scene, drawn, swayReach, WIND_GAIN)
-  const grassAvoid = [...taken, ...islandPalms.map((p) => ({ x: p.x, z: p.z, r: PALM_TRUNK })), ...bayTaken]
+  const grassAvoid = [...taken, ...islandPalms.map((p) => ({ x: p.x, z: p.z, r: PALM_TRUNK })), ...bayTaken, ...overPalms.map((p) => ({ x: p.x, z: p.z, r: PALM_TRUNK }))]
   grassSpots(lawns, grassAvoid).then((spots) => createGrass(scene, spots, { clock: WIND_CLOCK, gain: WIND_GAIN }))
 }

@@ -115,10 +115,13 @@ def lathe(name, profile, sides, mat, smooth=False, caps=(True, True), turn=0.0):
                 rings[i + 1][(s + 1) % sides],
                 rings[i + 1][s],
             ))
+    # Caps get their own verts, so smooth sides don't bend their normals and the rim stays crisp.
+    def cap(ring):
+        return [bm.verts.new(v.co) for v in ring] if smooth else ring
     if caps[0]:
-        bm.faces.new(list(reversed(rings[0])))
+        bm.faces.new(list(reversed(cap(rings[0]))))
     if caps[1]:
-        bm.faces.new(rings[-1])
+        bm.faces.new(cap(rings[-1]))
     return mesh_object(name, bm, mat, smooth)
 
 
@@ -284,7 +287,7 @@ def insulator(name, origin):
 def build_pole_parts():
     # A flat facet faces each way along the road, for the arm, the plate and the climbing irons.
     turn = math.pi / SIDES
-    pole = grain(lathe('Shaft', SHAFT, SIDES, WOOD, caps=(False, True), turn=turn), (0, 0, 1), around=True)
+    pole = grain(lathe('Shaft', SHAFT, SIDES, WOOD, smooth=True, caps=(False, True), turn=turn), (0, 0, 1), around=True)
     arm = grain(
         chamfer_box('Arm', -ARM_HALF, ARM_HALF, 0, ARM_Z, ARM_W, ARM_H, 0.035, WOOD),
         (1, 0, 0), tint=0.94, phase=0.37,
@@ -306,14 +309,14 @@ def build_pole_parts():
         parts.append(spool(f'SpoolTop{side}', 0, TOP_WIRE_Z, side * TOP_FACE))
     for z in (2.2, 9.0):
         r = pole_radius(z) + 0.028
-        parts.append(lathe(f'Hoop{z}', [(z - 0.085, r), (z + 0.085, r)], SIDES, IRON, turn=turn))
+        parts.append(lathe(f'Hoop{z}', [(z - 0.085, r), (z + 0.085, r)], SIDES, IRON, smooth=True, turn=turn))
     for i in range(5):
         parts.append(staple(f'Staple{i}', 2.9 + i * 1.3))
 
     for x, z in ((-OUTER_X, ARM_TOP), (OUTER_X, ARM_TOP), (0, POLE_H)):
         # The outer pins sink a little into the arm.
         base = z - 0.01 if x else z
-        pin = lathe(f'Pin{x}', [(base, 0.085), (base + PIN_H, 0.07)], 6, IRON, caps=(False, False))
+        pin = lathe(f'Pin{x}', [(base, 0.085), (base + PIN_H, 0.07)], 6, IRON, smooth=True, caps=(False, False))
         for v in pin.data.vertices:
             v.co.x += x
         parts += [pin, insulator(f'Bell{x}', (x, 0, base + PIN_H))]
@@ -344,12 +347,12 @@ def assemble(parts, name):
 def transformer_parts():
     # Hung on +X, the side that faces the road once the pole is yawed.
     cx, cz, r = 0.63, 8.3, 0.31
-    can = lathe('Can', [(cz - 0.42, r), (cz + 0.40, r)], SIDES, CAN)
+    can = lathe('Can', [(cz - 0.42, r), (cz + 0.40, r)], SIDES, CAN, smooth=True)
     for v in can.data.vertices:
         v.co.x += cx
     bands = []
     for dz in (-0.27, 0.17):
-        band = lathe(f'CanBand{dz}', [(cz + dz, r + 0.022), (cz + dz + 0.085, r + 0.022)], SIDES, BAND)
+        band = lathe(f'CanBand{dz}', [(cz + dz, r + 0.022), (cz + dz + 0.085, r + 0.022)], SIDES, BAND, smooth=True)
         for v in band.data.vertices:
             v.co.x += cx
         bands.append(band)

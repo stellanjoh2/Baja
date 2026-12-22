@@ -4,6 +4,7 @@ import { pointAtS, terrainHeight } from './track.js'
 import { PROP_GROUPS } from './vehicle.js'
 import { aoOff } from './aoMarks.js'
 import { dressWood } from './wood.js'
+import { makeStepBlend } from './stepBlend.js'
 
 // Wooden farm fences around the center chicane's mesa (the farm zone) and the park
 // inside the beach loop, from fence_kit.glb (scripts/fence_blender.py). The wood is wood.js.
@@ -179,6 +180,8 @@ const _e = new THREE.Euler()
 const _lean = new THREE.Quaternion()
 const _axis = new THREE.Vector3()
 const _foot = new THREE.Vector3()
+const _at = new THREE.Vector3()
+const _pickBody = (plank) => plank.body
 
 function sectionMatrix({ a, b }, out) {
   const ux = (b.x - a.x) / SEG
@@ -652,7 +655,16 @@ export function addFences(world, scene, RAPIER) {
     })
   }
 
-  function sync() {
+  const blend = makeStepBlend()
+  // Before each physics step in slow motion, so sync(alpha) can blend.
+  function rememberStep() {
+    blend.remember(loose, _pickBody)
+    blend.remember(loosePosts, _pickBody)
+  }
+
+  // alpha: how far the frame is between the last two steps; null at full speed.
+  function sync(alpha = null) {
+    blend.frame(alpha)
     for (const post of loosePosts) {
       if (!post.buried) continue
       const t = post.body.translation()
@@ -663,19 +675,19 @@ export function addFences(world, scene, RAPIER) {
       post.collider.setHalfExtents(post.half)
       post.collider.setTranslationWrtParent({ x: 0, y: 0, z: 0 })
     }
-    for (const list of [loose, loosePosts]) drawLoose(list)
+    for (const list of [loose, loosePosts]) drawLoose(list, alpha)
   }
 
-  function drawLoose(list) {
+  function drawLoose(list, alpha) {
     for (const plank of list) {
       // Asleep and already drawn where it lies: nothing to upload.
       if (plank.placed && plank.body.isSleeping()) continue
-      const t = plank.body.translation()
-      const r = plank.body.rotation()
-      _m.makeRotationFromQuaternion(_q.set(r.x, r.y, r.z, r.w)).setPosition(t.x, t.y, t.z).multiply(plank.rest)
+      const blended = blend.pose(plank.body, alpha, _at, _q)
+      _m.makeRotationFromQuaternion(_q).setPosition(_at).multiply(plank.rest)
       plank.mesh.setMatrixAt(plank.slot, _m)
       plank.mesh.instanceMatrix.needsUpdate = true
-      plank.placed = true
+      // A blended pose is not where it lies yet: draw it again next frame.
+      plank.placed = !blended || alpha >= 1
     }
   }
 
@@ -758,5 +770,5 @@ export function addFences(world, scene, RAPIER) {
     ready = true
     for (const msg of pending.splice(0)) applyRemote(msg)
   })
-  return { hit, sync, reset, applyRemote, takeKnocks }
+  return { hit, sync, rememberStep, reset, applyRemote, takeKnocks }
 }
