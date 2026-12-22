@@ -78,12 +78,13 @@ function mergeable(o) {
     && !o.geometry.attributes.tangent && !Object.keys(o.geometry.morphAttributes).length
 }
 
-export function mergeProp(root) {
+// `keep(mesh)` leaves a mesh as it is, e.g. cloth whose shader waves it in its own space.
+export function mergeProp(root, { keep } = {}) {
   root.updateWorldMatrix(true, true)
   const toRoot = root.matrixWorld.clone().invert()
   const groups = new Map()
   root.traverse((o) => {
-    if (!mergeable(o)) return
+    if (!mergeable(o) || keep?.(o)) return
     const plain = isPlain(o.material)
     const layout = plain ? '' : ['uv', 'uv1', 'color'].map((name) => o.geometry.attributes[name]?.itemSize ?? 0).join()
     const key = [plain ? `paint${o.material.side}` : o.material.uuid, layout, o.castShadow, o.receiveShadow, o.renderOrder].join('|')

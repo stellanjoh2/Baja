@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { dot, float, texture, uniform, vec3 } from 'three/tsl'
+import { attribute, dot, float, texture, uniform, vec3 } from 'three/tsl'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { SUSPENSION } from './vehicle.js'
 
@@ -208,20 +208,27 @@ function mergeMovingParts(chassis, wheels, steeringWheel) {
     bone.traverse((o) => {
       // Wheels sit inside their hubs, so the walk meets them twice.
       if (!o.isMesh || o.isSkinnedMesh || Array.isArray(o.material)) return
-      if (!parts.has(o.material)) parts.set(o.material, new Set())
-      parts.get(o.material).add(o)
+      const key = finishKey(o.material) ?? o.material
+      if (!parts.has(key)) parts.set(key, new Set())
+      parts.get(key).add(o)
     })
   }
 
   const skeleton = restSkeleton(chassis, bones)
-  for (const [material, objects] of parts) {
-    if (!movingGeometries.has(material)) {
-      const baked = [...objects].map((o) => skinnedPart(o, bones, toChassis, true))
+  for (const [key, objects] of parts) {
+    const baking = typeof key === 'string'
+    const material = baking ? finishMaterial(key, objects) : key
+    if (!movingGeometries.has(key)) {
+      const baked = [...objects].map((o) => {
+        const geometry = skinnedPart(o, bones, toChassis, true)
+        if (baking) addFinish(geometry, o.material)
+        return geometry
+      })
       const geometry = mergeGeometries(baked, false)
       geometry.computeBoundingSphere()
-      movingGeometries.set(material, geometry)
+      movingGeometries.set(key, geometry)
     }
-    const geometry = movingGeometries.get(material)
+    const geometry = movingGeometries.get(key)
     const mesh = new THREE.SkinnedMesh(geometry, material)
     mesh.name = `Moving_${material.name || 'unnamed'}`
     mesh.receiveShadow = true
@@ -268,10 +275,84 @@ function skinnedPart(object, bones, toChassis, shaded = false) {
   return geometry
 }
 
+// Most truck materials share one texture and differ only in finish: roughness, metalness,
+// clearcoat, sheen and a steady glow. Those parts can share a single material that reads the
+// finish per vertex, so the body is one draw instead of fifteen. A clearcoat or sheen of 0 adds
+// exactly nothing in three's physical lighting, so parts without them look the same.
+// Left out: the repainted body panels (paintTruck swaps their material) and the per-truck lamps
+// (createLamps dims and lights them every frame).
+const FINISH_SKIP = [
+  'normalMap', 'bumpMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap', 'lightMap',
+  'displacementMap', 'envMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap', 'sheenColorMap',
+  'sheenRoughnessMap', 'specularIntensityMap', 'specularColorMap',
+]
+const finishMaterials = new Map()
+
+// Materials with the same key can share one finish material. Null: keep it as it is.
+function finishKey(mat) {
+  if (!mat.isMeshStandardMaterial || mat.isNodeMaterial || mat.userData.truckLamp || mat.userData.truckPaint) return null
+  if (FINISH_SKIP.some((name) => mat[name])) return null
+  if (mat.transparent || mat.alphaTest || mat.opacity !== 1 || mat.vertexColors || mat.wireframe || mat.flatShading) return null
+  if (!mat.depthWrite || !mat.depthTest) return null
+  if (mat.transmission || mat.iridescence || mat.anisotropy || mat.dispersion) return null
+  return ['finish', mat.map?.uuid, mat.side, mat.color.getHex(), mat.envMapIntensity, mat.fog, mat.toneMapped,
+    mat.ior ?? 1.5, mat.specularIntensity ?? 1, mat.specularColor?.getHex() ?? 0xffffff].join('|')
+}
+
+// One per key for every truck, so setTruckBrightness still reaches all of them through the color.
+function finishMaterial(key, objects) {
+  if (!finishMaterials.has(key)) {
+    const src = [...objects][0].material
+    const mat = new THREE.MeshPhysicalNodeMaterial({
+      map: src.map,
+      color: src.color,
+      side: src.side,
+      envMapIntensity: src.envMapIntensity,
+      fog: src.fog,
+      toneMapped: src.toneMapped,
+      ior: src.ior ?? 1.5,
+      specularIntensity: src.specularIntensity ?? 1,
+    })
+    if (src.specularColor) mat.specularColor.copy(src.specularColor)
+    if (src.userData.baseColor) mat.userData.baseColor = src.userData.baseColor.clone()
+    mat.name = 'M_TruckFinish'
+    const finish = attribute('finish', 'vec4')
+    const sheen = attribute('sheen', 'vec4')
+    mat.roughnessNode = finish.x
+    mat.metalnessNode = finish.y
+    mat.clearcoatNode = finish.z
+    mat.clearcoatRoughnessNode = finish.w
+    mat.sheenNode = sheen.xyz
+    mat.sheenRoughnessNode = sheen.w
+    mat.emissiveNode = attribute('glow', 'vec3')
+    finishMaterials.set(key, mat)
+  }
+  return finishMaterials.get(key)
+}
+
+// The part's own material, written into every vertex.
+function addFinish(geometry, mat) {
+  const count = geometry.attributes.position.count
+  const fill = (values) => {
+    const array = new Float32Array(count * values.length)
+    for (let i = 0; i < array.length; i++) array[i] = values[i % values.length]
+    return new THREE.BufferAttribute(array, values.length)
+  }
+  const sheen = mat.sheen > 0 ? mat.sheenColor.clone().multiplyScalar(mat.sheen) : new THREE.Color(0, 0, 0)
+  const glow = mat.emissive.clone().multiplyScalar(mat.emissiveIntensity)
+  geometry.setAttribute('finish', fill([mat.roughness, mat.metalness, mat.clearcoat ?? 0, mat.clearcoatRoughness ?? 0]))
+  geometry.setAttribute('sheen', fill([sheen.r, sheen.g, sheen.b, mat.sheenRoughness ?? 1]))
+  geometry.setAttribute('glow', fill([glow.r, glow.g, glow.b]))
+}
+
+// Every truck is a clone of the same model at its rest pose, so they share this geometry.
+const finishGeometries = new Map()
+
 // The truck GLB is ~280 separate meshes, each its own draw in the main and shadow passes.
-// Everything that never moves relative to the chassis is baked into one mesh per material
-// (19 for the stock truck). Hubs, wheels, shocks, suspension arms and the steering wheel
-// are left to mergeMovingParts because poseWheels moves them. Lamp materials are per truck, so they keep
+// Everything that never moves relative to the chassis is baked into one mesh per material,
+// and the materials that differ only in finish into one mesh between them (5 draws for the
+// stock truck). Hubs, wheels, shocks, suspension arms and the steering wheel are left to
+// mergeMovingParts because poseWheels moves them. Lamp materials are per truck, so they keep
 // lighting on their own after the merge.
 function mergeStaticParts(chassis, wheels, steeringWheel) {
   const moving = new Set()
@@ -301,10 +382,11 @@ function mergeStaticParts(chassis, wheels, steeringWheel) {
     for (const name of Object.keys(geometry.attributes)) {
       if (!['position', 'normal', 'uv'].includes(name)) geometry.deleteAttribute(name)
     }
-    const key = o.material
-    if (!groups.has(key)) groups.set(key, { geometries: [], castShadow: false, receiveShadow: false })
+    const key = finishKey(o.material) ?? o.material
+    if (!groups.has(key)) groups.set(key, { geometries: [], objects: [], castShadow: false, receiveShadow: false })
     const group = groups.get(key)
     group.geometries.push(geometry)
+    group.objects.push(o)
     group.castShadow ||= o.castShadow
     group.receiveShadow ||= o.receiveShadow
     merged.push(o)
@@ -317,8 +399,19 @@ function mergeStaticParts(chassis, wheels, steeringWheel) {
   }
 
   for (const o of merged) o.removeFromParent()
-  for (const [material, group] of groups) {
-    const mesh = new THREE.Mesh(mergeGeometries(group.geometries, false), material)
+  for (const [key, group] of groups) {
+    const baking = typeof key === 'string'
+    const material = baking ? finishMaterial(key, group.objects) : key
+    let geometry
+    if (!baking) geometry = mergeGeometries(group.geometries, false)
+    else {
+      if (!finishGeometries.has(key)) {
+        group.geometries.forEach((geo, i) => addFinish(geo, group.objects[i].material))
+        finishGeometries.set(key, mergeGeometries(group.geometries, false))
+      }
+      geometry = finishGeometries.get(key)
+    }
+    const mesh = new THREE.Mesh(geometry, material)
     mesh.name = `Static_${material.name || 'unnamed'}`
     mesh.castShadow = group.castShadow
     mesh.receiveShadow = group.receiveShadow
@@ -341,6 +434,7 @@ function createLamps(model) {
       const mesh = model.getObjectByName(name)
       if (!mesh?.material) continue
       mat ??= mesh.material.clone()
+      mat.userData.truckLamp = true
       mesh.material = mat
     }
     if (mat) {

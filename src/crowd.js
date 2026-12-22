@@ -568,9 +568,19 @@ function placeSpot(spot, rand, taken) {
     if (bold) close++
     // Face the road, loosely.
     const yaw = Math.atan2(-p.fz * spot.side, p.fx * spot.side) + (rand() - 0.5) * 1.1
-    people.push(step ? { x, y: homeY, z, yaw, ...step } : { x, y: homeY, z, yaw })
+    const dist = seat.dist
+    people.push(step ? { x, y: homeY, z, yaw, dist, ...step } : { x, y: homeY, z, yaw, dist })
   }
   return { center, people }
+}
+
+// Share of roadside spectators left out, those standing farthest from the road first.
+const CROWD_CUT = 0.2
+
+// The start crowd is spared; the whole cut comes from the other spots.
+function thinFarthest(people, spared) {
+  const far = people.filter((p) => !spared.has(p)).sort((a, b) => b.dist - a.dist)
+  for (const p of far.slice(0, Math.round(people.length * CROWD_CUT))) p.cut = true
 }
 
 function fillInstances(people, clips, rand) {
@@ -1177,10 +1187,19 @@ export async function createCrowd(scene) {
   let bodies = []
   let total = 0
   const spots = []
-  const addCluster = (people) => {
+  const addCluster = (placed) => {
+    if (placed.length === 0) return
+    // Flora and replay keep every stand, cut ones too, so no plant moves into a gap.
+    for (const p of placed) spots.push({ x: p.x, z: p.z })
+    // Cut people still draw their looks, so everyone kept keeps theirs.
+    const full = fillInstances(placed, baked.clips, rand)
+    const people = placed.filter((p) => !p.cut)
     if (people.length === 0) return
-    for (const p of people) spots.push({ x: p.x, z: p.z })
-    const data = fillInstances(people, baked.clips, rand)
+    const data = new Float32Array(people.length * STRIDE)
+    let row = 0
+    placed.forEach((p, i) => {
+      if (!p.cut) data.set(full.subarray(i * STRIDE, (i + 1) * STRIDE), STRIDE * row++)
+    })
     const geometry = clusterGeometry(baked.geometry, people, data)
     const mesh = new THREE.Mesh(geometry, material)
     mesh.castShadow = true
@@ -1241,7 +1260,10 @@ export async function createCrowd(scene) {
   for (const p of guests) claimStand(taken, p.x, p.z)
   for (const p of crew) claimStand(taken, p.x, p.z)
   for (const group of boats) for (const p of group) claimStand(taken, p.x, p.z)
-  for (const spot of SPOTS) addCluster(placeSpot(spot, rand, taken).people)
+  const roadside = SPOTS.map((spot) => placeSpot(spot, rand, taken).people)
+  const atStart = new Set(roadside.filter((_, i) => SPOTS[i].lip === CROWD_BEHIND).flat())
+  thinFarthest(roadside.flat(), atStart)
+  for (const people of roadside) addCluster(people)
   addCluster(guests)
   addCluster(crew)
   for (const group of boats) addCluster(group)

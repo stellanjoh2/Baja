@@ -104,12 +104,36 @@ function loadArt(loader, url) {
   return VIDEO.test(url) ? videoTexture(url) : loader.loadAsync(url)
 }
 
+// Grate, panel and steel are the same rust texture under three tints. One material, with each
+// part's tint as its vertex color (color × map × tint is the same product), so mergeProp joins them.
+const RUST = ['Billboard_Grate', 'Billboard_Panel', 'Billboard_Steel']
+
+function shareRust(source) {
+  const parts = RUST.map((name) => source.getObjectByName(name))
+  if (parts.some((o) => !o?.isMesh || !o.material.map)) return
+  const base = parts[2].material
+  if (parts.some((o) => o.material.map.source !== base.map.source || o.material.side !== base.side
+    || o.material.roughness !== base.roughness || o.material.metalness !== base.metalness)) return
+  const rust = base.clone()
+  rust.color.set(0xffffff)
+  rust.vertexColors = true
+  for (const o of parts) {
+    const { r, g, b } = o.material.color
+    const count = o.geometry.attributes.position.count
+    const tint = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) tint.set([r, g, b], i * 3)
+    o.geometry.setAttribute('color', new THREE.BufferAttribute(tint, 3))
+    o.material = rust
+  }
+}
+
 export async function createBillboards(scene, world, RAPIER) {
   const loader = new THREE.TextureLoader()
   const [gltf, ...arts] = await Promise.all([
     new GLTFLoader().loadAsync(MODEL_URL),
     ...SIGNS.map((sign) => loadArt(loader, sign.art)),
   ])
+  shareRust(gltf.scene)
   const group = new THREE.Group()
   group.name = 'Billboards'
   SIGNS.forEach((sign, i) => {

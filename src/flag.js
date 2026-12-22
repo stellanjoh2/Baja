@@ -4,6 +4,7 @@ import { GLTFLoader } from './loaders.js'
 import { GATES, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { advanceFlagWind, flagClothMaterial } from './flagWind.js'
+import { mergeProp } from './mergeProp.js'
 
 const MODEL_URL = '/models/flag.glb'
 // Hoist and fly of the exported cloth. Must match the resampled grid.
@@ -42,6 +43,16 @@ function checkerMap() {
   return map
 }
 
+// The wind in flagWind.js moves cloth at most ~0.35 m off its rest shape (0.31 across, 0.13 along).
+const WAVE_PAD = 0.5
+
+function padBounds(geometry, pad) {
+  geometry.computeBoundingSphere()
+  geometry.boundingSphere.radius += pad
+  geometry.computeBoundingBox()
+  geometry.boundingBox.expandByScalar(pad)
+}
+
 function plant(flag, finish, side) {
   const x = finish.x + finish.fx * FWD + finish.fz * side
   const z = finish.z + finish.fz * FWD - finish.fx * side
@@ -70,9 +81,11 @@ export async function createFlag(scene, world, RAPIER) {
     o.receiveShadow = true
     if (o.material.map) o.material.map.anisotropy = 8
     if (o.name !== 'Flag') return
-    // The waved cloth leaves the flat bounding box.
-    o.frustumCulled = false
+    // The waved cloth leaves the flat bounding box by about 0.35 m: pad it, and it can cull.
+    padBounds(o.geometry, WAVE_PAD)
   })
+  // Base, pole and rope are plain paints: one draw. The cloth keeps its own.
+  mergeProp(source)
 
   const finish = GATES[0]
   const cloth = { map: checkerMap(), color: new THREE.Color(0xffffff), roughness: 0.84, metalness: 0 }

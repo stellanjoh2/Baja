@@ -151,12 +151,13 @@ export function addPaddock(world, scene, RAPIER) {
 
   const root = new THREE.Group()
   root.name = 'Paddock'
+  // The tents are merged together below, so the row moves as one in M mode.
+  root.userData.placeable = true
   const placed = []
   TEAM_COLORS.forEach((color, i) => {
     const at = framePoint(BAY_FWD[i], BAY_LAT)
     const tent = tentGroup(roofGeo, skirtGeo, hemGeo, poleGeo, footGeo, stripeGeo, color)
     tent.name = `Tent_${i}`
-    tent.userData.placeable = true
     tent.position.set(at.x, terrainHeight(at.x, at.z), at.z)
     tent.rotation.y = at.yaw
     root.add(tent)
@@ -178,8 +179,10 @@ export function addPaddock(world, scene, RAPIER) {
         body,
       )
     })
-    mergeProp(tent)
   }
+  // All four tents at once: the row is always seen together, so roof, skirt, frame and feet are
+  // four draws for the lot instead of four each. Stripe colours are baked into the shared paint.
+  mergeProp(root)
 }
 
 // Two crew at the front corners of each bay, facing the tent.

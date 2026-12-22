@@ -470,7 +470,8 @@ function addBoathouse(parent, j) {
   j.box(0x827d72, 6, 0.5, len, x, (floor + y1) / 2 - 0.25, (z0 + z1) / 2, -Math.atan2(floor - y1, z0 - z1), 0, 0)
 }
 
-function addLoungers(parent, kit) {
+// still takes the shades as plain copies; mergeProp bakes them with the joinery and the bar.
+function addLoungers(parent, kit, still) {
   const spots = []
   // Two pairs on the sand either side of the fire, one row at the rail of the social deck.
   for (const dx of [-13, -9.6, 9.6, 13]) spots.push({ x: MID + dx, z: -177.4, sand: true })
@@ -493,7 +494,15 @@ function addLoungers(parent, kit) {
     const canopy = umbrella.getObjectByName('Canopy')
     canopy.material = canopy.material.clone()
     canopy.material.color.setHex(TINTS[i])
-    stamp(parent, umbrella, list, 'BeachShade')
+    // Same transform stamp() gave each instance: the spot, then the kit's parts under the root.
+    for (const s of list) {
+      const shade = umbrella.clone(true)
+      shade.name = 'BeachShade'
+      shade.position.set(s.x, s.y, s.z)
+      shade.rotation.set(0, s.yaw ?? 0, 0)
+      shade.scale.setScalar(s.scale ?? 1)
+      still.add(shade)
+    }
   })
 }
 
@@ -505,6 +514,12 @@ export async function createBeachfront(scene) {
   const group = new THREE.Group()
   group.name = 'Beachfront'
   scene.add(group)
+
+  // Everything that never moves and isn't a stamped kit piece: joinery, bar and shades. Merged at
+  // the end into one draw per material (wood, front-faced paint, double-sided paint).
+  const still = new THREE.Group()
+  still.name = 'BeachStill'
+  group.add(still)
 
   const { decks, posts } = deckPlan()
   stamp(group, dock.scene.getObjectByName('Dock_Straight'), decks, 'Boardwalk')
@@ -519,7 +534,7 @@ export async function createBeachfront(scene) {
   addVolleyball(group, j)
   addBoathouse(group, j)
   const flames = addFirePit(group, j)
-  j.flush(group, 'BeachJoinery')
+  j.flush(still, 'BeachJoinery')
 
   const bar = beach.scene.getObjectByName('BeachBar').clone(true)
   const at = barSpot()
@@ -533,8 +548,9 @@ export async function createBeachfront(scene) {
   const counter = grain(new THREE.BoxGeometry(size.x * barScale, size.y * barScale, size.z * barScale))
   bar.geometry = counter.scale(1 / barScale, 1 / barScale, 1 / barScale).translate(middle.x, middle.y, middle.z)
   bar.material = j.wood
-  group.add(mergeProp(bar))
-  addLoungers(group, beach.scene)
+  still.add(bar)
+  addLoungers(group, beach.scene, still)
+  mergeProp(still)
 
   const swimmers = [['SwimmerA', 10, 1.2], ['SwimmerB', 13, 2.7]].map(([name, dx, phase]) => {
     const swimmer = beach.scene.getObjectByName(name).clone(true)

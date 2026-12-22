@@ -262,6 +262,12 @@ function wakeGeometry() {
 const SKI_RED = 0xf5141e
 
 function prepareSki(root) {
+  // One repaint per source material, so the seven hull parts share it and mergeProp makes them one draw.
+  const repainted = new Map()
+  const repaint = (mat) => {
+    if (!repainted.has(mat)) repainted.set(mat, recolor(mat, SKI_RED, RED))
+    return repainted.get(mat)
+  }
   root.traverse((object) => {
     if (!object.isMesh) return
     object.castShadow = true
@@ -276,7 +282,7 @@ function prepareSki(root) {
       mat.metalness = 0
       mat.roughness = 0.72
     }
-    const painted = mats.map((mat) => (mat ? recolor(mat, SKI_RED, RED) : mat))
+    const painted = mats.map((mat) => (mat ? repaint(mat) : mat))
     object.material = Array.isArray(object.material) ? painted : painted[0]
   })
 }

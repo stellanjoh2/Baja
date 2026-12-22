@@ -11,19 +11,28 @@ Blender -b --factory-startup --python prototype/scripts/tv_van_blender.py
 """
 import math
 import os
+import sys
 
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import uv_safe_decimate  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODELS = os.path.join(HERE, '..', 'public', 'models')
 TEX = os.path.abspath(os.path.join(HERE, '..', 'originals', 'textures'))
-OUT = os.path.join(MODELS, 'tv_van.glb')
-BLEND = os.path.join(HERE, '..', 'originals', 'tv_van.blend')
+OUT = os.environ.get('TV_VAN_OUT', os.path.join(MODELS, 'tv_van.glb'))
+BLEND = os.environ.get('TV_VAN_BLEND', os.path.join(HERE, '..', 'originals', 'tv_van.blend'))
+# The food truck as bought: the game's copy has KTX2 textures, which Blender can't import.
+TRUCK = os.path.join(HERE, '..', 'originals', 'models', 'stylized_food_truck.glb')
 
 SWATCH = {n: i for i, n in enumerate(['charcoal', 'steel', 'body', 'dish', 'red', 'orange', 'teal'])}
 ROOF = 2.38
+# Body thinning (uv_safe_decimate.py), meters and degrees: the same limits as the food truck's in
+# glb_uv_safe_decimate_blender.py. The livery is left whole: its print must not move at all.
+THIN_TOL, THIN_TURN = 0.02, 12.0
 # Side panel: covers the hatch opening, stops behind the cab door and before the rear corner.
 SIDE = {'y0': -0.66, 'y1': 2.68, 'z0': 0.50, 'z1': 2.22, 'x0': 0.80, 'x1': 0.85}
 
@@ -33,7 +42,7 @@ def px(x, y):
 
 
 def load_body():
-    bpy.ops.import_scene.gltf(filepath=os.path.join(MODELS, 'stylized_food_truck.glb'))
+    bpy.ops.import_scene.gltf(filepath=TRUCK, merge_vertices=True)
     obj = next(o for o in bpy.data.objects if o.type == 'MESH')
     world = obj.matrix_world.copy()
     obj.parent = None
@@ -44,6 +53,7 @@ def load_body():
     obj.select_set(True)
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     strip(obj.data)
+    thin(obj)
     mat = obj.data.materials[0]
     mat.name = 'TvVanBody'
     bsdf = next(n for n in mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
@@ -90,6 +100,19 @@ def strip(me):
     bmesh.ops.delete(bm, geom=[bm.verts[i] for i, k in enumerate(key) if find(k) in gone], context='VERTS')
     bm.to_mesh(me)
     bm.free()
+
+
+def thin(obj):
+    """Drop what can go without moving the surface or the print; the bounding box stays exact."""
+    vs = [v.co for v in obj.data.vertices]
+    lo = [min(v[i] for v in vs) for i in range(3)]
+    hi = [max(v[i] for v in vs) for i in range(3)]
+
+    def keep(v):
+        return any(abs(v.co[i] - lo[i]) < 1e-5 or abs(v.co[i] - hi[i]) < 1e-5 for i in range(3))
+
+    before, after = uv_safe_decimate.decimate(obj, THIN_TOL, THIN_TURN, keep=keep)
+    print('thinned body', before, '->', after)
 
 
 class Kit:

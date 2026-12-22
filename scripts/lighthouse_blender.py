@@ -2,7 +2,8 @@
 
 The source arrives upside down at ~158k triangles, most of it in the round railing bars and the
 over-tessellated tower bands. It is flipped upright, joined per material, collapse-decimated to a
-landmark budget, centered on the origin with its base at y = 0, and its maps cut to TEX_SIZE.
+landmark budget, thinned further where that moves nothing (uv_safe_decimate.py), centered on the
+origin with its base at y = 0, and its maps cut to TEX_SIZE.
 
 Run headless:
     Blender -b --factory-startup --python prototype/scripts/lighthouse_blender.py
@@ -10,12 +11,16 @@ Run headless:
 import math
 import os
 
+import sys
+
 import bpy
 from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import uv_safe_decimate  # noqa: E402
 SRC = os.path.join(HERE, '..', 'originals', 'models', 'lighthouse.glb')
-OUT = os.path.join(HERE, '..', 'public', 'models', 'lighthouse.glb')
+OUT = os.environ.get('LIGHTHOUSE_OUT', os.path.join(HERE, '..', 'public', 'models', 'lighthouse.glb'))
 TEX_SIZE = 512
 # Fraction of faces kept per source mesh; tiny meshes (door, windows) are left alone.
 RATIOS = {
@@ -25,6 +30,9 @@ RATIOS = {
     'Lamp_Slate_0': 0.35,
     'Lamp_LampGlass_0': 0.35,
 }
+# After that collapse, uv_safe_decimate.py drops what else can go with the surface moving at most
+# SAFE_TOL meters and normals turning at most SAFE_TURN degrees, UVs and stripe borders kept in place.
+SAFE_TOL, SAFE_TURN = 0.03, 12.0
 
 bpy.ops.wm.read_homefile(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=SRC)
@@ -65,9 +73,14 @@ for o in meshes:
     for m in list(o.modifiers):
         bpy.ops.object.modifier_apply(modifier=m.name)
 
+# Bounds before the safe cut, so the model sits exactly where it did without it.
 pts = [v.co for o in meshes for v in o.data.vertices]
 lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
 hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+for o in meshes:
+    if RATIOS.get(o.name):
+        # Open borders (the red and white stripes meet there) keep every vertex, so no seam can open.
+        uv_safe_decimate.decimate(o, SAFE_TOL, SAFE_TURN, keep=lambda v: v.is_boundary)
 offset = Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))
 for o in meshes:
     for v in o.data.vertices:

@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GLTFLoader } from './loaders.js'
 import { framePoint, pointAtS, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
@@ -110,7 +111,45 @@ function bake(root, model) {
       parts.push({ geometry: slice(geo, group.start, group.count), material: paint(mat, model) })
     }
   })
-  return { parts, size }
+  // Body and wheels share the atlas: one geometry per material, so a model is two draws, not six.
+  const byMaterial = new Map()
+  for (const part of parts) {
+    if (!byMaterial.has(part.material)) byMaterial.set(part.material, [])
+    byMaterial.get(part.material).push(part.geometry)
+  }
+  const merged = [...byMaterial].map(([material, list]) => ({
+    material,
+    geometry: list.length > 1 ? mergeGeometries(list.map(compact)) : list[0],
+  }))
+  return { parts: merged, size }
+}
+
+// Only the vertices a slice uses, so merging doesn't copy the whole body for each material.
+function compact(geo) {
+  const index = geo.index.array
+  const remap = new Map()
+  const order = []
+  const next = new Uint32Array(index.length)
+  for (let i = 0; i < index.length; i++) {
+    let k = remap.get(index[i])
+    if (k === undefined) {
+      k = order.length
+      remap.set(index[i], k)
+      order.push(index[i])
+    }
+    next[i] = k
+  }
+  const out = new THREE.BufferGeometry()
+  for (const [name, attr] of Object.entries(geo.attributes)) {
+    // getComponent reads interleaved and normalized glTF data alike.
+    const array = new Float32Array(order.length * attr.itemSize)
+    order.forEach((v, i) => {
+      for (let c = 0; c < attr.itemSize; c++) array[i * attr.itemSize + c] = attr.getComponent(v, c)
+    })
+    out.setAttribute(name, new THREE.BufferAttribute(array, attr.itemSize))
+  }
+  out.setIndex(new THREE.BufferAttribute(next, 1))
+  return out
 }
 
 function plant(obj, spot, length, width) {

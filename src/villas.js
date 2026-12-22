@@ -4,7 +4,7 @@ import { WORLD_GROUPS } from './vehicle.js'
 import { LOTS, PAVING, RING, SEA_WALL_H, STREET, STREET_W, WALL_H, WALL_T, onBeachfront, onTerrace } from './neighbourhood.js'
 import { CHARCOAL, STUCCO, TEAL } from './palette.js'
 import { mergeProp } from './mergeProp.js'
-import { concreteMaterial, concreteUV } from './concrete.js'
+import { concretePaintMaterial, concreteUV, paintVertices } from './concrete.js'
 import { grainUV, woodMaterial } from './wood.js'
 import { roof, tileMaterial } from './roofs.js'
 
@@ -358,7 +358,7 @@ function plinths(parts) {
   return parts.filter((p) => p.col).map((p) => box(p.mat, p.w + 0.12, 0.35, p.d + 0.12, p.x, 0, p.z))
 }
 
-function addHouse(world, parent, RAPIER, name, parts, worldX, worldY, worldZ) {
+function addHouse(world, parent, RAPIER, name, parts, worldX, worldY, worldZ, paint) {
   const group = new THREE.Group()
   group.name = name
   // One mesh per material, split by whether it casts a shadow.
@@ -367,7 +367,7 @@ function addHouse(world, parent, RAPIER, name, parts, worldX, worldY, worldZ) {
     const key = `${p.mat.uuid}:${p.cast}`
     if (!bins.has(key)) bins.set(key, { mat: p.mat, cast: p.cast, boxes: [] })
     const block = p.geo?.() ?? new THREE.BoxGeometry(p.w, p.h, p.d).translate(p.x, p.y + p.h / 2, p.z)
-    bins.get(key).boxes.push(p.mat === mats.wood ? grainUV(block) : p.mat.name === WALLS ? concreteUV(block) : block)
+    bins.get(key).boxes.push(p.mat === mats.wood ? grainUV(block) : p.mat.name === WALLS ? paintVertices(concreteUV(block), paint) : block)
     if (!p.col) continue
     const body = world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(worldX + p.x, worldY + p.y + p.h / 2, worldZ + p.z),
@@ -477,7 +477,7 @@ function subtractRange(span, cuts) {
   return parts.filter(([a, b]) => b - a > 0.35)
 }
 
-function addWallRun(parent, world, RAPIER, name, segments, originX, originY, originZ, stucco) {
+function addWallRun(parent, world, RAPIER, name, segments, originX, originY, originZ, stucco, paint) {
   if (!segments.length) return
   const group = new THREE.Group()
   group.name = name
@@ -485,7 +485,7 @@ function addWallRun(parent, world, RAPIER, name, segments, originX, originY, ori
     const alongX = seg.along === 'x'
     const w = alongX ? seg.length : WALL_T
     const d = alongX ? WALL_T : seg.length
-    const mesh = new THREE.Mesh(concreteUV(new THREE.BoxGeometry(w, seg.h, d), seg.x, seg.base + seg.h / 2, seg.z), stucco)
+    const mesh = new THREE.Mesh(paintVertices(concreteUV(new THREE.BoxGeometry(w, seg.h, d), seg.x, seg.base + seg.h / 2, seg.z), paint), stucco)
     mesh.position.set(seg.x, seg.base + seg.h / 2, seg.z)
     mesh.castShadow = true
     mesh.receiveShadow = true
@@ -510,6 +510,7 @@ function addWallRun(parent, world, RAPIER, name, segments, originX, originY, ori
 }
 
 function lotWalls(parent, world, RAPIER, lot, y, stucco) {
+  const run = (name, segments) => addWallRun(parent, world, RAPIER, name, segments, lot.x, y, lot.z, stucco, lot.paint)
   // The front and sea walls own the corners; the side walls fit between them.
   const gap0 = lot.drive.x - lot.drive.w / 2 - 0.2
   const gap1 = lot.drive.x + lot.drive.w / 2 + 0.2
@@ -517,10 +518,10 @@ function lotWalls(parent, world, RAPIER, lot, y, stucco) {
   for (const [a, b] of subtractRange([-lot.hx, lot.hx], [[gap0, gap1]])) {
     front.push({ along: 'x', x: (a + b) / 2, z: lot.hz - WALL_T / 2, length: b - a, h: WALL_H, base: 0 })
   }
-  addWallRun(parent, world, RAPIER, `Wall_${lot.id}_front`, front, lot.x, y, lot.z, stucco)
-  addWallRun(parent, world, RAPIER, `Wall_${lot.id}_sea`, [
+  run(`Wall_${lot.id}_front`, front)
+  run(`Wall_${lot.id}_sea`, [
     { along: 'x', x: 0, z: -lot.hz + WALL_T / 2, length: lot.hx * 2, h: SEA_WALL_H, base: 0 },
-  ], lot.x, y, lot.z, stucco)
+  ])
   for (const [sign, side] of [[-1, 'west'], [1, 'east']]) {
     const segments = [{
       along: 'z',
@@ -530,7 +531,7 @@ function lotWalls(parent, world, RAPIER, lot, y, stucco) {
       h: WALL_H,
       base: 0,
     }]
-    addWallRun(parent, world, RAPIER, `Wall_${lot.id}_${side}`, segments, lot.x, y, lot.z, stucco)
+    run(`Wall_${lot.id}_${side}`, segments)
   }
 }
 
@@ -547,27 +548,30 @@ export function addVillas(world, scene, RAPIER) {
   const neighbourhood = new THREE.Group()
   neighbourhood.name = 'Neighbourhood'
   scene.add(neighbourhood)
+  // Every lot's walls wear this one material; each wall carries its lot's paint per vertex.
+  const stucco = concretePaintMaterial(WALLS, 0.88)
 
   for (const lot of LOTS) {
     const y = lot.y
     const lotGroup = new THREE.Group()
+    // Not placeable: the lots are merged together below, so a lot no longer moves on its own.
     lotGroup.name = `Lot_${lot.id}`
-    lotGroup.userData.placeable = true
     lotGroup.position.set(lot.x, y, lot.z)
     neighbourhood.add(lotGroup)
 
-    const stucco = concreteMaterial(WALLS, { paint: lot.paint, roughness: 0.88 })
     const villa = addHouse(
       world, lotGroup, RAPIER, `PlaceholderVilla_${lot.id}`,
       tint(VILLAS[lot.villa](lot.roof), stucco, coat(lot.paint, 0.88), coat(lot.frame, 0.5)),
-      lot.x, y, lot.z + lot.house.z,
+      lot.x, y, lot.z + lot.house.z, lot.paint,
     )
     villa.position.z = lot.house.z
     addGarden(lotGroup, lot)
     addDrive(lotGroup, lot)
     lotWalls(lotGroup, world, RAPIER, lot, y, stucco)
-    mergeProp(lotGroup)
   }
 
   addStreet(neighbourhood)
+  // The whole row at once: walls, tiles, wood and each kind of paint are one draw for all five
+  // lots and the street, not one per lot. The row is seen together from the lane.
+  mergeProp(neighbourhood)
 }

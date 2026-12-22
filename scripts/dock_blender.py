@@ -25,8 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
 ORIGINALS = os.path.join(ROOT, "originals")
 CHAR = os.path.join(ORIGINALS, "models", "lowpoly_toon_characters_free_demo_animations.glb")
-GLB = os.path.join(ROOT, "public", "models", "dock_kit.glb")
-BLEND = os.path.join(ORIGINALS, "dock.blend")
+GLB = os.environ.get("DOCK_GLB", os.path.join(ROOT, "public", "models", "dock_kit.glb"))
+BLEND = os.environ.get("DOCK_BLEND", os.path.join(ORIGINALS, "dock.blend"))
 
 LENGTH = 4.0
 PLANK_H = 1.12
@@ -707,7 +707,7 @@ def make_post(materials):
     mid = (POST_TOP + POST_BOT) * 0.5
     before = set(bm.faces)
     # radius1 is the -Z cap. Slightly wider underwater so the leg feels planted.
-    bmesh.ops.create_cone(
+    leg = bmesh.ops.create_cone(
         bm,
         cap_ends=True,
         segments=10,
@@ -716,6 +716,10 @@ def make_post(materials):
         depth=depth,
         matrix=Matrix.Translation((0, 0, mid)),
     )
+    # The bottom cap sits 16 m under water and is never seen.
+    floor = [f for f in {f for v in leg["verts"] for f in v.link_faces}
+             if len(f.verts) > 4 and all(v.co.z < POST_BOT + 0.01 for v in f.verts)]
+    bmesh.ops.delete(bm, geom=floor, context="FACES_ONLY")
     cap_z = POST_TOP - 0.02
     bmesh.ops.create_cone(
         bm,
@@ -729,7 +733,8 @@ def make_post(materials):
     wood_faces = [f for f in bm.faces if f not in before]
     rope_faces = []
     for z in (0.04, 0.115, 0.19):
-        rope_faces.extend(add_torus(bm, POST_R * 1.02, 0.04, z))
+        # 8 x 4 is plenty for a 4 cm rope; the 12 x 5 default made the rings most of the post.
+        rope_faces.extend(add_torus(bm, POST_R * 1.02, 0.04, z, major_seg=8, minor_seg=4))
     for face in wood_faces:
         face.material_index = 0
         face.smooth = True

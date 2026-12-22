@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
 import { nearestOnTrack, terrainHeight } from './track.js'
+import { mergeProp } from './mergeProp.js'
 
 // From scripts/lighthouse_blender.py: ~12.9k tris, base centered on the origin at y = 0.
 const MODEL_URL = '/models/lighthouse.glb'
@@ -33,6 +34,8 @@ export async function createLighthouse(scene) {
   const road = nearestOnTrack(SPOT.x, SPOT.z)
   const toRoad = Math.atan2(road.x - SPOT.x, road.z - SPOT.z)
   root.rotation.y = toRoad - Math.atan2(door.x, door.z)
+  // Lamp and tower slate share a material. Glass, glow and the see-through window stay as they are.
+  mergeProp(root)
 
   // Sit on the lowest ground under the footprint so no edge of the base floats.
   let y = terrainHeight(SPOT.x, SPOT.z)

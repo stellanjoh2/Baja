@@ -40,6 +40,36 @@ export function concreteMaterial(name, { paint, roughness = 0.92 } = {}) {
   return mat
 }
 
+// The same painted concrete for walls of many colors: each wall's paint is its vertex color, so walls
+// of every color share one material and merge into one draw. paint × mix(1, texture / MEAN, stain)
+// is the painted mix above, term for term. Every geometry that wears it needs paintVertices().
+const shared = new Map()
+
+export function concretePaintMaterial(name, roughness = 0.92) {
+  const key = `${name}:${roughness}`
+  if (!shared.has(key)) {
+    if (!textures) {
+      textures = { map: load('color'), normalMap: load('normal') }
+      textures.map.colorSpace = THREE.SRGBColorSpace
+    }
+    const mat = new THREE.MeshStandardNodeMaterial({ ...textures, roughness, metalness: 0, vertexColors: true })
+    mat.name = name
+    mat.color.setRGB(1 / MEAN[0], 1 / MEAN[1], 1 / MEAN[2])
+    mat.colorNode = mix(vec3(1), materialColor.rgb, WALL_STAIN)
+    shared.set(key, mat)
+  }
+  return shared.get(key)
+}
+
+export function paintVertices(geometry, paint) {
+  const { r, g, b } = new THREE.Color(paint)
+  const count = geometry.attributes.position.count
+  const color = new Float32Array(count * 3)
+  for (let i = 0; i < count; i++) color.set([r, g, b], i * 3)
+  geometry.setAttribute('color', new THREE.BufferAttribute(color, 3))
+  return geometry
+}
+
 // Lays the texture in metres from the axes, so it runs on from box to box. x, y, z is where the
 // geometry will stand.
 export function concreteUV(geometry, x = 0, y = 0, z = 0) {

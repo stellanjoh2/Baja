@@ -5,19 +5,31 @@ trunk and leaves. Palm_02 ships bent about 49 degrees, nearly lying down. The be
 then the whole trunk is tipped until its foot is flat on the ground again, which leaves it leaning
 about 28 degrees. flora.js aims that lean at the water or out of the grove.
 
+Before export, uv_safe_decimate.py thins the trunks (fronds are left alone): the shaft and crown may
+move at most 1.5 cm and turn a normal 12 degrees, the flared foot, mostly buried, 4 cm and 25 degrees.
+Nothing below ground is deleted, since flora.js buries each palm by a different amount on slopes.
+
 Run headless:
     Blender -b --factory-startup --python prototype/scripts/palms_from_tanku_blender.py
 """
 import math
 import os
 
+import sys
+
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import uv_safe_decimate  # noqa: E402
 SRC = os.path.expanduser('~/Cursor/Blender-Test01/proto/public/models/vegetation.glb')
-OUT = os.path.join(HERE, '..', 'public', 'models', 'palms.glb')
+OUT = os.environ.get('PALMS_OUT', os.path.join(HERE, '..', 'public', 'models', 'palms.glb'))
+# Trunk triangle cut: largest surface move (source meters) and normal turn (degrees), and the
+# height below which the foot flare gets the looser pair.
+TRUNK_TOL, TRUNK_TURN = 0.015, 12.0
+FOOT_TOP, FOOT_TOL, FOOT_TURN = 0.35, 0.04, 25.0
 KEEP = ['Palm_01', 'Palm_02', 'Palm_03', 'Palm_04']
 
 bpy.ops.wm.read_homefile(use_empty=True)
@@ -190,9 +202,15 @@ for name, parts in palms.items():
         p.name = f'{name}_{"Trunk" if "Trunk" in p.name else "Leaves"}'
         while len(p.data.uv_layers) > 1:
             p.data.uv_layers.remove(p.data.uv_layers[-1])
+    raw = len(trunk.data.polygons)
+    uv_safe_decimate.decimate(
+        trunk,
+        lambda co: FOOT_TOL if co.z < FOOT_TOP else TRUNK_TOL,
+        lambda co: FOOT_TURN if co.z < FOOT_TOP else TRUNK_TURN,
+    )
     height = max(v.co.z for p in parts for v in p.data.vertices)
     tris = sum(len(p.data.polygons) for p in parts)
-    print(f'PALM {name} height {height:.2f} m, {tris} faces')
+    print(f'PALM {name} height {height:.2f} m, trunk {raw} -> {len(trunk.data.polygons)}, {tris} faces')
 
 bpy.ops.export_scene.gltf(
     filepath=OUT,

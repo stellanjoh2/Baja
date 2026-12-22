@@ -3,17 +3,28 @@
 Each plant becomes a root node (Bush_01–04, Plant_01–08, Dry_Plant_01–04) with its
 footprint centered on the origin and its base at z = 0. Palms and rocks stay out.
 
+Before export, uv_safe_decimate.py drops the triangles that can go without moving the surface more
+than 1 cm (or turning a normal more than 8 degrees); see PLANT_TOL. The bushes' leaf clusters are
+folded five-triangle fans, so none of them can go; the long-leaved plants lose about half.
+
 Run headless:
     Blender -b --factory-startup --python prototype/scripts/plants_from_tanku_blender.py
 """
 import os
 
+import sys
+
 import bpy
 from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import uv_safe_decimate  # noqa: E402
 SRC = os.path.expanduser('~/Cursor/Blender-Test01/proto/public/models/vegetation.glb')
-OUT = os.path.join(HERE, '..', 'public', 'models', 'plants.glb')
+OUT = os.environ.get('PLANTS_OUT', os.path.join(HERE, '..', 'public', 'models', 'plants.glb'))
+# Largest move of the surface (source meters) and turn of a normal (degrees) the triangle cut may make.
+PLANT_TOL = 0.01
+PLANT_TURN = 8.0
 KEEP = [
     'Bush_01', 'Bush_02', 'Bush_03', 'Bush_04',
     'Plant_01', 'Plant_02', 'Plant_03', 'Plant_04',
@@ -59,13 +70,15 @@ for name, parts in plants.items():
 
     root = bpy.data.objects.new(name, None)
     bpy.context.scene.collection.objects.link(root)
+    raw = sum(len(p.data.polygons) for p in parts)
     for p in parts:
         p.parent = root
         p.name = name
+        uv_safe_decimate.decimate(p, PLANT_TOL, PLANT_TURN)
     size = hi - lo
     radius = max(size.x, size.y) / 2
     tris = sum(len(p.data.polygons) for p in parts)
-    print(f'PLANT {name} {size.x:.2f} x {size.y:.2f} m, {size.z:.2f} m tall, radius {radius:.2f}, {tris} faces')
+    print(f'PLANT {name} {size.x:.2f} x {size.y:.2f} m, {size.z:.2f} m tall, radius {radius:.2f}, {raw} -> {tris} faces')
 
 bpy.ops.export_scene.gltf(
     filepath=OUT,

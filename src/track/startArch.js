@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from '../loaders.js'
 import { WORLD_GROUPS } from '../vehicle.js'
 import { dressSail } from '../flagWind.js'
+import { mergeProp } from '../mergeProp.js'
 import { placeYaw } from './math.js'
 import { RUT_DEPTH } from './profile.js'
 import { startPt } from './landform.js'
@@ -24,6 +25,15 @@ const ARCH_FLAG_SCALE = 1.6
 // Sail in the GLB: hoist at x = 0.03, free edge at 0.88. Same flat-XY layout as the US flag.
 const SAIL_X0 = 0.03
 const SAIL_W = 0.85
+// The wind moves a sail at most ~0.35 m off its rest shape, in the sail's own units.
+const SAIL_PAD = 0.5
+
+function padBounds(geometry, pad) {
+  geometry.computeBoundingSphere()
+  geometry.boundingSphere.radius += pad
+  geometry.computeBoundingBox()
+  geometry.boundingBox.expandByScalar(pad)
+}
 
 // Keeps spectators out of the arch legs, guy ropes and flags. `pad` grows the box.
 export function nearStartArch(x, z, pad = 0) {
@@ -75,9 +85,15 @@ export function buildStartArch(world, scene, RAPIER) {
       flag.removeFromParent()
       flag.scale.setScalar(ARCH_FLAG_SCALE)
       flag.traverse((o) => {
-        if (o.isMesh && o.name.startsWith('FlagSail')) dressSail(o, SAIL_X0, SAIL_W)
+        if (!o.isMesh || !o.name.startsWith('FlagSail')) return
+        dressSail(o, SAIL_X0, SAIL_W)
+        // Padded for the wind, so a sail off screen is skipped like any other mesh.
+        padBounds(o.geometry, SAIL_PAD)
+        o.frustumCulled = true
       })
     }
+    // Ballast and pegs share a paint; the arch cloth and the ropes keep their own draws.
+    mergeProp(root)
 
     root.name = 'StartArch'
     root.userData.placeable = true
@@ -85,13 +101,18 @@ export function buildStartArch(world, scene, RAPIER) {
     scene.add(root)
 
     // At the track's yaw the readable side of each sail faces the oncoming grid.
+    const flagGroup = new THREE.Group()
+    flagGroup.name = 'StartArchFlags'
     for (const spot of ARCH_FLAGS) {
       const flag = flags[spot.design].clone()
       const x = startPt.x + startPt.fx * spot.fwd + startPt.fz * spot.lateral
       const z = startPt.z + startPt.fz * spot.fwd - startPt.fx * spot.lateral
       flag.position.set(x, terrainHeight(x, z), z)
       flag.rotation.y = startPt.yaw
-      scene.add(flag)
+      flagGroup.add(flag)
     }
+    // The six poles become one draw. Sails wave in their own space, so they stay apart.
+    mergeProp(flagGroup, { keep: (o) => o.name.startsWith('FlagSail') })
+    scene.add(flagGroup)
   })
 }
