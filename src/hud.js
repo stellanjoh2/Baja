@@ -342,6 +342,7 @@ export function createHud(startNames = []) {
   const nitroFill = add('div', 'nitro-fill', nitroTrack)
   add('span', 'nitro-label', nitro, 'NITRO')
 
+  const upright = matchMedia('(max-width: 600px) and (orientation: portrait)')
   const map = add('canvas', 'minimap', dockLeft)
   const MAP = 168
   const ctx = map.getContext('2d')
@@ -366,7 +367,6 @@ export function createHud(startNames = []) {
   // One scale for the whole interface (--ui in hud.css): 1 at 1600×900, growing with the window up to 4K
   // and down to 0.8 on small laptops. Phones held sideways (500 px high or less) keep 1: hud.css has
   // their own sizes.
-  const upright = matchMedia('(max-width: 600px) and (orientation: portrait)')
   function fitUi() {
     const w = window.innerWidth
     const h = window.innerHeight
@@ -1125,7 +1125,9 @@ export function createHud(startNames = []) {
       if (x > maxX) maxX = x
       if (z < minZ) minZ = z
       if (z > maxZ) maxZ = z
-      const margin = 18
+      // Drawn small on phones, so the lines and markers are drawn bolder there.
+      const bold = upright.matches || innerHeight <= 500 ? 1.6 : 1
+      const margin = 10 * bold
       const scale = Math.min(
         (MAP - margin * 2) / Math.max(maxX - minX, 1e-3),
         (MAP - margin * 2) / Math.max(maxZ - minZ, 1e-3),
@@ -1148,10 +1150,10 @@ export function createHud(startNames = []) {
         roadCtx.lineJoin = 'round'
         roadCtx.lineCap = 'round'
         roadCtx.strokeStyle = INK
-        roadCtx.lineWidth = 7
+        roadCtx.lineWidth = 8 * bold
         roadCtx.stroke()
         roadCtx.strokeStyle = css(CREAM)
-        roadCtx.lineWidth = 3
+        roadCtx.lineWidth = 4 * bold
         roadCtx.stroke()
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0)
@@ -1162,16 +1164,17 @@ export function createHud(startNames = []) {
       ctx.lineCap = 'round'
       for (const o of others) {
         ctx.beginPath()
-        ctx.arc(X(o.x), Y(o.z), 5, 0, Math.PI * 2)
+        ctx.arc(X(o.x), Y(o.z), 5 * bold, 0, Math.PI * 2)
         ctx.fillStyle = o.color
         ctx.fill()
-        ctx.lineWidth = 2.5
+        ctx.lineWidth = 2.5 * bold
         ctx.strokeStyle = INK
         ctx.stroke()
       }
       ctx.save()
       ctx.translate(X(x), Y(z))
       ctx.rotate(yaw)
+      ctx.scale(bold, bold)
       ctx.beginPath()
       ctx.moveTo(0, -10)
       ctx.lineTo(6.5, 7)

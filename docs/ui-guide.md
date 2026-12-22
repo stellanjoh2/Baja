@@ -55,7 +55,7 @@ Defined once, as CSS variables at the top of `src/hud.css`. Use the variable, ne
 | `--gloss-cream` | cream gradient | Second buttons. The logo's "BOUNCE". |
 | `--gloss-dark` | dark brown gradient | Switched-off toggles, quiet chips (BEST, SHIFT, debug starts). |
 | `--chequer` | dark chequer, 14 px | The empty part of any bar or track. |
-| `--panel` | see-through dark chequer, 22 px | Card and minimap backgrounds. |
+| `--panel` | see-through dark chequer, 22 px | Card backgrounds. |
 | `--bubble` | italic 900 system font | The type for everything in the game interface. |
 
 `--yellow` and `--magenta` in `index.html` are the game's prop colours (`src/palette.js`), used by the
@@ -137,7 +137,7 @@ other racing games have taught them to.
 - **Top middle, the start lights:** three lamps that turn red one a second, then all green on GO, which
   pops and fades out. Lights only, no countdown number.
 - **Upper middle, callouts** such as "STUCK IT", for one to two seconds each (section 6c).
-- **Bottom left, the minimap:** cream road with an ink outline, rivals as coloured dots, the player as a
+- **Bottom left, the minimap:** only the road, with no plate behind it: cream with an ink outline, rivals as coloured dots, the player as a
   yellow arrow.
 - **Bottom right, the speedometer and nitro bar.**
 - **Bottom middle:** the small status line, only for messages to the player (a reset), in dev builds too. The menu's debug start points are dev only too.
@@ -189,7 +189,7 @@ Check a change at 1280×720, 1600×900, 3840×2160, 814×380 and 390×700.
 ### Phones held sideways
 
 Below 500 px of height, a media query at the end of `hud.css` makes everything a size down: smaller buttons,
-speed, place, minimap (120 px) and cards, and the start lights move closer to the top. Check every change at
+speed, place, minimap (100 px) and cards, no lap clock, best lap or CAM while driving, and the start lights move closer to the top. Check every change at
 814×380 (an iPhone 14 Pro Max on its side) as well as at desktop size.
 
 ### Phones held upright
@@ -197,9 +197,10 @@ speed, place, minimap (120 px) and cards, and the start lights move closer to th
 Desktop at 16:9 is the main platform; **upright (9:16) is the main way to play on a phone**. The last media query in
 `hud.css` has its sizes, drawn for a screen 390 px wide. While racing only what the race needs is up:
 
-- **Top:** place, lap and an 84 px map on the left, clock and speed on the right, PAUSE (40 px, with a larger tap area)
-  between them. No lap clock and no best lap.
-- **Bottom:** the stick (104 px) on the left; GAS (84 px), BRAKE, NITRO and DRIFT (54–62 px) in an arc round the right thumb.
+- **Top:** two columns on the same rows, 8 px apart: place and clock, then lap and speed. A 76 px map under the lap, and
+  PAUSE (32 px, with a larger tap area) between the columns. No lap clock and no best lap.
+- **Bottom:** the stick (88 px) on the left; GAS (72 px), BRAKE, NITRO and DRIFT (46–52 px) in an arc round the right thumb,
+  about 10 px apart, each with 7 px of extra tap area round it.
 - **Nitro** has no bar: its charge is the ring round the NITRO button, red when nearly empty.
 - **CAM** is only there in auto-race, where the driving controls go away (on every touch screen) as there is nothing to steer.
 
@@ -213,7 +214,7 @@ while racing when `html` has `.is-touch`: **Touch controls** in the settings is 
 
 | Part | Where | Does |
 |---|---|---|
-| Stick | Left 42% of the screen, below the top quarter; rests bottom left | Centres where the thumb lands, steers by the sideways slide (56 px to full lock, 49 upright, small dead zone) |
+| Stick | Left 42% of the screen, below the top quarter; rests bottom left | Centres where the thumb lands, steers by the sideways slide (56 px to full lock, 41 upright, small dead zone) |
 | GAS | Bottom right, 108 px, gloss yellow | Throttle; also skips the intro flight, as W does |
 | BRAKE | Left of GAS, 80 px, dark | Brake and reverse |
 | NITRO | Above GAS, 80 px, orange | Nitro, and drives too (one thumb can't hold both) |

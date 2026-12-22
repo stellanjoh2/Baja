@@ -415,8 +415,8 @@
   align-items: flex-start;
   font-variant-numeric: tabular-nums;
 }
-.race-left { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.race-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.race-left { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.race-right { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
 .race.on { display: flex; }
 .pos, .race-time, .lap-time, .speed, .nitro-label {
   -webkit-text-stroke: 7px var(--ink);
@@ -426,11 +426,10 @@
 .pos { color: var(--cream); white-space: nowrap; }
 .pos-n { font-size: 64px; letter-spacing: 0.01em; }
 .pos-of { margin-left: 6px; font-size: 27px; color: var(--gold); }
-.lap { margin-top: 2px; font-size: 15px; }
+.lap { font-size: 15px; }
 .race-time { font-size: 48px; color: var(--gold); }
 .lap-time { font-size: 26px; color: var(--cream); }
 .best, .cam {
-  margin-top: 4px;
   padding: 5px 14px 4px;
   border: 3px solid var(--ink);
   border-radius: 999px;
@@ -459,7 +458,7 @@
 /* Nothing over the intro flight and the start lights: the whole race HUD comes in on GO (hud.js, setRace). */
 .hud:not(.is-live) .dock { display: none; }
 .dock-left { display: flex; align-items: flex-end; gap: 16px; }
-.gauges { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.gauges { display: flex; flex-direction: column; align-items: flex-end; gap: 14px; }
 .speed { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; color: var(--gold); font-variant-numeric: tabular-nums; white-space: nowrap; -webkit-text-stroke-width: 10px; text-shadow: 0 6px 0 var(--ink); }
 .speed-num { font-size: 96px; line-height: 0.85; letter-spacing: 0.01em; }
 .speed-unit { font-size: 18px; letter-spacing: 0.06em; color: var(--cream); }
@@ -495,10 +494,8 @@
   display: block;
   width: 168px;
   height: 168px;
-  border: 5px solid var(--ink);
-  border-radius: 26px;
-  background: var(--panel);
-  box-shadow: 0 5px 0 var(--ink), 0 10px 20px rgba(0, 0, 0, 0.35);
+  /* Only the road, no plate: hud.js draws it with its own outline. */
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
 }
 .callout { position: absolute; left: 50%; top: 30%; z-index: 2; }
 /* One message (callouts.js), the same look for all. GSAP moves the letters; .co itself only centres them. */
@@ -735,9 +732,19 @@
   .menu p { margin-bottom: 14px; font-size: 14px; }
   .accent { margin: 10px 0 8px; }
   .starts-label { margin-top: 16px; }
-  .minimap { width: 120px; height: 120px; border-radius: 20px; }
-  .pos-n { font-size: 38px; }
-  .race-time { font-size: 28px; }
+  .minimap { width: 100px; height: 100px; }
+  .pos, .race-time, .speed { -webkit-text-stroke-width: 5px; text-shadow: 0 3px 0 var(--ink); }
+  .pos-n { font-size: 32px; }
+  .pos-of { font-size: 15px; }
+  .lap { padding: 3px 10px 2px; border-width: 2px; font-size: 10px; box-shadow: 0 2px 0 var(--ink); }
+  .race-time { font-size: 24px; }
+  .lap-time, .best { display: none; }
+  .cam { padding: 3px 9px 2px; border-width: 2px; font-size: 10px; line-height: 10px; box-shadow: 0 2px 0 var(--ink); }
+  .cam-v, .cam .best-k { font-size: 10px; }
+  .race-left, .race-right { gap: 8px; }
+  .gauges { gap: 8px; }
+  .nitro-track { width: 140px; height: 11px; border-width: 3px; }
+  .nitro-label, .speed-unit { font-size: 11px; }
   .pause-card { gap: 8px; padding: 14px 18px; }
   .pause-card .btn { padding: 10px 18px 9px; font-size: 15px; }
   .pause-title { font-size: 34px; }
@@ -770,7 +777,7 @@
   .finish-title { font-size: 56px; }
   .lamp { width: 34px; }
   .countdown { padding-top: 18px; }
-  .speed-num { font-size: 56px; }
+  .speed-num { font-size: 38px; }
   .settings-card { width: min(680px, calc(100vw - 24px)); max-height: calc(100vh - 16px); border-radius: 22px; }
   .settings-head { padding: 10px 16px 10px; display: flex; align-items: center; gap: 14px; }
   .settings-title { font-size: 28px; }
@@ -1120,16 +1127,22 @@ html.is-touch .pause-hint, html.is-touch .settings-hint, html.is-touch .nitro-ke
 html.is-touch .tag-touch { display: inline; }
 html.is-touch .wire-hud { top: 76px; }
 @media (max-height: 500px) {
-  html.is-touch .dock-left { top: 82px; }
-  html.is-touch .status { bottom: calc(var(--edge-y) + 84px); }
-  html.is-touch .countdown { padding-top: 76px; }
-  html.is-touch .wire-hud { top: 66px; }
-  .stick { width: 120px; height: 120px; margin: -60px 0 0 -60px; left: calc(var(--tex) + 60px); top: calc(100% - var(--tey) - 60px); }
-  .t-gas { width: 92px; height: 92px; font-size: 19px; }
-  .t-brake { right: calc(var(--tex) + 104px); width: 70px; height: 70px; }
-  .t-nitro { right: calc(var(--tex) + 10px); bottom: calc(var(--tey) + 104px); width: 70px; height: 70px; }
-  .t-drift { right: calc(var(--tex) + 96px); bottom: calc(var(--tey) + 84px); width: 62px; height: 62px; }
-  .tbtn-sm { width: 46px; height: 46px; }
+  html.is-touch .dock-left { top: 68px; }
+  html.is-touch .status { bottom: calc(var(--edge-y) + 66px); }
+  html.is-touch .countdown { padding-top: 60px; }
+  html.is-touch .wire-hud { top: 60px; }
+  .stick { width: 104px; height: 104px; margin: -52px 0 0 -52px; left: calc(var(--tex) + 52px); top: calc(100% - var(--tey) - 52px); }
+  .stick-knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
+  .t-gas { width: 78px; height: 78px; font-size: 16px; }
+  .t-brake { right: calc(var(--tex) + 90px); width: 56px; height: 56px; font-size: 10px; }
+  .t-nitro { right: calc(var(--tex) + 11px); bottom: calc(var(--tey) + 90px); width: 56px; height: 56px; font-size: 10px; }
+  .t-drift { right: calc(var(--tex) + 81px); bottom: calc(var(--tey) + 70px); width: 50px; height: 50px; font-size: 10px; }
+  .tbtn-sm { position: relative; width: 36px; height: 36px; border-width: 3px; font-size: 10px; }
+  .tbtn-sm::after { content: ''; position: absolute; inset: -8px; }
+  .t-pause { font-size: 12px; }
+  .t-cam { display: none; }
+  .hud.is-watching .t-cam { display: block; }
+  .hud.is-watching .touch-top { gap: 18px; }
 }
 
 /* Only watching (auto-race): nothing to steer. */
@@ -1141,64 +1154,71 @@ html.is-touch .wire-hud { top: 76px; }
 @media (max-width: 600px) and (orientation: portrait) {
   :root { --edge-x: 14px; --edge-y: 12px; }
 
-  .pos-n { font-size: 40px; }
-  .pos-of { margin-left: 4px; font-size: 18px; }
-  .lap { font-size: 11px; }
-  .race-time { font-size: 27px; }
+  .pos, .race-time, .speed { -webkit-text-stroke-width: 5px; text-shadow: 0 3px 0 var(--ink); }
+  .pos-n { font-size: 30px; }
+  .pos-of { margin-left: 3px; font-size: 14px; }
+  .lap { padding: 3px 9px 2px; border-width: 2px; font-size: 9px; box-shadow: 0 2px 0 var(--ink); }
+  .race-time { font-size: 21px; line-height: 30px; }
   .lap-time, .best { display: none; }
-  .cam { padding: 5px 9px 4px; }
+  .cam { padding: 3px 8px 2px; border-width: 2px; font-size: 9px; line-height: 9px; box-shadow: 0 2px 0 var(--ink); }
   .cam .best-k { display: none; }
-  .cam-v { font-size: 11px; }
-  .race-left, .race-right { gap: 4px; }
+  .cam-v { font-size: 9px; }
+  /* Two columns on the same rows: place and clock (30 px), lap and speed (18 px), 8 px between all of them. */
+  .race-left, .race-right { gap: 8px; }
 
-  .dock { top: var(--edge-y); }
-  .dock-left { position: absolute; left: 0; top: 84px; }
-  .minimap { width: 84px; height: 84px; border-width: 3px; border-radius: 16px; }
-  .gauges { position: absolute; right: 0; top: 36px; }
-  html.is-touch .dock-left { top: 84px; }
-  html.is-touch .gauges { left: auto; right: 0; top: 36px; bottom: auto; align-items: flex-end; transform: none; }
+  .dock, html.is-touch .dock { top: var(--edge-y); }
+  .dock-left, html.is-touch .dock-left { position: absolute; left: -4px; top: 64px; }
+  .minimap { width: 76px; height: 76px; }
+  .gauges, html.is-touch .gauges { position: absolute; left: auto; right: 0; top: 38px; bottom: auto; gap: 8px; align-items: flex-end; transform: none; }
   html.is-touch .dock:not(.is-hidden) .gauges { animation-name: from-right; }
-  .hud.is-watching .gauges { top: 70px; }
-  .speed { gap: 4px; -webkit-text-stroke-width: 7px; text-shadow: 0 4px 0 var(--ink); }
-  .speed-num { font-size: 36px; }
-  .speed-unit { font-size: 11px; }
+  .hud.is-watching .gauges { top: 66px; }
+  .speed { gap: 3px; }
+  .speed-num { font-size: 21px; line-height: 18px; }
+  .speed-unit { font-size: 9px; }
   .nitro-key, .nitro-label { display: none; }
-  .nitro-track { width: 110px; height: 12px; }
+  .nitro-track { width: 84px; height: 9px; border-width: 3px; }
   /* The ring round NITRO shows it instead. */
   html.is-touch .nitro { display: none; }
 
-  .touch { --tey: 20px; }
+  .touch { --tey: 18px; }
   .touch .stick-zone { top: 45%; width: 50%; }
-  .stick { width: 104px; height: 104px; margin: -52px 0 0 -52px; left: calc(var(--tex) + 52px); top: calc(100% - var(--tey) - 52px); opacity: 0.6; }
-  .stick-knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
-  .t-gas { width: 84px; height: 84px; font-size: 18px; }
-  .t-brake { right: calc(var(--tex) + 94px); width: 60px; height: 60px; font-size: 11px; }
-  .t-nitro { right: calc(var(--tex) + 11px); bottom: calc(var(--tey) + 102px); width: 62px; height: 62px; font-size: 11px; }
-  .t-drift { right: calc(var(--tex) + 86px); bottom: calc(var(--tey) + 76px); width: 54px; height: 54px; font-size: 11px; }
+  .stick { width: 88px; height: 88px; margin: -44px 0 0 -44px; left: calc(var(--tex) + 44px); top: calc(100% - var(--tey) - 44px); border-width: 3px; opacity: 0.5; }
+  .stick::before, .stick::after { margin-top: -6px; border-width: 6px; }
+  .stick::before { border-right-width: 8px; border-left-width: 0; }
+  .stick::after { border-left-width: 8px; border-right-width: 0; }
+  .stick-knob { width: 38px; height: 38px; margin: -19px 0 0 -19px; border-width: 3px; }
+  .tbtn { border-width: 3px; box-shadow: 0 3px 0 var(--ink), 0 5px 10px rgba(0, 0, 0, 0.25); }
+  /* The four sit about 10 px apart. */
+  .t-gas { width: 72px; height: 72px; font-size: 15px; }
+  .t-brake { right: calc(var(--tex) + 82px); width: 50px; height: 50px; font-size: 9px; }
+  .t-nitro { right: calc(var(--tex) + 10px); bottom: calc(var(--tey) + 90px); width: 52px; height: 52px; font-size: 9px; }
+  .t-drift { right: calc(var(--tex) + 74px); bottom: calc(var(--tey) + 64px); width: 46px; height: 46px; font-size: 9px; }
   .t-nitro::before {
     content: '';
     position: absolute;
-    inset: -11px;
+    inset: -8px;
     border-radius: 50%;
     background: conic-gradient(var(--gold) var(--charge, 360deg), rgba(20, 18, 16, 0.7) 0);
-    -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
-    mask: radial-gradient(closest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+    -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+    mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
   }
   .hud.no-nitro .t-nitro::before { display: none; }
   .t-nitro.is-on::before { filter: brightness(1.2) drop-shadow(0 0 5px var(--gold)); }
   .t-nitro.is-low::before { background: conic-gradient(#ff4a36 var(--charge, 360deg), rgba(20, 18, 16, 0.7) 0); }
-  .touch-top { top: var(--edge-y); }
-  .tbtn-sm { position: relative; width: 40px; height: 40px; border-width: 3px; font-size: 11px; }
+  /* Level with the place and the clock. */
+  .touch-top { top: calc(var(--edge-y) + 13px); }
+  .tbtn-sm { position: relative; width: 32px; height: 32px; border-width: 3px; font-size: 9px; box-shadow: 0 3px 0 var(--ink); }
   /* Small to look at, still a full thumb to hit. */
-  .tbtn-sm::after { content: ''; position: absolute; inset: -7px; }
-  .t-pause { font-size: 14px; }
+  .tbtn-sm::after, .tbtn::after { content: ''; position: absolute; inset: -7px; border-radius: 50%; }
+  .tbtn-sm::after { inset: -11px; }
+  .t-pause { font-size: 11px; }
   .t-cam { display: none; }
   .hud.is-watching .t-cam { display: block; }
-  .hud.is-watching .touch-top { top: auto; bottom: 20px; }
+  .hud.is-watching .touch-top { top: auto; bottom: 18px; gap: 24px; }
 
-  .countdown, html.is-touch .countdown { padding-top: 215px; }
-  .lamp { width: 44px; }
-  .co { zoom: 0.52; }
+  .countdown, html.is-touch .countdown { padding-top: 170px; }
+  .lamp { width: 34px; }
+  .co { zoom: 0.44; }
   html.is-touch .status { bottom: 210px; }
   html.is-touch .wire-hud { top: 180px; }
   .chat, html.is-touch .chat { left: 14px; right: auto; top: 250px; bottom: auto; width: 230px; font-size: 13px; }
