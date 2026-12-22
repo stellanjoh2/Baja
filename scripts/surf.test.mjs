@@ -17,7 +17,10 @@ for (const { name, from, to } of SHORES) {
     const at = performance.now()
     surf.update(1 / 60, camera, { s: from - 30 + (i / 900) * (to - from + 60), speed: 15 })
     took += performance.now() - at
-    most = Math.max(most, scene.getObjectByName(`${name}Foam`).geometry.attributes.surf.array[(12 * (name === 'OceanDrive' ? 12 : 18) + 9) * 4 + 2])
+    // Foam well out from the waterline, anywhere along the shore: only a wave brings it there.
+    const foam = scene.getObjectByName(`${name}Foam`).geometry.attributes.surf.array
+    const rows = name === 'OceanDrive' ? 12 : 18
+    for (let n = 9; n * 4 < foam.length; n += rows) most = Math.max(most, foam[n * 4 + 2])
   }
   const mesh = scene.getObjectByName(`${name}Foam`)
   assert(scene.getObjectByName(`Surf${name}`).visible, `${name} shows when near`)

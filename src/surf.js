@@ -1,7 +1,7 @@
 // Surf where the road runs by the sea. Add a stretch to SHORES to put it somewhere else.
 // Waves roll in as a crest of foam at a slant to the shore, so each one breaks along it. On rock a hit throws
-// up a sheet of water, spray and mist, and wets the wall and the edge of the road. On sand the wave runs up
-// the beach, stops and drains back, and leaves the sand dark.
+// up a sheet of water, spray and mist, wets the wall and the edge of the road, and drains back out.
+// On sand the wave runs up the beach, stops and drains back, and leaves the sand dark.
 // The meshes are small and shaped on the CPU; the spray flies on its own in the vertex shader, so only new
 // drops are written. Nothing here is solid, and a stretch far from the camera is off.
 import * as THREE from 'three/webgpu'
@@ -51,6 +51,9 @@ const DRIES = 5
 // A wave on sand: seconds to run up and drain back, and meters up the beach for each of `high`.
 const SWASH = 3.4
 const RUN_UP = 0.9
+// After a hit on rock the sea sucks back. The foam drains down the wall in `drain` seconds, slides `out` meters
+// off it (most of the way in `slide` seconds), and the waterline is barest `bare` seconds after the hit.
+const PULL = { drain: 1.5, out: 5.5, slide: 1.5, bare: 2 }
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v))
 const ease = (v) => { const t = clamp01(v); return t * t * (3 - 2 * t) }
@@ -461,7 +464,9 @@ function createShore(spec, { time, spray, materials }) {
       let high = 0
       let torn = 1
       let left = 0
-      let run = 0
+      let pulled = 0
+      const slicks = []
+      const runs = []
       const crests = []
       const fronts = []
       for (const wave of waves) {
@@ -479,8 +484,11 @@ function createShore(spec, { time, spray, materials }) {
           burst(c, size)
           c.wet = Math.min(1, c.wet + size * 0.34)
         }
-        left += size * 0.3 * Math.exp(-since / 2.4)
+        const slick = size * 0.3 * Math.exp(-since / 2.4)
+        if (!rock) left += slick
         if (rock) {
+          if (slick > 0.05) slicks.push([Math.min(0.9, slick), PULL.out * (1 - Math.exp(-since / PULL.slide))])
+          pulled = Math.max(pulled, Math.min(1, size / kind.full) * Math.exp(-(((since - PULL.bare) / 1.3) ** 2)))
           // Up and down as thrown water does.
           const flight = 2 * Math.sqrt((2 * size) / G)
           const y = since < flight ? Math.sqrt(2 * G * size) * since - (G / 2) * since * since : 0
@@ -488,7 +496,7 @@ function createShore(spec, { time, spray, materials }) {
             high = y
             torn = since / flight
           }
-          run += size * 0.35 * Math.exp(-since / 0.9)
+          if (since < PULL.drain) runs.push([size * 0.35 * Math.exp(-since / 0.9), 3.6 * (1 - ease(since / PULL.drain))])
         } else if (since < SWASH) {
           // Quick up the beach, slower back, thinning out as it goes.
           const u = (since / SWASH) ** 0.75
@@ -497,6 +505,8 @@ function createShore(spec, { time, spray, materials }) {
       }
       c.wet *= Math.exp(-(now - before) / DRIES)
       left = Math.min(0.9, left)
+      // Between waves the wall is washed by a slow surge that comes and goes along it.
+      const surge = rock ? (0.36 + 0.2 * Math.sin(now * 1.1 + i * 0.16)) * (1 - 0.9 * pulled) : 0.42
 
       for (let r = 0; r < kind.out.length; r++) {
         const out = kind.out[r]
@@ -504,8 +514,15 @@ function createShore(spec, { time, spray, materials }) {
         let fresh = 0
         // Always some churn at the waterline; what a wave leaves spreads out from it.
         const breathe = 0.09 * Math.sin(now * 1.3 + i * 0.35) + 0.07 * Math.sin(now * 0.8 - i * 0.19)
-        const churn = ((rock ? 0.62 : 0.42) + breathe) * Math.exp(-Math.abs(out) / (out < 0 ? 0.3 : 1.5))
+        const churn = (surge + breathe * (1 - pulled)) * Math.exp(-Math.abs(out) / (out < 0 ? 0.3 : 1.5))
         let amount = churn + left * Math.exp(-((out / (out < 0 ? 0.6 : 5.6)) ** 2)) * 0.72
+        let slid = 0
+        for (const [thick, off] of slicks) {
+          if (off - out > (0.6 + off * 0.3) * 2) continue
+          // Thins out to sea, and lets go of the wall as it slides away from it.
+          slid += thick * Math.exp(-(((out - off) / (out < off ? 0.6 + off * 0.3 : 5.6)) ** 2))
+        }
+        amount += Math.min(0.9, slid) * 0.72
         for (const [crest, size] of crests) {
           if (out < 0) break
           const d = out - crest
@@ -532,6 +549,8 @@ function createShore(spec, { time, spray, materials }) {
       }
       for (let r = 0; r < IN.length; r++) {
         const far = 1 - (r / (IN.length - 1)) ** 2
+        let run = 0
+        for (const [thick, top] of runs) run += thick * ease((top - IN[r]) / 0.8 + 0.5)
         put(wet, i, r, c.x - c.ox * IN[r], c.wetY[r] + 0.05, c.z - c.oz * IN[r], i, IN[r], clamp01(0.3 + c.wet) * far * c.ends, Math.min(1, run) * far)
       }
     }

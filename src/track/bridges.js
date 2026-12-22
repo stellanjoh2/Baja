@@ -41,6 +41,41 @@ const LAP_SIDE = 2
 // The deck sand that has to hide the crossing, and where tires on the deck start to count as paved.
 export const DECK_SAND = 4
 
+// The road-side face of the walls on both bridges, one per side: in along a wing wall, over the
+// bridge and out along the far wing, as points about half a meter apart. Same shape as
+// roadBarrierFaces, for barrierGlide.js. solid: stone, so nothing ever goes over it. ax, az
+// runs down the road, which on a wing is not along the wall.
+export function bridgeWallFaces() {
+  const STEP = 0.5
+  return BRIDGES.flatMap(({ pt, h }) => [-1, 1].map((side) => {
+    const at = (along, lateral) => {
+      const p = pointAtS(pt.s + along)
+      return { x: p.x + p.fz * side * lateral, z: p.z - p.fx * side * lateral, ax: p.fx, az: p.fz }
+    }
+    const corners = [at(-WING_END, WING_X - 0.25)]
+    const n = Math.round((2 * BRIDGE_END) / STEP)
+    for (let i = 0; i <= n; i++) corners.push(at(-BRIDGE_END + i * STEP, BRIDGE_INNER))
+    corners.push(at(WING_END, WING_X - 0.25))
+    // The wings are straight, so they are cut up to match the rest.
+    const line = [corners[0]]
+    for (let i = 1; i < corners.length; i++) {
+      const [a, b] = [corners[i - 1], corners[i]]
+      const cuts = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.z - a.z) / STEP))
+      for (let k = 1; k <= cuts; k++) line.push({ ...b, x: lerp(a.x, b.x, k / cuts), z: lerp(a.z, b.z, k / cuts) })
+    }
+    const points = line.map((p, i) => {
+      // Read a meter to each side, which rounds the corner where a wing meets the bridge.
+      const a = line[Math.max(0, i - 2)]
+      const b = line[Math.min(line.length - 1, i + 2)]
+      const len = Math.hypot(b.x - a.x, b.z - a.z)
+      const tx = (b.x - a.x) / len
+      const tz = (b.z - a.z) / len
+      return { ...p, y: h + DECK_LIFT, tx, tz, nx: -side * tz, nz: side * tx, wing: tx * p.ax + tz * p.az < 0.98 }
+    })
+    return { points, solid: true }
+  }))
+}
+
 // The bridge nearest along the lap.
 export function bridgeOf(q) {
   return Math.abs(q.s - gorgePt.s) < Math.abs(q.s - bridgePt.s) ? BRIDGES[1] : BRIDGES[0]

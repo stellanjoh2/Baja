@@ -2027,7 +2027,7 @@ async function grassSpots(patches, avoid) {
         // Thinner toward the patch's edge.
         if (rand() > THREE.MathUtils.smoothstep(cover, GRASS_COVER, 0.8) * 0.85 + 0.15) continue
         if (pastReach(x, z) < -GRASS_SHOULDER || overlaps(x, z, -STAND_GAP + 0.15, avoid)) continue
-        if (nearVillas(x, z, 1) || nearVillaLane(x, z, 1.5) || onMission(x, z, 1) || nearLighthouse(x, z, 1) || nearStartArch(x, z, 2)) continue
+        if (nearVillas(x, z, 1) || nearVillaLane(x, z, 1.5) || onMission(x, z, 1) || onMissionPaving(x, z, 0.6) || nearLighthouse(x, z, 1) || nearStartArch(x, z, 2)) continue
         if (nearFoodTruck(x, z, 1) || nearParkedCar(x, z, 1) || nearTvVan(x, z, 1) || nearBillboard(x, z, 0.5)) continue
         const y = terrainHeight(x, z)
         if (y < WATER_LEVEL + 0.5) continue

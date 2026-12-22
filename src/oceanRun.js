@@ -1,5 +1,4 @@
-// The path and pace of the jetski that races the truck along the ocean drive (drawn by jetski.js),
-// and the closed paths all the jetskis ride.
+// The path and pace of the jetski that races the truck along the ocean drive (drawn by jetski.js).
 import * as THREE from 'three/webgpu'
 import { pointAtS } from './track.js'
 
@@ -15,7 +14,7 @@ const OCEAN_BACK = [
 // Speeds in m/s, the pull-away in m/s².
 export const PACE = { from: 300, wait: 40, lead: 7, top: 46, gain: 1.1, pull: 18, spray: 9 }
 
-// m/s, for every jetski on patrol.
+// m/s, for the racing one while the truck is elsewhere. The others set their own (SPEED in jetski.js).
 export const PATROL_SPEED = 11
 
 const { clamp } = THREE.MathUtils
@@ -97,7 +96,7 @@ function catmull(points, t) {
   }
 }
 
-export function buildPath(points, samples = 280) {
+function buildPath(points, samples = 280) {
   const pts = []
   for (let i = 0; i <= samples; i++) pts.push(catmull(points, i / samples))
   const dist = [0]

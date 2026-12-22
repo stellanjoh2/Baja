@@ -12,6 +12,7 @@ const MODELS = [
   '/models/Pick%20Up_11.glb',
   '/models/beach_kit.glb',
   '/models/billboard.glb',
+  '/models/butterflies.glb',
   '/models/cacti.glb',
   '/models/canyon_boulder.glb',
   '/models/cruise_ship.glb',

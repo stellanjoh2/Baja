@@ -6,6 +6,7 @@ import { aoVeil } from './aoMarks.js'
 import { createGravelSpray } from './gravelSpray.js'
 import { createSparks } from './sparks.js'
 import { createSplinters } from './splinters.js'
+import { createTireVoice, sliding } from './tireSound.js'
 import { assetUrl } from './assetUrl.js'
 import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from './puffs.js'
 
@@ -16,6 +17,15 @@ const SLAM_MIN = 3
 const SLAM_FULL = 7
 // Rubber smoke where the nose slams on asphalt, which has no dust to give.
 const SLAM_SMOKE = [0.5, 0.5, 0.52]
+// Light gray smoke off tires on asphalt, only in a drift or on nitro. Normal driving leaves none.
+const TIRE_SMOKE = [0.5, 0.51, 0.54]
+// Puffs a second from each tire in a full drift, and from each rear tire on full nitro.
+const SMOKE_DRIFT = 60
+const SMOKE_NITRO = 50
+// Sideways speed of the truck (m/s) where a drift starts, and where it is full. The hardest
+// corner without drifting reaches about 2, a handbrake drift 7 to 12.
+const DRIFT_START = 2.5
+const DRIFT_FULL = 6
 // A puff ends once its fade is down to this share of full, instead of staying on at full size unseen.
 const FADE_END = 0.02
 // Puffs at the lens fade out; one alone can cover the screen. Distance over puff size.
@@ -37,6 +47,8 @@ const SCRAPE_LEVEL = 10 ** (3 / 20)
 // m/s along the wall: silent below the first (as the sparks in sparks.js), full from the second.
 const SCRAPE_SLOW = 7
 const SCRAPE_FAST = 25
+// Closing speed (m/s) of two trucks where the same scrape, played as a burst, is at its hardest.
+const CRASH_FULL = 12
 // Physics steps and frames don't line up, so a scrape is held this long (s) after its last step.
 const SCRAPE_HOLD = 0.08
 const ENGINE_URL = '/sounds/engine-run.opus'
@@ -422,6 +434,40 @@ export function createJuice(scene) {
     smokeShadeAttr.needsUpdate = true
   }
 
+  // Rubber on asphalt: billows in a drift and behind the rear tires on nitro.
+  function tireSmoke(step, sample, emit, i, ground) {
+    const w = sample.wheels[i]
+    const vel = sample.velocity
+    const sideways = Math.abs(sample.heading.z * vel.x - sample.heading.x * vel.z)
+    const drifting = sliding(w, ground) * clamp((sideways - DRIFT_START) / (DRIFT_FULL - DRIFT_START), 0, 1)
+    const nitro = w.front ? 0 : clamp(sample.nitro ?? 0, 0, 1)
+    const thick = Math.max(drifting, nitro)
+    if (thick < 0.05) {
+      emit[i] = 0
+      return
+    }
+    // Rivals are thinned less than their dust: at a quarter the trail falls apart into dots.
+    const thin = Math.sqrt(sample.rate ?? 1)
+    emit[i] += Math.max(SMOKE_DRIFT * drifting, SMOKE_NITRO * nitro) * thin * step
+    while (emit[i] >= 1) {
+      emit[i] -= 1
+      // It hangs where the tire left it, so a drift draws its line on the road.
+      const carry = rand(0.1, 0.3)
+      const drift = 0.5 + thick
+      spawn(
+        TIRE_SMOKE,
+        w.x + rand(-0.2, 0.2), w.y + rand(0.05, 0.2), w.z + rand(-0.2, 0.2),
+        vel.x * carry + rand(-0.8, 0.8) * drift,
+        rand(0.3, 0.8) + thick * rand(0.4, 1.3),
+        vel.z * carry + rand(-0.8, 0.8) * drift,
+        rand(0.9, 1.6) + thick * rand(0.6, 1.4),
+        rand(0.6, 0.9),
+        rand(1.8, 2.8) + thick * rand(1, 2),
+        rand(0.13, 0.2) + thick * rand(0.35, 0.5),
+      )
+    }
+  }
+
   function tireDust(step, sample, emit) {
     const vel = sample.velocity
     const ground = Math.hypot(vel.x, vel.z)
@@ -429,8 +475,12 @@ export function createJuice(scene) {
     const hz = sample.heading.z
     for (let i = 0; i < sample.wheels.length; i++) {
       const w = sample.wheels[i]
-      if (!w.grounded || w.paved) {
+      if (!w.grounded) {
         emit[i] = 0
+        continue
+      }
+      if (w.paved) {
+        tireSmoke(step, sample, emit, i, ground)
         continue
       }
       const slip = Math.min(w.slip, 20)
@@ -628,7 +678,11 @@ export function createJuice(scene) {
     slideGain.connect(buses.sfx)
     slideSource.start()
 
-    return { master, noise, slideFilter, slideGain, buses, crank }
+    const tires = createTireVoice(context)
+    tires.out.connect(buses.sfx)
+
+
+    return { master, noise, slideFilter, slideGain, buses, crank, tires }
   }
 
   async function startWind() {
@@ -760,9 +814,46 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  // One truck hitting another: the barriers' scrape, cut to a short burst on top of bump().
+  // strength: closing speed in m/s. Harder is louder and longer.
+  function crash(strength, x, z, involvesPlayer) {
+    if (!nodes || muted || !ctx || !scrapeSample.buffer || strength < 1) return
+    try {
+      const d = Math.hypot(x - listener.x, z - listener.z)
+      const fade = clamp((BUMP_HEAR - d) / (BUMP_HEAR - BUMP_NEAR), 0, 1)
+      const hear = involvesPlayer ? playerHear : fade * fade
+      if (hear < 0.01) return
+      const hard = clamp((strength - 1) / (CRASH_FULL - 1), 0, 1)
+      const now = ctx.currentTime
+      const hold = 0.06 + 0.3 * hard
+      const tail = 0.05 + 0.11 * hard
+      const source = ctx.createBufferSource()
+      source.buffer = scrapeSample.buffer
+      source.loop = true
+      source.loopStart = SCRAPE_PAD
+      source.loopEnd = scrapeSample.buffer.duration - SCRAPE_PAD
+      source.playbackRate.value = (0.88 + 0.2 * hard) * rand(0.95, 1.05)
+      const gain = ctx.createGain()
+      gain.gain.setValueAtTime(0, now)
+      gain.gain.linearRampToValueAtTime(SCRAPE_LEVEL * (0.3 + 0.7 * hard) * hear, now + 0.008)
+      gain.gain.setTargetAtTime(0, now + hold, tail)
+      source.connect(gain)
+      gain.connect(nodes.buses.sfx)
+      // From a random spot in the take, so no two hits are the same.
+      source.start(now, rand(source.loopStart, source.loopEnd))
+      source.stop(now + hold + tail * 6)
+      bursts.push(gain)
+      source.onended = () => {
+        try { source.disconnect(); gain.disconnect() } catch (err) {}
+        const index = bursts.indexOf(gain)
+        if (index >= 0) bursts.splice(index, 1)
+      }
+    } catch (err) {}
+  }
+
   // One physics step of one truck rubbing something: sparks, or dust and splinters off
   // wood, and the scrape heard from here. One voice does for all trucks and follows the loudest.
-  // Wood and cones (softProps.js) and trucks rubbing each other make no scrape sound.
+  // Wood and cones (softProps.js) and trucks rubbing each other make no scrape sound here; trucks get theirs on impact, from crash().
   function scrape(step, touch) {
     ;(touch.wood ? splinters : sparks).scrape(step, touch)
     if (touch.rub != null || touch.soft) return
@@ -1483,6 +1574,8 @@ export function createJuice(scene) {
         gravelVoice.source?.playbackRate.setTargetAtTime(0.94 + roll * 0.1, now, 0.12)
         gravelVoice.pan.pan.setTargetAtTime(sample.spatial ? self.pan : 0, now, 0.08)
       }
+      if (muted || sample.paused) nodes.tires.silence(now)
+      else nodes.tires.update(now, sample.wheels || [], speed, self.hear, sample.spatial ? self.pan : 0)
       for (let i = 0; i < rivalEngines.length; i++) {
         const r = rivals[i]
         const pos = r?.model?.position
@@ -1562,6 +1655,7 @@ export function createJuice(scene) {
         releaseRev(voice, 0.02)
       }
       nodes.slideGain.gain.setTargetAtTime(0, now, 0.015)
+      nodes.tires.silence(now)
       gravelVoice.gain?.gain.setTargetAtTime(0, now, 0.015)
       scrapeVoice.gain?.gain.setTargetAtTime(0, now, 0.015)
       nodes.windGain?.gain.setTargetAtTime(0, now, 0.015)
@@ -1594,6 +1688,7 @@ export function createJuice(scene) {
     resume,
     beep,
     bump,
+    crash,
     scrape,
     landing,
     crackle,

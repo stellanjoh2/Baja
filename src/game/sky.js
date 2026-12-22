@@ -13,6 +13,8 @@ import {
   uniform,
   vec2,
 } from 'three/tsl'
+import { setAmbientDust } from '../ambientDust.js'
+import { setCruiseShipBrightness } from '../cruiseShip.js'
 import { setFoliageHue, setLeafFinish, setPalmBrightness, setWind } from '../flora.js'
 import { setGrassLook } from '../grass.js'
 import { LOOK } from '../look.js'
@@ -123,6 +125,8 @@ export async function createSky({ renderer, scene, debug }) {
     setGrassLook(s.grassBrightness, s.grassHue)
     setLeafFinish(s.foliageGloss, s.foliageMetallic)
     setWind(s.wind)
+    setAmbientDust(s.dustMotes, s.dustClouds)
+    setCruiseShipBrightness(s.cruiseShipBrightness)
     setWoodLook(s.woodBrightness, s.woodSaturation)
     renderer.toneMappingExposure = s.exposure
     sun.color.set(s.sunColor)

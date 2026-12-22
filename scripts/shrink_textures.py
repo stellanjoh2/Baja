@@ -33,6 +33,8 @@ NOTES = os.path.join(FULL, 'shrunk.json')
 LIMIT = int(sys.argv[1]) if len(sys.argv) > 1 else 256
 # Files that may stay larger: the arch has small print that has to be readable.
 LARGER = {'models/start_arch.glb': 1024}
+# Files that are always smaller, whatever the size asked for: only ever seen tiny.
+SMALLER = {'models/butterflies.glb': 64}
 # The .jpg files next to .ktx2 ones are sources the game doesn't load, so they are not listed.
 FILES = ['*.glb', 'models/*.glb', 'textures/**/*.ktx2', 'textures/billboards/*.jpg',
          'textures/lens-flare/*.png', 'textures/vfx/*.*', 'textures/vista/*.png']
@@ -159,7 +161,7 @@ def main():
         current = read(path)
         ours = notes.get(name) == digest(current)
         source = read(stored) if ours else current
-        limit = max(LIMIT, LARGER.get(name, 0))
+        limit = SMALLER.get(name) or max(LIMIT, LARGER.get(name, 0))
         small = shrink_model(source, limit) if name.endswith('.glb') else shrink_image(source, limit, not name.endswith('.ktx2'))
         if not small and not ours:
             continue

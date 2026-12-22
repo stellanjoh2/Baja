@@ -44,6 +44,7 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
       const pa = truckBodies[i].translation()
       const pb = truckBodies[j].translation()
       juice.bump(closing, (pa.x + pb.x) / 2, (pa.z + pb.z) / 2, i === 0)
+      juice.crash(closing, (pa.x + pb.x) / 2, (pa.z + pb.z) / 2, i === 0)
       if (i === 0) {
         const right = bodyRight()
         const side = (pb.x - pa.x) * right.x + (pb.z - pa.z) * right.z

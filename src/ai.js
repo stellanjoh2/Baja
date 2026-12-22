@@ -61,6 +61,17 @@ const TUNE = {
   top: 86,
 }
 
+// When a driver may light the nitro and when it lets go. The front wheels are up for the first
+// half second and cannot steer, so the line has to run straight that far.
+const NITRO_PLAN = {
+  turn: 0.2, // most the line may swing off the nose while the front is up, rad
+  long: 2.5, // a long stretch: this many seconds ahead...
+  min: 45, // ...and at least this many meters...
+  room: 4, // ...where the plan is this much faster than the truck, m/s
+  bend: 1.3, // let go this many seconds before a bend or crest. Less and trucks fly off the drop at s 612.
+  steer: 0.4, // or when it takes this much lock to stay on line
+}
+
 function buildPlan() {
   for (let i = 0; i < N; i++) {
     const p = pointAtS(i * STEP)
@@ -182,6 +193,21 @@ function trackPoint(s, lat) {
   fx /= fl
   fz /= fl
   return { x: x + fz * lat, z: z - fx * lat, fx, fz, yaw: Math.atan2(fx, fz) }
+}
+
+// The most the racing line swings away from the truck's nose within span meters.
+function swingAhead(s, span, fwd) {
+  const len = Math.hypot(fwd.x, fwd.z) || 1
+  let most = 0
+  for (let d = 0; d < span; d += 4) {
+    const i = Math.floor(wrapS(s + d) / STEP) % N
+    const j = (i + 2) % N
+    const x = cx[j] + tz[j] * line[j] - cx[i] - tz[i] * line[i]
+    const z = cz[j] - tx[j] * line[j] - cz[i] + tx[i] * line[i]
+    const sin = (fwd.x * z - fwd.z * x) / (len * (Math.hypot(x, z) || 1))
+    most = Math.max(most, Math.abs(Math.asin(clamp(sin, -1, 1))))
+  }
+  return most
 }
 
 export const RACING_LINE = Array.from({ length: N }, (_, i) => ({ ...trackPoint(i * STEP, line[i]), s: i * STEP, vmax: vmax[i] }))
@@ -569,18 +595,25 @@ export function driveRacer(racer, dt, others, phase) {
     racer.airTime = 0
   }
 
-  // Nitro on clear straights with room to accelerate.
+  // Nitro. A burn lifts the front wheels, so wheels off the ground must not end it, and neither
+  // must a small steering correction: once lit it runs until the tank is dry or a bend is coming.
   racer.nitroLock -= dt
-  const straight = Math.abs(steer) < 0.25 && me.grounded === 4 && me.up.y > 0.9 && racer.danger < 0.05
-  const headroom = minAhead(vmax, me.s, Math.max(30, v * 2.2)) * pace > v + 4.5
+  const spare = (span) => Math.min(minAhead(vmax, me.s, span) * pace, minAhead(crestCap, me.s, span)) - v
   const clear = traffic.blockedAhead > 20
-  const canBoost = straight && headroom && clear && racer.tank.amount > 0
   if (racer.nitroOn) {
-    if (!canBoost) racer.nitroOn = false
-  } else if (canBoost && racer.tank.amount > 0.4 && racer.nitroLock <= 0) {
-    const behindPlayer = others.some((o) => o.isPlayer && racer.progress.value < o.progress)
-    racer.nitroOn = racer.random() < spec.nitroChance + (behindPlayer ? 0.22 : 0)
-    racer.nitroLock = racer.nitroOn ? 3.6 : 2.25
+    const bend = spare(Math.max(12, v * NITRO_PLAN.bend)) < 1 || Math.abs(steer) > NITRO_PLAN.steer
+    if (bend || traffic.blockedAhead < 10 || racer.danger > 0.2 || racer.airTime > 0.25 || racer.tank.amount <= 0) racer.nitroOn = false
+  } else if (clear && racer.tank.amount > 0.4 && Math.abs(steer) < 0.25 && me.grounded === 4 && me.up.y > 0.9 && racer.danger < 0.05
+    && swingAhead(me.s, Math.max(14, v * 1.1), me.fwd) < NITRO_PLAN.turn) {
+    if (spare(Math.max(NITRO_PLAN.min, v * NITRO_PLAN.long)) > NITRO_PLAN.room) {
+      // A long stretch: always go, and empty the tank.
+      racer.nitroOn = true
+      racer.nitroLock = 3.6
+    } else if (racer.nitroLock <= 0 && spare(Math.max(30, v * 2.2)) > 4.5) {
+      const behindPlayer = others.some((o) => o.isPlayer && racer.progress.value < o.progress)
+      racer.nitroOn = racer.random() < spec.nitroChance + (behindPlayer ? 0.22 : 0)
+      racer.nitroLock = racer.nitroOn ? 3.6 : 2.25
+    }
   }
   // AI nitro hits harder and rebuilds faster than the player's, so they keep the lead on straights.
   input.nitro = stepNitro(racer.tank, racer.nitroOn && throttle > 0.5, dt) * 1.6

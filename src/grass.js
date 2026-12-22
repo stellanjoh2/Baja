@@ -9,7 +9,7 @@
 // - No shadow casting: the shadow pass is the frame's most expensive. They do receive shadows.
 // - No ambient occlusion either way: a 1/3-res pass flickers on blades this thin.
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, dot, float, hue as shiftHue, length, max, mix, positionGeometry, sin, smoothstep, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, dot, float, frontFacing, hue as shiftHue, length, max, mix, positionGeometry, sin, smoothstep, transformNormalToView, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
 import { aoOff } from './aoMarks.js'
 import { setFresnelShare } from './seaLight.js'
 
@@ -33,7 +33,13 @@ const CHUNK = 32
 // Linear colors. The root is the soil's own color, darkened, so tufts grow out of the ground.
 // Tips go from olive to straw. The grade cuts green, so these sit greener than they read.
 const ROOT_SHADE = 0.88
-const TIP_GREEN = new THREE.Color().setRGB(0.19, 0.33, 0.05, THREE.LinearSRGBColorSpace)
+// How far the root moves from the soil's color to the blade's own: 0 the full dark foot, 1 no gradient at all.
+const ROOT_GREEN = 0.65
+// Share of each blade's dryness that shows as straw. Low keeps the lawn one plain green.
+const STRAW = 0.4
+// Brightness of a blade's back side against its front. Some difference keeps the blades apart.
+const BACK_SHADE = 0.65
+const TIP_GREEN = new THREE.Color().setRGB(0.13, 0.33, 0.05, THREE.LinearSRGBColorSpace)
 const TIP_STRAW = new THREE.Color().setRGB(0.36, 0.31, 0.1, THREE.LinearSRGBColorSpace)
 // Wind, meters of tip travel at gain 1, and how fast. Shares the foliage clock, so gusts move together.
 const SWAY = 0.16
@@ -128,11 +134,16 @@ function grassMaterial(clock, gain) {
     max(h.add(push.y.mul(look.w).mul(grown)), 0),
     turned.z.mul(look.z).add(sway.mul(0.6)).add(push.z.mul(look.w)),
   ))
-  const tip = mix(vec3(TIP_GREEN.r, TIP_GREEN.g, TIP_GREEN.b), vec3(TIP_STRAW.r, TIP_STRAW.g, TIP_STRAW.b), blade.y)
+  const tip = mix(vec3(TIP_GREEN.r, TIP_GREEN.g, TIP_GREEN.b), vec3(TIP_STRAW.r, TIP_STRAW.g, TIP_STRAW.b), blade.y.mul(STRAW))
   // Tips take some of the soil's brightness, so tufts in shade-tinted ground stay in step with it.
   const light = length(soil).div(0.27).clamp(0.6, 1.4)
   // The dev menu's Grass brightness and hue, its own pair: the foliage pair is tuned for texture maps.
-  m.colorNode = shiftHue(mix(soil.mul(ROOT_SHADE), tip.mul(light), smoothstep(0, 0.6, blade.x)), GRASS_HUE).mul(GRASS_GAIN)
+  const green = tip.mul(light)
+  const root = mix(soil.mul(ROOT_SHADE), green, ROOT_GREEN)
+  m.colorNode = shiftHue(mix(root, green, smoothstep(0, 0.6, blade.x)), GRASS_HUE).mul(GRASS_GAIN).mul(mix(float(BACK_SHADE), float(1), float(frontFacing)))
+  // Set by hand: on a double-sided material three turns the normal over on back sides, which lit half
+  // the blades from below and left them nearly black.
+  m.normalNode = transformNormalToView(vec3(0, 1, 0))
   aoOff(m)
   setFresnelShare(m, 0) // thin blades turn edge-on everywhere and would glow all over
   return m

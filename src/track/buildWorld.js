@@ -39,6 +39,7 @@ export function firstTurnRockSpots() {
   // 2–4 (t 0.084–0.108, left of the road up the first hill) were removed on request.
   // 5 (s 87, the crest of that hill) caught trucks in auto-race: hidden and not solid, but still
   // listed so the scatter around it does not re-roll.
+  // 6 (s 96, in front of the two parked cars) was removed on request, the same way.
   for (let i = 5; i < 10; i++) {
     if (i === 7 || i === 8) continue
     const specT = 0.06 + i * 0.012
@@ -50,7 +51,7 @@ export function firstTurnRockSpots() {
     spots.push({
       x,
       z,
-      hidden: i === 5,
+      hidden: i === 5 || i === 6,
       width: 2 * phx * scale,
       lift: 1,
       rx: ((i % 3) - 1) * 0.18,
@@ -65,10 +66,12 @@ export function firstTurnRockSpots() {
 }
 
 // The truck's hull (vehicle.js) is 0.72 m half-wide but the visible wheels and flares reach 1.25 m,
-// so against the stone face alone the truck sank half a meter into the wall. Bumpers stand
-// BUMPER_INSET in front of every wall face, tall enough that a tilted hull can't ride over. They
+// so against the stone face alone the truck sank half a meter into the wall. barrierGlide.js now
+// slides trucks along the face before the hull gets there, since a push on the hull tipped them over.
+// Bumpers stand BUMPER_INSET in front of every wall face for a truck that leans far over or rolls,
+// clear of the hull of one that slides upright, and tall enough that it can't ride over. They
 // are in the prop group: the hull hits them, the wheel rays don't, so no wheel perches on them.
-const BUMPER_INSET = 0.53
+const BUMPER_INSET = 0.15
 const BUMPER_HALF_T = 0.4
 const BUMPER_HALF_H = 1.3
 

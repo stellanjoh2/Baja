@@ -1,10 +1,12 @@
 // Everything that stands, floats or flies around the track: built once here, in this order, and moved each frame.
 import RAPIER from '@dimforge/rapier3d-compat'
+import { createAmbientDust } from '../ambientDust.js'
 import { createBalloons } from '../balloons.js'
 import { addStartBarriers } from '../barriers.js'
 import { createBeach } from '../beach.js'
 import { createBeachfront } from '../beachfront.js'
 import { createBillboards } from '../billboards.js'
+import { createButterflies } from '../butterflies.js'
 import { addCones } from '../cones.js'
 import { createCrowd } from '../crowd.js'
 import { createDocks } from '../dock.js'
@@ -63,6 +65,8 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   const plane = await createPlane(scene)
   const balloons = await createBalloons(scene)
   const seagulls = await createSeagulls(scene)
+  const butterflies = await createButterflies(scene)
+  const ambientDust = createAmbientDust(scene, flareDir)
   createLighthouse(scene)
   await createBeach(scene)
   const rings = await createRings(scene)
@@ -126,7 +130,9 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     plane.update(ambientDt)
     const driver = { s: car.view.s ?? 0, speed: Math.hypot(velocity.x, velocity.z) }
     surf.update(ambientDt, camera, driver)
-    jetskis.update(ambientDt, driver)
+    jetskis.update(ambientDt, driver, camera.position)
+    butterflies.update(ambientDt)
+    ambientDust.update(ambientDt, camera)
     seagulls.update(ambientDt, {
       listenX: camera.position.x,
       listenZ: camera.position.z,

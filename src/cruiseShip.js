@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { attribute, materialColor, materialEmissive, uniform } from 'three/tsl'
 import { GLTFLoader } from './loaders.js'
 import { markAfloat } from './seaLight.js'
 import { mergeProp } from './mergeProp.js'
@@ -11,6 +12,29 @@ const MODEL_URL = '/models/cruise_ship.glb'
 // Move it with the placer (M) and paste the copied line back here.
 export const SPOT = { x: -470, y: WATER_LEVEL, z: 60, yaw: 1.35, scale: 1 }
 
+// Dev-menu brightness, over the paint and the glowing lights alike.
+const GAIN = uniform(1)
+
+export function setCruiseShipBrightness(brightness) {
+  GAIN.value = brightness
+}
+
+// The merged paint is shared with other props, so the ship wears its own copy.
+function dimmable(source) {
+  const { side, color, roughness, metalness, emissive, emissiveIntensity } = source
+  const mat = new THREE.MeshStandardNodeMaterial({ side, color, roughness, metalness, emissive, emissiveIntensity })
+  mat.name = `CruiseShip${source.name}`
+  if (source.name === 'PropPaint') {
+    mat.colorNode = attribute('paint', 'vec3').mul(GAIN)
+    mat.roughnessNode = source.roughnessNode
+    mat.metalnessNode = source.metalnessNode
+  } else {
+    mat.colorNode = materialColor.mul(GAIN)
+    mat.emissiveNode = materialEmissive.mul(GAIN)
+  }
+  return mat
+}
+
 export async function createCruiseShip(scene) {
   const gltf = await new GLTFLoader().loadAsync(MODEL_URL)
   const ship = gltf.scene
@@ -22,6 +46,9 @@ export async function createCruiseShip(scene) {
   })
   // Hull, deck and glass share one plain paint; the glowing lights stay apart: 4 draws down to 2.
   mergeProp(ship)
+  ship.traverse((o) => {
+    if (o.isMesh) o.material = dimmable(o.material)
+  })
   markAfloat(ship)
 
   const pivot = new THREE.Group()

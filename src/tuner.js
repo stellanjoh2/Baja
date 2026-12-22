@@ -93,6 +93,10 @@ const ENV = [
     ['fogFar', 'Fog end', 10, 600, 1],
     ['seaHorizonHaze', 'Sea horizon haze', 0, 1, 0.01],
   ]],
+  ['Jungle dust', [
+    ['dustMotes', 'Motes (0 is off)', 0, 3, 0.05],
+    ['dustClouds', 'Clouds (0 is off)', 0, 3, 0.05],
+  ]],
   // From the beach outward.
   ['Ocean color', [
     ['waterFoam', 'Foam'],
@@ -135,6 +139,9 @@ const ENV = [
   ]],
   ['Cars', [
     ['carBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
+  ]],
+  ['Cruise ship', [
+    ['cruiseShipBrightness', 'Brightness', 0, 3, 0.01],
   ]],
 ]
 

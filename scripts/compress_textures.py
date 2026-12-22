@@ -52,6 +52,7 @@ MODELS = {
     'models/rocks_small.glb': 1024,
     'models/tanku_rocks.glb': 1024,
     'models/lighthouse.glb': 1024,
+    'models/butterflies.glb': 1024,
 }
 LOOSE = ['ground/*.jpg', 'mission/*.jpg', 'roof/*.jpg', 'wood_color.jpg', 'water/waternormals.jpg']
 
