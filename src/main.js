@@ -26,10 +26,10 @@ import { connectSettings } from './game/applySettings.js'
 import { createContacts } from './game/contacts.js'
 import { createDebugView } from './game/debugView.js'
 import { createHudMotion } from './game/hudMotion.js'
-import { hideLoading, showLoadError, showLoading, showProgress } from './game/loading.js'
+import { hideLoading, showCompiled, showLoadError, showLoading, showProgress } from './game/loading.js'
 import { buildProps } from './game/props.js'
 import { createRaceFlow } from './game/raceFlow.js'
-import { createRenderer } from './game/renderer.js'
+import { createRenderer, fallBackToWebGL } from './game/renderer.js'
 import { createFriendRace, friendRaceWanted } from './net/friendRace.js'
 import { createSimulation } from './game/simulate.js'
 import { createSky } from './game/sky.js'
@@ -43,7 +43,7 @@ async function main() {
   await RAPIER.init()
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
 
-  const { renderer, fitRenderer } = await createRenderer()
+  const { renderer, fitRenderer, lost } = await createRenderer()
   const scene = new THREE.Scene()
   scene.fog = new THREE.Fog(0xd5c2a4, 90, 240)
   const debug = createDebugView({
@@ -298,7 +298,12 @@ async function main() {
   rivals.reset()
   // Build every pipeline behind the overlay so the first frames don't stall on shader compiles.
   showLoading('Compiling shaders')
-  await warmPipelines({ renderer, scene, grade })
+  const warm = await warmPipelines({ renderer, scene, grade, lost, onProgress: showCompiled })
+  if (!warm) {
+    // The page is on its way out and starts over; stay behind the loading screen until it does.
+    if (fallBackToWebGL(renderer)) return
+    throw new Error('Your device ran out of graphics power while loading. Close other tabs and apps, then reload.')
+  }
   releasePreload()
   hideLoading()
   juice.loadBeds()

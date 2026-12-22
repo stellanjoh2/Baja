@@ -5,8 +5,34 @@ import { settings } from '../settings.js'
 import { actions } from './input.js'
 import { game } from './state.js'
 
+// Some phones have WebGPU but stall or lose it while loading. The game then notes that here and starts over on
+// WebGL2, and stays on it for a week before it tries WebGPU again. ?webgl in the address does the same for one visit.
+const PLAIN_KEY = 'bounce-club-webgl-until'
+const PLAIN_FOR = 7 * 24 * 3600 * 1000
+
+function wantsWebGL() {
+  if (new URLSearchParams(location.search).has('webgl')) return true
+  try { return Number(localStorage.getItem(PLAIN_KEY)) > Date.now() } catch { return false }
+}
+
+// Starts over on WebGL2. False if that is what already runs, or it can't be noted for the next start.
+export function fallBackToWebGL(renderer) {
+  if (!renderer.backend.isWebGPUBackend) return false
+  try { localStorage.setItem(PLAIN_KEY, String(Date.now() + PLAIN_FOR)) } catch { return false }
+  location.reload()
+  return true
+}
+
 export async function createRenderer() {
-  const renderer = new THREE.WebGPURenderer({ antialias: true })
+  const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: wantsWebGL() })
+  // Settles only if the graphics card drops the game.
+  const lost = new Promise((resolve) => {
+    const report = renderer.onDeviceLost
+    renderer.onDeviceLost = (info) => {
+      report.call(renderer, info)
+      resolve(info)
+    }
+  })
   const MAX_RENDER_WIDTH = 1920
   const MAX_RENDER_HEIGHT = 1080
   const fitRenderer = () => {
@@ -61,5 +87,5 @@ export async function createRenderer() {
     }
   }
 
-  return { renderer, backend, fitRenderer }
+  return { renderer, backend, fitRenderer, lost }
 }

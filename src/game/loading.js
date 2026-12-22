@@ -38,6 +38,12 @@ export function showProgress(done, total) {
   if (total > 0) setBar((done / total) * FILES_SHARE)
 }
 
+// share: 0 to 1 of the shaders built.
+export function showCompiled(share) {
+  const from = STEPS['Compiling shaders']
+  setBar(from + (0.99 - from) * share)
+}
+
 // The bar finishes filling, then the screen plays its way out (index.html, is-done). 'bounce:ready' on
 // window tells the interface to play the menu in underneath.
 export function hideLoading() {
