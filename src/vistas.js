@@ -6,21 +6,17 @@ import {
   clamp as clampNode,
   cross,
   dot,
-  exp,
   float,
   floor,
   fract,
   fwidth,
-  length,
   max,
-  min,
   mix,
   modelWorldMatrixInverse,
   normalGeometry,
   normalize,
   output,
   positionGeometry,
-  positionWorld,
   sin,
   smoothstep as smoothstepNode,
   texture,
@@ -30,6 +26,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
+import { hazeAmount, hazeColor } from './haze.js'
 import { CREAM, ORANGE_FADED, STUCCO, TEAL_FADED } from './palette.js'
 import { GRASS, GRAVEL, GROUND_LAYERS, WATER_LEVEL, decodePackedNormal, loadGroundTexture } from './track.js'
 import { villaMassing } from './villas.js'
@@ -247,22 +244,8 @@ function plan(spec) {
 
 // ---------------------------------------------------------------- materials
 
-// The far sky along the view, so distant land fades into what is behind it. Looking into the
-// sun the sky is many times brighter than any haze, hence the ceiling. Four looks to the sides
-// blur the clouds out; a single one drew them as streaks down the hills.
-const HAZE_LENGTH = 1700
-const HAZE_CEILING = 0.6
-const HAZE_LOOKS = [[-0.32, 0.12], [-0.11, 0.2], [0.11, 0.12], [0.32, 0.2]]
 function addHaze(material, skyAt) {
-  const ray = positionWorld.sub(cameraPosition)
-  const ahead = normalize(vec3(ray.x, 0, ray.z))
-  // Smooth enough to work out per vertex, which keeps the sky lookups off every pixel.
-  const haze = varying(HAZE_LOOKS.map(([turned, up]) => {
-    const dir = normalize(vec3(ahead.x.sub(ahead.z.mul(turned)), up, ahead.z.add(ahead.x.mul(turned))))
-    return min(skyAt(dir), vec3(HAZE_CEILING))
-  }).reduce((a, v) => a.add(v)).div(HAZE_LOOKS.length))
-  const amount = float(1).sub(exp(length(ray).div(-HAZE_LENGTH)))
-  material.outputNode = vec4(mix(output.rgb, haze, amount), output.a)
+  material.outputNode = vec4(mix(output.rgb, hazeColor(skyAt), hazeAmount()), output.a)
 }
 
 const LUMA = vec3(0.2126, 0.7152, 0.0722)
@@ -710,12 +693,18 @@ export function createVistas(scene, skyAt) {
   const root = new THREE.Group()
   root.name = 'Vistas'
   const materials = { land: landMaterial(skyAt), town: townMaterial(skyAt), plants: plantMaterial(skyAt) }
+  const shores = []
   // Pivot is the map center (ground runs -260..260 by -200..200). Yaw walks the ranges around the island.
   for (const spec of ISLANDS) {
     const island = plan(spec)
     const cos = Math.cos(spec.yaw)
     const sin = Math.sin(spec.yaw)
     const place = (x, h, z) => [spec.cx + x * cos - z * sin, WATER_LEVEL + h, spec.cz + x * sin + z * cos]
+    shores.push((x, z) => {
+      const dx = x - spec.cx
+      const dz = z - spec.cz
+      return -island.shore(dx * cos + dz * sin, dz * cos - dx * sin)
+    })
     const houses = []
     const land = buildLand(island, place, materials.land)
     const towns = buildTowns(island, place, materials.town, houses)
@@ -729,6 +718,8 @@ export function createVistas(scene, skyAt) {
     land.userData.placeAnchor = { x: spec.cx, y: 0, z: spec.cz, yaw: spec.yaw }
     root.add(land)
   }
+  // Meters out to sea from the nearest island here, before the tuner turns them. For the water's shallows.
+  root.userData.seaMeters = (x, z) => Math.min(...shores.map((shore) => shore(x, z)))
   scene.add(root)
   return root
 }

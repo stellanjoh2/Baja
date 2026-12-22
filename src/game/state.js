@@ -8,6 +8,8 @@ export const game = {
   playCam: 0,
   replayCam: 0,
   replayCamT: 0,
+  // False is Broadcast: auto-race cuts between all its cameras. True holds the one the player chose with C.
+  replayPicked: false,
   // The chase camera jumps to its place on the next frame instead of easing there.
   cameraSnap: true,
   cameraHigh: true,
@@ -25,7 +27,13 @@ let cardOpen = false
 export const PLAY_CAMS = ['high', 'close', 'fps', 'top']
 // The crowd angle (REPLAY_CAMS 'crowd') sat too close to the road; it is left out of the cut.
 export const REPLAY_CAMS = ['game', 'heli', 'drone', 'fps']
-export const REPLAY_LABELS = { game: 'game cam', heli: 'helicopter', drone: 'drone', crowd: 'crowd', fps: 'fps' }
+const REPLAY_LABELS = { game: 'CHASE', heli: 'HELICOPTER', drone: 'DRONE', crowd: 'CROWD', fps: 'DRIVER' }
+
+// What the HUD calls the auto-race camera. Broadcast also names the shot it is on.
+export function replayLabel() {
+  const shot = REPLAY_LABELS[REPLAY_CAMS[game.replayCam]]
+  return game.replayPicked ? shot : `BROADCAST · ${shot}`
+}
 
 // hudFree pauses with nothing drawn over the frame (F3), for clean screenshots.
 export function setPaused(next, hudFree = false) {

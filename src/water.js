@@ -13,11 +13,11 @@ import {
   vec3,
 } from 'three/tsl'
 import { WATER_LEVEL, terrainHeight } from './track.js'
-import { WaterMesh, sceneDepth } from './WaterMesh.js'
+import { SHORE_RANGE, WaterMesh, sceneDepth } from './WaterMesh.js'
 
-// Flat sheet with drifting normal-map ripples, reflecting a sky color rather than the scene. It spans well past the ground
+// Low-poly sheet on a slow swell, with drifting normal-map ripples, reflecting a sky color rather than the scene. It spans well past the ground
 // grid so the basins at the map edge read as open water fading into the fog.
-// Body is a saturated lagoon teal; the sky tint is the pale aqua you see looking across the surface.
+// Body runs from mint at the beach through a turquoise lagoon to deep blue (LOOK.waterColor); the sky tint is the pale aqua you see looking across the surface.
 const BED_SIZE = 8000
 // Mean of the open-sea bed in heightFrom. The grid edge sits on this, give or take the slow swell.
 const BED_Y = -7.5
@@ -30,6 +30,26 @@ const SHORE_Z0 = -270
 const SHORE_COLS = 105
 const SHORE_ROWS = 91
 let shoreDist = null
+
+// Rolling swell: long, low sines that lift the sheet itself. dir is the way each one travels.
+// Boats are parked, so the total stays under what their hulls hide. Kept in step with SWELL_CELL:
+// a wave needs about five cells to look round.
+const SWELL = [
+  { length: 92, height: 0.204, seconds: 10.5, dir: [-0.94, 0.34] },
+  { length: 67, height: 0.132, seconds: 8.3, dir: [-0.62, -0.78] },
+  { length: 53, height: 0.084, seconds: 6.9, dir: [-0.3, 0.95] },
+].map((w) => {
+  const k = (Math.PI * 2) / w.length / Math.hypot(...w.dir)
+  return { kx: w.dir[0] * k, kz: w.dir[1] * k, speed: (Math.PI * 2) / w.seconds, height: w.height }
+})
+const SWELL_CELL = 10
+// The even grid runs this far from the middle; past it the cells grow and the swell dies out.
+const SWELL_REACH = 400
+// Meters from land where the swell starts and where it is full. Flat at the beach, so the waterline stays put.
+const SWELL_SHORE = 5
+const SWELL_FULL = 55
+let swellTime = 0
+let swellScale = 1 // the tuner's wave height
 
 function buildShoreDist() {
   const dist = new Float32Array(SHORE_COLS * SHORE_ROWS)
@@ -67,9 +87,84 @@ function buildShoreDist() {
   return dist
 }
 
+function shoreMeters(x, z) {
+  shoreDist ??= buildShoreDist()
+  const u = Math.max(0, Math.min(SHORE_COLS - 1.001, (x - SHORE_X0) / SHORE_STEP))
+  const v = Math.max(0, Math.min(SHORE_ROWS - 1.001, (z - SHORE_Z0) / SHORE_STEP))
+  const i = Math.floor(u)
+  const j = Math.floor(v)
+  const n = j * SHORE_COLS + i
+  const near = shoreDist[n] + (shoreDist[n + 1] - shoreDist[n]) * (u - i)
+  const far = shoreDist[n + SHORE_COLS] + (shoreDist[n + SHORE_COLS + 1] - shoreDist[n + SHORE_COLS]) * (u - i)
+  return (near + (far - near) * (v - j)) * SHORE_STEP
+}
+
+// 0 where the sea lies flat, 1 in open water.
+function swellAmount(x, z) {
+  const edge = Math.max(Math.abs(x), Math.abs(z))
+  return THREE.MathUtils.smoothstep(shoreMeters(x, z), SWELL_SHORE, SWELL_FULL)
+    * (1 - THREE.MathUtils.smoothstep(edge, SWELL_REACH - 120, SWELL_REACH))
+}
+
+// Meters the swell lifts the sea at a spot right now, for things that float. Add it to WATER_LEVEL.
+export function swellAt(x, z) {
+  const amount = swellAmount(x, z)
+  if (amount === 0) return 0
+  let y = 0
+  for (const w of SWELL) y += Math.sin(x * w.kx + z * w.kz - swellTime * w.speed) * w.height
+  return y * amount * swellScale
+}
+
+// The sheet: even cells over the map, then a few growing ones out to the horizon. Lies in world XZ.
+function seaGeometry() {
+  const half = []
+  for (let d = SWELL_CELL; d <= SWELL_REACH; d += SWELL_CELL) half.push(d)
+  // Close enough together that the haze color, worked out per vertex, follows the sky.
+  half.push(480, 560, 640, 760, 880, 1000)
+  const line = [...half.map((d) => -d).reverse(), 0, ...half]
+  const count = line.length
+  const position = new Float32Array(count * count * 3)
+  const normal = new Float32Array(count * count * 3)
+  const amount = new Float32Array(count * count)
+  const index = []
+  for (let j = 0; j < count; j++) {
+    for (let i = 0; i < count; i++) {
+      const n = j * count + i
+      position[n * 3] = line[i]
+      position[n * 3 + 2] = line[j]
+      normal[n * 3 + 1] = 1
+      amount[n] = swellAmount(line[i], line[j])
+      if (i + 1 < count && j + 1 < count) {
+        index.push(n, n + count, n + 1, n + 1, n + count, n + count + 1)
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3))
+  geometry.setAttribute('swellAmount', new THREE.BufferAttribute(amount, 1))
+  geometry.setIndex(index)
+  return geometry
+}
+
 function shoreFade(meters, start, span) {
   const t = Math.max(0, Math.min(1, (meters - start) / span))
   return 1 - t * t * (3 - 2 * t)
+}
+
+// Smooth value noise, 0 to 1, for the baked water colors. Unseeded by the scatter, so nothing else moves.
+function seaNoise(x, z) {
+  const i = Math.floor(x)
+  const j = Math.floor(z)
+  const hash = (a, b) => {
+    const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453
+    return s - Math.floor(s)
+  }
+  const u = (x - i) ** 2 * (3 - 2 * (x - i))
+  const v = (z - j) ** 2 * (3 - 2 * (z - j))
+  const near = hash(i, j) + (hash(i + 1, j) - hash(i, j)) * u
+  const far = hash(i, j + 1) + (hash(i + 1, j + 1) - hash(i, j + 1)) * u
+  return near + (far - near) * v
 }
 
 // One quad, past the camera far plane from anywhere on the island. Drawn only in pixels the
@@ -101,6 +196,10 @@ function createSeabed(scene) {
   scene.add(bed)
 }
 
+// The shallows round the backdrop islands (vistas.js). They are far off, so the map is coarse.
+const FAR_HALF = 800
+const FAR_TEXELS = 128
+
 export function createWater(scene, sun, skyAt) {
   createSeabed(scene)
 
@@ -114,8 +213,20 @@ export function createWater(scene, sun, skyAt) {
     for (let i = 0; i < SHORE_COLS; i++) {
       const meters = shoreDist[j * SHORE_COLS + i] * SHORE_STEP
       const n = (j * SHORE_COLS + i) * 4
-      shoreData[n] = Math.round(shoreFade(meters, 6, 64) * 255)
-      shoreData[n + 1] = Math.round(shoreFade(meters, 3, 32) * 255)
+      const x = SHORE_X0 + i * SHORE_STEP
+      const z = SHORE_Z0 + j * SHORE_STEP
+      // The lagoon's rim wanders in and out, and is gone before the map's edge.
+      const rim = meters + (seaNoise(x / 47, z / 47) - 0.5) * 30
+      const edge = Math.min(i, j, SHORE_COLS - 1 - i, SHORE_ROWS - 1 - j)
+      const inside = Math.min(1, edge / 4)
+      // The distances run out to open sea before the map's edge. The rim's bands are wider, so it needs longer.
+      const seaward = (m, k) => Math.round((1 - (1 - Math.max(0, Math.min(1, m / SHORE_RANGE))) * k) * 255)
+      // Reef and seagrass: loose dark patches on the shelf, none on the beach or in the deep.
+      const reef = THREE.MathUtils.smoothstep(seaNoise(x / 25 + 40, z / 25) * 0.7 + seaNoise(x / 11, z / 11 + 70) * 0.3, 0.5, 0.72)
+        * THREE.MathUtils.smoothstep(meters, 8, 20) * shoreFade(meters, 34, 28)
+      shoreData[n] = seaward(rim, THREE.MathUtils.smoothstep(edge, 0, 9))
+      shoreData[n + 1] = seaward(meters, inside)
+      shoreData[n + 2] = Math.round(reef * inside * 255)
       shoreData[n + 3] = 255
     }
   }
@@ -126,7 +237,19 @@ export function createWater(scene, sun, skyAt) {
   shoreMap.magFilter = THREE.LinearFilter
   shoreMap.minFilter = THREE.LinearFilter
 
-  const water = new WaterMesh(new THREE.PlaneGeometry(2000, 2000), {
+  // Empty until the islands are built: addFarShores fills it in.
+  const farMap = new THREE.DataTexture(
+    new Uint8Array(FAR_TEXELS * FAR_TEXELS * 4).fill(255), FAR_TEXELS, FAR_TEXELS, THREE.RGBAFormat, THREE.UnsignedByteType,
+  )
+  farMap.colorSpace = THREE.NoColorSpace
+  farMap.magFilter = THREE.LinearFilter
+  farMap.minFilter = THREE.LinearFilter
+  farMap.needsUpdate = true
+
+  const water = new WaterMesh(seaGeometry(), {
+    farMap,
+    farHalf: FAR_HALF,
+    swell: SWELL,
     waterNormals: normals,
     waterColor: 0x066c74,
     sunColor: 0xffffff,
@@ -143,7 +266,6 @@ export function createWater(scene, sun, skyAt) {
     shoreOrigin: new THREE.Vector2(SHORE_X0, SHORE_Z0),
     shoreSize: new THREE.Vector2((SHORE_COLS - 1) * SHORE_STEP, (SHORE_ROWS - 1) * SHORE_STEP),
   })
-  water.rotation.x = -Math.PI / 2
   water.position.y = WATER_LEVEL
   scene.add(water)
   globalThis.__water = water // TEMP-DEBUG
@@ -156,9 +278,71 @@ export function createWater(scene, sun, skyAt) {
     },
     advance(dt) {
       water.advance(dt)
+      swellTime = water.time.value
     },
-    setColor(color) {
-      water.waterColor.value.set(color)
+    // seaMeters(x, z): meters out to sea from the islands, only trusted close to the beach.
+    // Further out the distance is counted across the map, or stray teal turns up in the deep.
+    addFarShores(seaMeters) {
+      const size = FAR_TEXELS
+      const cell = (FAR_HALF * 2) / size
+      const at = (i) => ((i + 0.5) / size * 2 - 1) * FAR_HALF
+      const dist = new Float32Array(size * size)
+      for (let n = 0; n < dist.length; n++) {
+        const meters = seaMeters(at(n % size), at(Math.floor(n / size)))
+        dist[n] = meters < 10 ? Math.max(0, meters) : 1e6
+      }
+      // Out and back over the map, each texel taking the shortest way through a neighbor already done.
+      const relax = (n, dir) => {
+        const i = n % size
+        const j = Math.floor(n / size)
+        for (const [di, dj] of [[-1, 0], [-1, -1], [0, -1], [1, -1]]) {
+          const x = i + di * dir
+          const z = j + dj * dir
+          if (x < 0 || z < 0 || x >= size || z >= size) continue
+          dist[n] = Math.min(dist[n], dist[z * size + x] + cell * Math.hypot(di, dj))
+        }
+      }
+      for (let n = 0; n < dist.length; n++) relax(n, 1)
+      for (let n = dist.length - 1; n >= 0; n--) relax(n, -1)
+
+      const data = farMap.image.data
+      for (let n = 0; n < dist.length; n++) {
+        const i = n % size
+        const j = Math.floor(n / size)
+        const rim = dist[n] + (seaNoise(at(i) / 60, at(j) / 60) - 0.5) * 30
+        const inside = Math.min(1, Math.min(i, j, size - 1 - i, size - 1 - j) / 6)
+        const seaward = (m) => Math.round((1 - (1 - Math.max(0, Math.min(1, m / SHORE_RANGE))) * inside) * 255)
+        data[n * 4] = seaward(rim)
+        data[n * 4 + 1] = seaward(dist[n])
+      }
+      farMap.needsUpdate = true
+    },
+    // The islands' turn about the map's middle, in radians.
+    turnFarShores(angle) {
+      water.farTurn.value.set(Math.cos(angle), Math.sin(angle))
+    },
+    // s: the tuner's look. Every one is a uniform, so the sliders cost nothing.
+    setLook(s) {
+      water.waterColor.value.set(s.waterColor)
+      water.mintColor.value.set(s.waterShallow)
+      water.lagoonColor.value.set(s.waterLagoon)
+      water.reefColor.value.set(s.waterReef)
+      water.deepColor.value.set(s.waterDeep)
+      water.skyColor.value.set(s.waterReflection)
+      water.deepMirror.value.set(s.waterDeepReflection)
+      water.foamColor.value.set(s.waterFoam)
+      water.shallowWidth.value = s.waterShallowWidth
+      water.lagoonWidth.value = s.waterLagoonWidth
+      water.deepStart.value = s.waterDeepStart
+      water.deepFade.value = s.waterDeepFade
+      water.reefAmount.value = s.waterReefAmount
+      water.shallowCover.value = s.waterSandCover
+      water.foamWidth.value = s.waterFoamWidth
+      water.foamAmount.value = s.waterFoamAmount
+      water.swellHeight.value = swellScale = s.waterWaveHeight
+      water.swellContrast.value = s.waterWaveContrast
+      water.glitter.value = s.waterGlitter
+      water.horizonHaze.value = s.seaHorizonHaze
     },
   }
 }

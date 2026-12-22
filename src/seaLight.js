@@ -1,8 +1,42 @@
 // The sky/ground light, with a second ground color for things on or over the sea: their sides and
 // undersides face water, not sand. It stays one light and one shader. Each mesh carries a flag that
 // picks the color, so boats can share materials with props on land.
+// It also carries the Fresnel (rimLight).
 import * as THREE from 'three/webgpu'
-import { mix, renderGroup, uniform } from 'three/tsl'
+import { float, mix, normalView, normalWorld, positionViewDirection, renderGroup, smoothstep, uniform } from 'three/tsl'
+
+// The Fresnel: light added along the edges of everything lit, where a surface turns away from the camera.
+// It sits in this light because this light is in every lit material, so it needs no pass and no draw call.
+// Flat ground is all seen edge-on from the chase camera and would glow into the distance, so it has its own
+// amount, and so do leaves, which would sparkle.
+const rim = {
+  color: uniform(new THREE.Color()).setGroup(renderGroup), // times the strength
+  width: uniform(0.5).setGroup(renderGroup),
+  ground: uniform(0).setGroup(renderGroup),
+  leaves: uniform(0).setGroup(renderGroup),
+}
+
+export function setFresnel({ strength, radius, color, ground, leaves }) {
+  rim.color.value.set(color).multiplyScalar(strength)
+  rim.width.value = Math.max(radius, 0.01)
+  rim.ground.value = ground
+  rim.leaves.value = leaves
+}
+
+// How much of the Fresnel a material takes, for node materials only: 0 for none, or a node (0..1) where
+// it varies over the surface. Set it before the material first draws.
+const shares = new WeakMap()
+export function setFresnelShare(material, share) {
+  shares.set(material, share)
+}
+
+function rimLight(material) {
+  const edge = float(1).sub(normalView.dot(positionViewDirection).clamp(0, 1))
+  const glow = smoothstep(rim.width.oneMinus(), float(1), edge)
+  const flat = smoothstep(float(0.5), float(0.9), normalWorld.y)
+  const amount = glow.mul(mix(float(1), rim.ground, flat)).mul(shares.get(material) ?? 1)
+  return rim.color.mul(material.userData.leaves ? amount.mul(rim.leaves) : amount)
+}
 
 class SeaHemisphereLightNode extends THREE.HemisphereLightNode {
   static get type() {
@@ -27,6 +61,8 @@ class SeaHemisphereLightNode extends THREE.HemisphereLightNode {
     this.groundColorNode = this.pickedColorNode
     super.setup(builder)
     this.groundColorNode = this.landColorNode
+    if (shares.get(builder.material) === 0) return
+    builder.context.reflectedLight.directSpecular.addAssign(rimLight(builder.material))
   }
 }
 

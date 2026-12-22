@@ -189,7 +189,8 @@ Developer keys (F, F3, F4, F5, M and the tuning panel) are tools for the team, n
 Pause (Esc) offers Resume, Reset truck, Restart, Menu, sound and music.
 
 **Auto-race** lets the AI drive the player's truck too, with the camera cutting between the chase camera, the TV
-helicopter, the drone and the driver's view, like a TV broadcast. It doubles as an attract mode.
+helicopter, the drone and the driver's view, like a TV broadcast. C steps from *Broadcast* (all of them in turn)
+to each camera on its own, and a small label names the one that is on. It doubles as an attract mode.
 
 ### 7.3 Rivals [Built]
 

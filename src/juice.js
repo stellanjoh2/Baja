@@ -5,6 +5,7 @@ import { outputFor } from './slowmoAudio.js'
 import { aoVeil } from './aoMarks.js'
 import { createGravelSpray } from './gravelSpray.js'
 import { createSparks } from './sparks.js'
+import { createSplinters } from './splinters.js'
 import { assetUrl } from './assetUrl.js'
 import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from './puffs.js'
 
@@ -168,6 +169,7 @@ export function createJuice(scene) {
   scene.add(dust)
   const gravel = createGravelSpray(scene)
   const sparks = createSparks(scene)
+  const splinters = createSplinters(scene, spawn)
 
   // The sprites are unlit, so ground albedo is scaled by the light flat sunlit ground receives (setLight).
   const light = [0.77, 0.48, 0.24]
@@ -484,6 +486,7 @@ export function createJuice(scene) {
     }
     gravel.update(step)
     sparks.update(step)
+    splinters.update(step)
 
     alive = 0
     for (let i = 0; i < POOL; i++) {
@@ -718,11 +721,11 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
-  // One physics step of one truck rubbing something: sparks, and the scrape heard from here.
-  // One voice does for all trucks and follows the loudest. Wood and cones
-  // (softProps.js) and trucks rubbing each other only spark.
+  // One physics step of one truck rubbing something: sparks, or dust and splinters off
+  // wood, and the scrape heard from here. One voice does for all trucks and follows the loudest.
+  // Wood and cones (softProps.js) and trucks rubbing each other make no scrape sound.
   function scrape(step, touch) {
-    sparks.scrape(step, touch)
+    ;(touch.wood ? splinters : sparks).scrape(step, touch)
     if (touch.rub != null || touch.soft) return
     const at = touch.vx * touch.nx + touch.vz * touch.nz
     const along = Math.hypot(touch.vx - at * touch.nx, touch.vz - at * touch.nz)
@@ -1318,6 +1321,8 @@ export function createJuice(scene) {
       + voice.free * 0.26
       + voice.kick * (voice.kick > 0 ? 0.14 : 0.07)
       + wobble) * voice.detune, 0.7, 1.9)
+    // The rev meter in the cab shows this.
+    voice.rate = rate
     const cutoff = 680 + load * 4600 + drive * 1800 + load * up * 1400 + (voice.spin + voice.free) * 900 - coast * 700
     let level = (2.2 + load * 4.05 + drive * 0.9 + load * up * 1.2 - coast * 0.5 * (1 + down)) * car.gainScale
     level = Math.min(level, ENGINE_MAX_LEVEL * car.gainScale)
@@ -1544,12 +1549,13 @@ export function createJuice(scene) {
   }
 
   return {
+    // Speed the player's engine sample plays at: about 0.76 idling, 1.6 flat out. 0 before it starts.
+    get engineRate() { return playerEngine.rate ?? 0 },
     loadBeds,
     resume,
     beep,
     bump,
     scrape,
-    fenceSparks: sparks.scrape,
     landing,
     crackle,
     engineStart,
@@ -1656,6 +1662,7 @@ export function createJuice(scene) {
       light[1] = rgb[1]
       light[2] = rgb[2]
       gravel.setLight(rgb)
+      splinters.setLight(rgb)
     },
     count,
   }

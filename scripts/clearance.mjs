@@ -9,7 +9,7 @@ globalThis.ProgressEvent ??= class {} // the glTF loader reports progress with i
 
 const STEP = 0.015
 // Parts truck.js moves with the wheel, plus the steering wheel. Everything else is body.
-const MOVING = /^(Hub|Wheel|Arm|Radius|Shock|SteeringWheel)/
+const MOVING = /^(Hub|Wheel|Link|Cargo|SteeringWheel)/
 
 export async function loadTruck() {
   const file = readFileSync(fileURLToPath(new URL('../public/baja_truck.glb', import.meta.url)))
@@ -26,7 +26,7 @@ export async function loadTruck() {
 }
 
 // Surface points of a mesh in chassis space, about STEP apart.
-function surface(mesh, toChassis, out, name) {
+export function surface(mesh, toChassis, out, name) {
   const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry
   const pos = g.attributes.position
   const m = toChassis.clone().multiply(mesh.matrixWorld)

@@ -13,7 +13,7 @@ const DRAG = 1.6
 const RATE_LIGHT = 70
 const RATE_HARD = 750
 const BURST = 60
-// Speed alone decides whether anything sparks, whatever it is made of: none below SLOW (25 km/h),
+// Speed alone decides whether anything but wood (splinters.js) sparks: none below SLOW (25 km/h),
 // all of it from FAST (90 km/h). How hard the truck presses decides how much.
 const SLOW = 7
 const FAST = 25

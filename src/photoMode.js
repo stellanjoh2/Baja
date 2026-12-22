@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { terrainHeight, WATER_LEVEL } from './track.js'
+import { swellAt } from './water.js'
 import { makeRow } from './tuner.js'
 
 const RAD = Math.PI / 180
@@ -495,7 +496,7 @@ export function createPhotoMode({ camera, canvas, trucks, fit, showPanel, onActi
       const orbit = state.mode === ORBIT
       if (orbit) camera.position.copy(subject()).addScaledVector(forward(), -state.distance)
       const { x, y, z } = camera.position
-      const floor = Math.max(terrainHeight(x, z), WATER_LEVEL) + CLEARANCE
+      const floor = Math.max(terrainHeight(x, z), WATER_LEVEL + swellAt(x, z)) + CLEARANCE
       camera.up.set(0, 1, 0)
       camera.position.y = Math.max(y, floor)
       if (orbit && y < floor) {

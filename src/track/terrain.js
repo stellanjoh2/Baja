@@ -44,6 +44,7 @@ import { gorgeCut, riverFloor } from './rivers.js'
 import { centerLake } from './lake.js'
 import { laneGrade, setLaneGround, villaBeach, villaTerrace } from './villaGround.js'
 import { missionPad } from './missionGround.js'
+import { yachtBasin } from './mooring.js'
 
 // Wide canyons push the reset line out so their floor is drivable up to the walls.
 // The beach loop pulls it in: along the park fence, so nobody cuts through, and on the outside,
@@ -159,6 +160,7 @@ export function heightFrom(x, z, q) {
   h = villaTerrace(x, z, h, q)
   h = villaBeach(x, z, h)
   h = missionPad(x, z, h, q)
+  h = yachtBasin(x, z, h)
   return laneGrade(x, z, h, q)
 }
 

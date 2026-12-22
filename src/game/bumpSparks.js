@@ -1,8 +1,8 @@
 // Sparks where a truck touches anything solid but the ground: bridge walls, parked cars, houses, rocks,
-// trunks, other trucks. What it is made of doesn't matter; sparks.js goes by speed.
+// other trucks. Wood (fences, trunks) is reported the same way but gives splinters: see scrape in juice.js.
 // It only reads the contacts the physics already found, so it changes nothing about how anything
 // drives. The orange and white barriers have no contacts; barrierGlide.js reports those itself.
-import { isSoft } from '../softProps.js'
+import { isSoft, isWood } from '../softProps.js'
 import { PROP_GROUPS, forEachShellContact } from '../vehicle.js'
 
 const GROUND = 6 // RAPIER.ShapeType.TriMesh; only the ground is one
@@ -24,7 +24,7 @@ const NOSE = 2.2
 // Two trucks rubbing: how much their speed past each other counts, compared with speed along a wall.
 const TRUCK_RUB = 2
 
-export function createBumpSparks({ world, truckBodies, preStepVel, scrape, burst }) {
+export function createBumpSparks({ world, truckBodies, preStepVel, scrape }) {
   const states = new Map()
   let clock = 0
 
@@ -82,6 +82,8 @@ export function createBumpSparks({ world, truckBodies, preStepVel, scrape, burst
         const out = other.collisionGroups() === PROP_GROUPS ? TO_WALL : TO_SIDE
         const x = point.x - nx * out
         const z = point.z - nz * out
+        const soft = isSoft(other)
+        const wood = isWood(other)
         report(who, dt, {
           x,
           y: pos.y + HEIGHT,
@@ -91,9 +93,10 @@ export function createBumpSparks({ world, truckBodies, preStepVel, scrape, burst
           vx: v.x,
           vz: v.z,
           into: Math.max(0, (v.x - pre.x) * nx + (v.z - pre.z) * nz),
-          soft: isSoft(other),
+          soft,
+          wood,
         })
-        states.get(who).last = { soft: isSoft(other), nx, nz, dx: x - pos.x, dz: z - pos.z }
+        states.get(who).last = { soft, wood, nx, nz, dx: x - pos.x, dz: z - pos.z }
       })
     })
     if (!done) linger(dt, who)
@@ -128,9 +131,9 @@ export function createBumpSparks({ world, truckBodies, preStepVel, scrape, burst
     fence(who, speed, x, z) {
       const v = truckBodies[who].linvel()
       const flat = Math.hypot(v.x, v.z) || 1
-      burst(1 / 60, {
+      scrape(1 / 60, {
         x: x + (v.x / flat) * NOSE, y: truckBodies[who].translation().y + HEIGHT, z: z + (v.z / flat) * NOSE,
-        nx: -v.x / flat, nz: -v.z / flat, vx: v.x, vz: v.z, into: speed, grind: 1, first: true,
+        nx: -v.x / flat, nz: -v.z / flat, vx: v.x, vz: v.z, into: speed, grind: 1, first: true, soft: true, wood: true,
       })
     },
     // After world.step.

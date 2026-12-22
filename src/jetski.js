@@ -4,6 +4,7 @@ import { GLTFLoader } from './loaders.js'
 import { addRider } from './driver.js'
 import { BRIDGE_S, WATER_LEVEL, pointAtS } from './track.js'
 import { markAfloat } from './seaLight.js'
+import { swellAt } from './water.js'
 import { SPOT, YAW } from './yacht.js'
 import { BLUE, CREAM, GREEN, MAGENTA, ORANGE, RED } from './palette.js'
 import { recolor } from './recolor.js'
@@ -342,7 +343,7 @@ export async function createJetskis(scene) {
     else ski.bank = bankT
     const bob = Math.sin(time * 2.3 + ski.phase * 6.2) * 0.05
     const rock = Math.sin(time * 1.5 + ski.phase * 4) * 0.035
-    ski.root.position.set(here.x, WATER_LEVEL - DRAFT + bob, here.z)
+    ski.root.position.set(here.x, WATER_LEVEL + swellAt(here.x, here.z) - DRAFT + bob, here.z)
     ski.root.rotation.set(0.07 + bob, yaw0, ski.bank + rock, 'YXZ')
 
     const pos = ski.wake.geometry.attributes.position
@@ -351,7 +352,7 @@ export async function createJetskis(scene) {
       const spread = 0.42 + (i / (WAKE_STEPS - 1)) ** 1.15 * 2.5
       const rx = back.fz
       const rz = -back.fx
-      const y = WATER_LEVEL + 0.06
+      const y = WATER_LEVEL + swellAt(back.x, back.z) + 0.06
       const o = i * 6
       pos.array[o] = back.x - rx * spread
       pos.array[o + 1] = y

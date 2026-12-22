@@ -13,7 +13,7 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
   // Truck-on-truck bumps: velocities from before the step give the closing speed the contact removed.
   const BUMP_REARM = 0.25
   const preStepVel = truckBodies.map(() => ({ x: 0, y: 0, z: 0 }))
-  const bumpSparks = createBumpSparks({ world, truckBodies, preStepVel, scrape: juice.scrape, burst: juice.fenceSparks })
+  const bumpSparks = createBumpSparks({ world, truckBodies, preStepVel, scrape: juice.scrape })
   const lastBump = new Map()
   const lastObjectBump = new Map()
   let touchingPairs = new Set()

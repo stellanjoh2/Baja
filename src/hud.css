@@ -35,6 +35,10 @@
 .hud.is-finished .race,
 .hud.is-finished .callout,
 .hud.is-finished .status { display: none; }
+/* Auto-race from the helicopter or the drone: a clean picture. Not display: none, which would play the HUD's
+   entrance again on every cut back. */
+.hud.is-aerial .hud-pane,
+.hud.is-aerial .countdown { visibility: hidden; }
 /* One scale for the whole interface, set by hud.js from the window size: 1 at 1600×900, about 2.4 at 4K.
    Every size in this file is a fixed value at that baseline; never use vw or vh here, as zoom would scale
    them twice. */
@@ -425,7 +429,7 @@
 .lap { margin-top: 2px; font-size: 15px; }
 .race-time { font-size: 48px; color: var(--gold); }
 .lap-time { font-size: 26px; color: var(--cream); }
-.best {
+.best, .cam {
   margin-top: 4px;
   padding: 5px 14px 4px;
   border: 3px solid var(--ink);
@@ -436,6 +440,9 @@
 }
 .best-k { margin-right: 8px; font-size: 12px; letter-spacing: 0.1em; color: rgba(246, 236, 210, 0.75); }
 .best-v { font-size: 16px; color: var(--gold); }
+/* Auto-race: the camera that is on. */
+.cam-v { font-size: 14px; letter-spacing: 0.06em; color: var(--cream); }
+.cam[hidden] { display: none; }
 
 /* Bottom of the screen: minimap left, speedometer and nitro right. */
 .dock {

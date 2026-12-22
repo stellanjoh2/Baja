@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
 import { pointAtS, terrainHeight } from './track.js'
 import { PROP_GROUPS } from './vehicle.js'
-import { markSoft } from './softProps.js'
+import { markWood } from './softProps.js'
 import { aoOff } from './aoMarks.js'
 import { dressWood } from './wood.js'
 import { makeStepBlend } from './stepBlend.js'
@@ -234,7 +234,7 @@ function addColliders(world, RAPIER, posts, sections) {
         .setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }),
       body,
     )
-    return markSoft(wall)
+    return markWood(wall)
   })
   const poles = posts.map((p) => {
     const pole = world.createCollider(
@@ -245,7 +245,7 @@ function addColliders(world, RAPIER, posts, sections) {
       body,
     )
     pole.setEnabled(false)
-    return markSoft(pole)
+    return markWood(pole)
   })
   return { walls, poles }
 }
@@ -489,7 +489,7 @@ export function addFences(world, scene, RAPIER) {
         .setCollisionGroups(LOOSE_GROUPS),
       body,
     )
-    markSoft(plank)
+    markWood(plank)
     // The section is sheared to its slope and a rigid body can't be, so the mesh keeps that
     // baked in and rides the body: no jump on the frame it breaks.
     loose.push({ body, mesh: piece.mesh, slot: state.slot, rest: frame.invert().multiply(M), placed: false })
@@ -604,7 +604,7 @@ export function addFences(world, scene, RAPIER) {
         .setCollisionGroups(LOOSE_GROUPS),
       body,
     )
-    markSoft(collider)
+    markWood(collider)
     const rest = new THREE.Matrix4().makeScale(SCALE, SCALE, SCALE).setPosition(0, -mid, 0)
     loosePosts.push({ body, collider, half: size.multiplyScalar(0.5), buried: true, mesh: postMesh, slot: stake.slot, rest, placed: false })
   }

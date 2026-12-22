@@ -7,7 +7,8 @@ import { output, vec4 } from 'three/tsl'
 // their samples: a wire that covers a quarter of a pixel must still count.
 export const CAST_LIMIT = 10
 const NO_RECEIVE = 2
-const OFF = 101
+export const NORMAL = 1
+export const OFF = 101
 
 function mark(material, value) {
   material.outputNode = vec4(output.rgb, value)

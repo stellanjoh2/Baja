@@ -15,6 +15,14 @@ const POST = [
     ['bloomThreshold', 'Threshold', 0, 2, 0.01],
     ['bloomTint', 'Tint'],
   ]],
+  // Drawn by the sky light, not a pass (seaLight.js).
+  ['Fresnel', [
+    ['fresnelStrength', 'Intensity (0 is off)', 0, 3, 0.01],
+    ['fresnelRadius', 'Radius', 0.05, 1, 0.01],
+    ['fresnelColor', 'Color'],
+    ['fresnelGround', 'On flat ground', 0, 1, 0.01],
+    ['fresnelLeaves', 'On leaves', 0, 1, 0.01],
+  ]],
   ['Ambient occlusion', [
     ['aoStrength', 'Strength (0 is off)', 0, 4, 0.05],
     ['aoRadius', 'Radius (m)', 0.1, 4, 0.05],
@@ -83,9 +91,32 @@ const ENV = [
     ['fogOpacity', 'Opacity', 0, 1, 0.01],
     ['fogNear', 'Fog start', 0, 400, 1],
     ['fogFar', 'Fog end', 10, 600, 1],
+    ['seaHorizonHaze', 'Sea horizon haze', 0, 1, 0.01],
   ]],
-  ['Water', [
-    ['waterColor', 'Color'],
+  // From the beach outward.
+  ['Ocean color', [
+    ['waterFoam', 'Foam'],
+    ['waterShallow', 'Shallows'],
+    ['waterLagoon', 'Lagoon'],
+    ['waterReef', 'Reef patches'],
+    ['waterColor', 'Open water'],
+    ['waterDeep', 'Deep water'],
+    ['waterReflection', 'Reflection'],
+    ['waterDeepReflection', 'Deep reflection'],
+    ['waterReefAmount', 'Reef strength', 0, 1, 0.01],
+    ['waterSandCover', 'Shallows opacity', 0, 1, 0.01],
+    ['waterGlitter', 'Sun glitter', 0, 3, 0.01],
+  ]],
+  ['Ocean shape', [
+    ['waterShallowWidth', 'Shallows width', 2, 100, 1, ' m'],
+    ['waterLagoonWidth', 'Lagoon width', 2, 130, 1, ' m'],
+    ['waterDeepStart', 'Deep starts at', 0, 100, 1, ' m'],
+    ['waterDeepFade', 'Deep fade', 2, 100, 1, ' m'],
+    ['waterFoamWidth', 'Foam width', 0.1, 3, 0.05, ' m'],
+    ['waterFoamAmount', 'Foam strength', 0, 1, 0.01],
+    // Past about 2 the parked boats show their undersides.
+    ['waterWaveHeight', 'Wave height', 0, 3, 0.05],
+    ['waterWaveContrast', 'Wave contrast', 0, 3, 0.05],
   ]],
   ['Foliage', [
     ['palmBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],

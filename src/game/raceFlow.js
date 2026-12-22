@@ -4,9 +4,8 @@ import { begin, countdownLabel, formatTime, skipIntro, startLights } from '../ra
 import { PLAYER_SLOT } from '../rivals.js'
 import { CENTERLINE, gridPose, nearestOnTrack, START_POINTS } from '../track.js'
 import { settings } from '../settings.js'
-import { startCam } from './applySettings.js'
 import { actions, cycleCamera } from './input.js'
-import { game, setPaused } from './state.js'
+import { game, replayLabel, setPaused } from './state.js'
 
 const MAP_LINE = [...CENTERLINE, CENTERLINE[0]]
 
@@ -29,7 +28,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   function startRace(asAuto = false, slot = null) {
     endCrash()
     game.autoRace = asAuto
-    game.replayCam = 0
+    if (!game.replayPicked) game.replayCam = 0
     game.replayCamT = 0
     game.hud.setMenuVisible(false)
     game.hud.setFinished(null)
@@ -45,10 +44,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     nitro.active = false
     car.finishPlace = 0
     resetProgress(playerProgress, observe(body, vehicle, playerView).s, !!car.startPoint)
-    if (!game.autoRace) {
-      game.playCam = startCam()
-      game.cameraSnap = true
-    }
+    // game.playCam stays as it is: the Starting camera setting, or what the player last chose with C.
+    if (!game.autoRace) game.cameraSnap = true
     if (game.autoRace) {
       game.cameraHigh = true
       startRacer(playerRacer, grid, !!car.startPoint)
@@ -89,6 +86,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   function returnToMenu() {
     endCrash()
     game.autoRace = false
+    game.replayPicked = false
     race.phase = 'menu'
     intro.disarm()
     lastStartLabel = ''
@@ -120,7 +118,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   game.hud.touch.on('camera', cycleCamera)
   game.hud.touch.on('gas', () => actions.skipRaceIntro?.())
 
-  function updateReadout({ hudFree }) {
+  // aerial: auto-race is on the helicopter or the drone, which show no HUD.
+  function updateReadout({ hudFree, aerial = false }) {
     // Only messages meant for the player, such as a reset.
     if (!hudFree) game.hud.setStatus(performance.now() < car.resetNoteUntil ? car.resetNote : game.online?.note(performance.now()) ?? '')
     const startLabel = countdownLabel(race)
@@ -143,6 +142,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
       raceTime: formatTime(race.raceTime),
       lapTime: formatTime(race.lapTime),
       bestText: formatTime(race.bestLap),
+      camera: game.autoRace ? replayLabel() : '',
+      aerial,
       position: `${ordinal(race.phase === 'finished' ? car.finishPlace : rivals.placeOf(playerProgress.value))} / ${rivals.list.length + 1}`,
     })
     game.hud.setMinimap(MAP_LINE, model.position.x, model.position.z, Math.atan2(forward.x, forward.z), rivals.markers(), car.paint)

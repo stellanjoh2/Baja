@@ -2,10 +2,11 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
 import { markAfloat } from './seaLight.js'
 import { WATER_LEVEL } from './track.js'
+import { YACHT_SPOT, YACHT_YAW } from './track/mooring.js'
 
 const MODEL_URL = '/models/yacht.glb'
-// In the water by the lighthouse.
-export const SPOT = { x: 216.86, z: -26.68 }
+// In the water by the lighthouse. The sea floor is dug out under it there.
+export const SPOT = YACHT_SPOT
 // Pivot above the sea. The hull sat at 7.32 while the sea was about -0.182,
 // and that gap is the draft, so a higher sea carries both boats.
 const HULL_ABOVE_SEA = 7.502
@@ -22,7 +23,7 @@ export function nearYacht(x, z, pad = 0) {
 }
 
 // Broadside to that approach, so the side of the hull faces the hill.
-export const YAW = -0.6
+export const YAW = YACHT_YAW
 
 // Hull frame once the boat is floated: +Z toward the bow, +X to starboard, Y up from the waterline.
 // Feet sit on open deck, inset from the rails. The side walks are too narrow to stand in,

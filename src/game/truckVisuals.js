@@ -47,14 +47,16 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     captureState(prevPos, prevQuat, prevVel)
   }
 
-  function update(dt, simDt, alpha) {
+  function update(dt, simDt, ambientDt, alpha) {
+    truck.cargo.update(game.paused ? 0 : simDt, body)
+    truck.antenna.update(game.paused ? 0 : simDt, body)
     syncVisuals(car.steerAngle, alpha)
     rivals.sync(alpha, simDt, juice)
     driverHeads.forEach((head, i) => {
       if (racers[i]) head.update(simDt, racers[i], racers)
     })
-    crowd.update(simDt, model.position.x, model.position.z, game.paused || !settings.sound)
-    props.updateShore(simDt)
+    crowd.update(ambientDt, model.position.x, model.position.z, game.paused || !settings.sound)
+    props.updateShore(ambientDt)
     forward.set(0, 0, 1).applyQuaternion(model.quaternion)
     car.nitroVisual = truck.flame.update(!game.paused && nitro.active, game.paused ? dt : simDt, game.paused ? null : {
       throttle: car.input.throttle,
@@ -66,6 +68,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     }
     truck.lamps.update(vehicle.braking, vehicle.reversing, dt)
     car.kmh = Math.abs(forward.dot(velocity)) * 3.6
+    truck.gauges.update(game.paused ? 0 : simDt, car.kmh, juice.engineRate)
     car.lateral = forward.z * velocity.x - forward.x * velocity.z
     CORNERS.forEach((corner, i) => {
       const spec = wheels[corner]

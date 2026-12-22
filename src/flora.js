@@ -48,7 +48,7 @@ import { barrierSpots } from './barriers.js'
 import { createGrass } from './grass.js'
 import { roadBarrierSpots, ROAD_BARRIER_R } from './roadBarriers.js'
 import { WORLD_GROUPS } from './vehicle.js'
-import { markSoft } from './softProps.js'
+import { markWood } from './softProps.js'
 
 // Stylized cactus pack, split by scripts/cacti_blender.py: Cactus_01/02 prickly pears (1.56 and 1.32 m at source),
 // Cactus_03/04 barrels (0.33 and 0.49 m). The scatter keeps its two groups of spots, so no random draw moves:
@@ -194,7 +194,7 @@ function addOverhangTrunks(palms, lean, physics) {
         .setCollisionGroups(WORLD_GROUPS),
       body,
     )
-    markSoft(trunk)
+    markWood(trunk)
   }
 }
 
@@ -2106,6 +2106,7 @@ export async function createFlora(scene, crowdSpots = [], physics = null) {
       foliageMaterials.add(material)
       applyWind(material)
       aoNoReceive(material)
+      material.userData.leaves = true // less Fresnel (seaLight.js)
     }
   }
   palmKinds.forEach((parts, i) => addInstances(drawn, parts, palms.slice(0, firstPalms).filter((p) => p.kind === i), PALMS.scale, 0, rand, PALM_STRETCH, true, true, PALM_SINK))

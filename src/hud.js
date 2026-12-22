@@ -131,6 +131,11 @@ export function createHud(startNames = []) {
   const bestEl = add('div', 'best', raceRight)
   add('span', 'best-k', bestEl, 'BEST')
   const bestV = add('span', 'best-v', bestEl, '—')
+  // Auto-race only: which camera is on.
+  const camEl = add('div', 'cam', raceRight)
+  add('span', 'best-k', camEl, 'CAMERA')
+  const camV = add('span', 'cam-v', camEl)
+  camEl.hidden = true
 
   const finish = add('div', 'finish', root)
   add('div', 'finish-ribbon', finish)
@@ -721,7 +726,7 @@ export function createHud(startNames = []) {
   }
 
   // Race readout bumps: the place, lap and best lap pop when they change, the nitro bar when it is full.
-  const last = { place: '', lap: '', best: '', live: false, full: true }
+  const last = { place: '', lap: '', best: '', camera: '', live: false, full: true }
   let pauseShown = false
 
   root.classList.add('in-menu')
@@ -1035,7 +1040,8 @@ export function createHud(startNames = []) {
       nitro.classList.toggle('is-on', !!active)
       nitro.classList.toggle('is-low', !active && amount < 0.2)
     },
-    setRace({ phase, lights, lap, raceTime, lapTime, bestText, position }) {
+    setRace({ phase, lights, lap, raceTime, lapTime, bestText, position, camera = '', aerial = false }) {
+      root.classList.toggle('is-aerial', aerial)
       // "2nd / 4": the place large, the field small.
       const [place = '', field = ''] = (position ?? '').split(' / ')
       setText(posN, place)
@@ -1062,6 +1068,11 @@ export function createHud(startNames = []) {
         setText(lapTimeEl, lapTime)
       }
       setText(bestV, bestText ?? '—')
+      if (camera !== last.camera) {
+        camEl.hidden = !camera
+        setText(camV, camera)
+        last.camera = camera
+      }
       // Only changes during a race pop, not the first values as the HUD comes in.
       if (last.live && !calm()) {
         if (place !== last.place) replay(posEl, 'bump')
@@ -1099,7 +1110,7 @@ export function createHud(startNames = []) {
     },
     setMinimap(points, x, z, yaw, others = [], selfColor = YELLOW) {
       const now = performance.now()
-      if (!root.classList.contains('is-live') || now - mapAt < READOUT_STEP) return
+      if (!root.classList.contains('is-live') || root.classList.contains('is-aerial') || now - mapAt < READOUT_STEP) return
       mapAt = now
       const n = points.length
       if (!n) return

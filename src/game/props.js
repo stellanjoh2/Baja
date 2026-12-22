@@ -68,6 +68,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   await createPowerLine(scene)
   sky.made.lensFlare = await createSunLensFlare({ camera, RAPIER, world, sunDir: flareDir, meter: sky.made.grade.sunMeter })
   sky.made.vistas = createVistas(scene, skyAt)
+  water.addFarShores(sky.made.vistas.userData.seaMeters)
   refreshLook()
   createYacht(scene)
   createCruiseShip(scene)
@@ -90,16 +91,17 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   window.addEventListener('pointerdown', armAudio)
   window.addEventListener('keydown', armAudio)
 
-  function updateShore(simDt) {
-    beachfront.update(simDt)
-    rings.update(simDt)
+  // ambientDt: scenery time. It is 0 in a pause, but keeps running in F3, where the trucks stand still.
+  function updateShore(ambientDt) {
+    beachfront.update(ambientDt)
+    rings.update(ambientDt)
   }
 
   const grassTrucks = []
   // The helicopter also needs to know what the opening shots are looking at.
   // Camera position and right vector, for the heli's distance, pan and Doppler.
   const heliListen = { x: 0, y: 0, z: 0, rx: 1, rz: 0 }
-  function updateAir(dt, simDt, { car, race, rivals, racers, shots }) {
+  function updateAir(dt, ambientDt, { car, race, rivals, racers, shots }) {
     const { model, velocity, forward } = car
     const { counting, introBlend, cineShot } = shots
     let pack = null
@@ -118,16 +120,16 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
       }
       pack = { x: px / n, y: py / n, z: pz / n }
     }
-    balloons.update(simDt)
-    plane.update(simDt)
-    jetskis.update(simDt)
-    seagulls.update(simDt, {
+    balloons.update(ambientDt)
+    plane.update(ambientDt)
+    jetskis.update(ambientDt)
+    seagulls.update(ambientDt, {
       listenX: camera.position.x,
       listenZ: camera.position.z,
       silent: !settings.sound,
     })
-    flag.update(simDt)
-    advanceWind(simDt)
+    flag.update(ambientDt)
+    advanceWind(ambientDt)
     // The player and the three rivals nearest the camera bend the grass.
     grassTrucks.length = 0
     for (const r of rivals.list) grassTrucks.push(r.model.position)
@@ -135,22 +137,23 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     grassTrucks.splice(3)
     grassTrucks.unshift(model.position)
     updateGrass(camera, grassTrucks)
-    water.advance(simDt)
+    water.advance(ambientDt)
     const cm = camera.matrixWorld.elements
     heliListen.x = camera.position.x
     heliListen.y = camera.position.y
     heliListen.z = camera.position.z
     heliListen.rx = cm[0]
     heliListen.rz = cm[2]
-    heli.update(game.paused ? dt : simDt, {
-      paused: game.paused,
-      silent: !settings.sound,
+    const still = ambientDt === 0
+    heli.update(still ? dt : ambientDt, {
+      paused: still,
+      silent: !settings.sound || game.paused,
       follow: race.phase === 'racing' || race.phase === 'countdown' || race.phase === 'finished',
       racing: race.phase === 'racing',
       filming: game.autoRace && REPLAY_CAMS[game.replayCam] === 'heli',
       progress: car.progress.value,
       racers,
-      speed: Math.hypot(velocity.x, velocity.z),
+      speed: game.paused ? 0 : Math.hypot(velocity.x, velocity.z),
       s: car.view.s,
       carX: model.position.x,
       carY: model.position.y,
@@ -166,7 +169,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
 
   // Camera position and right vector, so the drone is only heard when it passes the lens.
   const droneListen = { x: 0, y: 0, z: 0, rx: 1, rz: 0 }
-  function updateDrone(dt, simDt, { car, race, counting }) {
+  function updateDrone(dt, ambientDt, { car, race, counting }) {
     const { model, velocity, forward } = car
     const m = camera.matrixWorld.elements
     droneListen.x = camera.position.x
@@ -174,19 +177,20 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     droneListen.z = camera.position.z
     droneListen.rx = m[0]
     droneListen.rz = m[2]
-    drone.update(game.paused ? dt : simDt, {
-      paused: game.paused,
+    const still = ambientDt === 0
+    drone.update(still ? dt : ambientDt, {
+      paused: still,
       // Riding on the drone itself, or hidden in photo mode.
-      silent: !settings.sound || (game.autoRace && REPLAY_CAMS[game.replayCam] === 'drone')
+      silent: !settings.sound || game.paused || (game.autoRace && REPLAY_CAMS[game.replayCam] === 'drone')
         || (game.photo.on && !game.photo.show.aircraft),
       listen: droneListen,
       live: (race.phase === 'racing' || race.phase === 'finished') && !counting,
       carX: model.position.x,
       carY: model.position.y,
       carZ: model.position.z,
-      velX: velocity.x,
-      velY: velocity.y,
-      velZ: velocity.z,
+      velX: game.paused ? 0 : velocity.x,
+      velY: game.paused ? 0 : velocity.y,
+      velZ: game.paused ? 0 : velocity.z,
       yaw: Math.atan2(forward.x, forward.z),
     })
   }

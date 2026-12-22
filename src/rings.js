@@ -3,6 +3,7 @@ import { GLTFLoader } from './loaders.js'
 import { addRider } from './driver.js'
 import { markAfloat } from './seaLight.js'
 import { WATER_LEVEL } from './track.js'
+import { swellAt } from './water.js'
 import { BLUE, MAGENTA, ORANGE, RED, TEAL } from './palette.js'
 
 const MODEL_URL = '/models/game_ready_free_inflatable_rings.glb'
@@ -128,7 +129,7 @@ export async function createRings(scene) {
         const spot = spots[i]
         const bob = Math.sin(time * 1.05 + spot.phase) * 0.05
         const rock = Math.sin(time * 0.65 + spot.phase) * 0.04
-        dummy.position.set(spot.x, WATER_LEVEL + bob, spot.z)
+        dummy.position.set(spot.x, WATER_LEVEL + swellAt(spot.x, spot.z) + bob, spot.z)
         dummy.rotation.set(rock * 0.35, spot.yaw, rock)
         dummy.updateMatrix()
         mesh.setMatrixAt(i, dummy.matrix)

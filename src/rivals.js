@@ -109,6 +109,8 @@ export function createRivals(world, scene, template) {
         r.model.position.lerpVectors(r.prevPos, r.currPos, alpha)
         r.model.quaternion.slerpQuaternions(r.prevQuat, r.currQuat, alpha)
         r.model.updateMatrixWorld()
+        r.rig.cargo.update(dt, r.body)
+        r.rig.antenna.update(dt, r.body)
         poseWheels(r.rig, r.vehicle, r.vehicle.steerAngle, null)
         const v = r.body.linvel()
         r.velocity.set(v.x, v.y, v.z)

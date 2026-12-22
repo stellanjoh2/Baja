@@ -14,14 +14,18 @@ import {
 import {
   Fn,
   add,
+  attribute,
   cameraFar,
   cameraNear,
   cameraPosition,
   cameraViewMatrix,
+  cos,
   float,
   inverseSqrt,
   normalize,
+  output,
   perspectiveDepthToViewZ,
+  positionGeometry,
   positionView,
   positionWorld,
   sub,
@@ -32,12 +36,16 @@ import {
   length,
   vec2,
   vec3,
+  vec4,
   max,
+  min,
   dot,
   reflect,
   pow,
+  sin,
   smoothstep,
   uniform,
+  varying,
   reflector,
   shadow,
   mul,
@@ -45,6 +53,7 @@ import {
   viewportDepthTexture,
 } from 'three/tsl'
 import { aoNoReceiveBlended } from './aoMarks.js'
+import { hazeAmount, hazeColor } from './haze.js'
 
 // Sin-free value noise (Memeworld's noiseGlsl): sin hashes break on ANGLE Metal.
 const hash21 = Fn(([q]) => {
@@ -66,6 +75,22 @@ const valueNoise = Fn(([p]) => {
 // cos of the mirrored sun disc's edge: soft rim to hard core, about the sky disc's size.
 const SUN_LOW = Math.cos(0.014)
 const SUN_HIGH = Math.cos(0.008)
+
+// Meters from land that a full channel of the shore maps stands for. Every band in the water ends inside it.
+export const SHORE_RANGE = 160
+
+// The sheet is cut off at the camera's far plane (900 m), where real sea would run on for kilometers.
+// So past the islands' shores it fades on into the sky just above the horizon, or the cut shows as a hard line.
+const HORIZON_START = 220
+const HORIZON_END = 840
+const HORIZON_LOOKS = [[-0.16, 0.03], [0, 0.05], [0.16, 0.03]]
+const HORIZON_CEILING = 1.5
+
+// The swell's real slopes are only a few degrees. The light sees them this much steeper, or the waves
+// would show at the horizon and nowhere else.
+const SWELL_RELIEF = 4
+// How much a full crest brightens the water, and a trough darkens it.
+const SWELL_TINT = 0.16
 
 // The drawn depth, read by the seabed's mask and by the water. Each viewportDepthTexture() node
 // copies the depth buffer once per render, and a copy breaks the multisampled scene pass in two
@@ -113,7 +138,26 @@ export class WaterMesh extends Mesh {
     })
 
     const noise = getNoise(positionWorld.xz.mul(this.size))
-    const surfaceNormal = normalize(noise.xzy.mul(vec3(1.5, 1.0, 1.5)))
+    this.swellHeight = uniform(1)
+    this.swellContrast = uniform(1)
+    // Swell, worked out per vertex: x and z hold the slope, y the lift in meters.
+    const swellNode = Fn(() => {
+      const p = positionGeometry.xz
+      const sum = vec3(0).toVar()
+      for (const w of options.swell ?? []) {
+        const phase = p.x.mul(w.kx).add(p.y.mul(w.kz)).sub(this.time.mul(w.speed)).toVar()
+        const slope = cos(phase).mul(w.height)
+        sum.addAssign(vec3(slope.mul(w.kx), sin(phase).mul(w.height), slope.mul(w.kz)))
+      }
+      return sum.mul(attribute('swellAmount', 'float')).mul(this.swellHeight)
+    })()
+    material.positionNode = positionGeometry.add(vec3(0, swellNode.y, 0))
+    const swell = varying(swellNode)
+    const swellTop = (options.swell ?? []).reduce((top, w) => top + w.height, 0) || 1
+    const swellTint = swell.y.div(swellTop).mul(this.swellContrast).mul(SWELL_TINT).add(1)
+    const surfaceNormal = normalize(
+      noise.xzy.mul(vec3(1.5, 1.0, 1.5)).sub(vec3(swell.x, 0, swell.z).mul(this.swellContrast).mul(SWELL_RELIEF)),
+    )
 
     const worldToEye = cameraPosition.sub(positionWorld)
     const invDistance = inverseSqrt(dot(worldToEye, worldToEye))
@@ -139,7 +183,8 @@ export class WaterMesh extends Mesh {
     const sparkle = smoothstep(0.62, 0.92, valueNoise(w.mul(3.3).add(surfaceNormal.xz.mul(6.0)).sub(this.time.mul(0.9))))
     const shimmer = mix(sparkle.mul(3.2), float(0.75), smoothstep(0.15, 0.9, px))
     const sunGlint = pow(sunDot, mix(float(160.0), float(45.0), this.golden))
-    const sunRoad = this.sunColor.mul(sunGlint).mul(shimmer).mul(mix(float(1.6), float(3.4), this.golden)).mul(sunLit)
+    this.glitter = uniform(1)
+    const sunRoad = this.sunColor.mul(this.glitter).mul(sunGlint).mul(shimmer).mul(mix(float(1.6), float(3.4), this.golden)).mul(sunLit)
     const diffuseLight = max(dot(this.sunDirection, surfaceNormal), 0.0).mul(this.sunColor).mul(0.5).mul(sunLit)
 
     // Screen-aligned tilt so ripples warp the mirror instead of sliding with world XZ.
@@ -153,7 +198,8 @@ export class WaterMesh extends Mesh {
       .mul(this.distortionScale)
 
     // Without real-time reflections the surface mirrors a flat sky color and skips the extra scene render.
-    let mirror = uniform(new Color(options.skyColor !== undefined ? options.skyColor : 0xa9b8c0))
+    this.skyColor = uniform(new Color(options.skyColor !== undefined ? options.skyColor : 0xa9b8c0))
+    let mirror = this.skyColor
     // The sky itself where the ripples point (one sky lookup), kept above the horizon. Blended
     // into the tuned sky tint: the haze at the horizon is pink, which turns the lagoon lilac.
     this.skyMix = uniform(options.skyMix !== undefined ? options.skyMix : 0.4)
@@ -188,10 +234,13 @@ export class WaterMesh extends Mesh {
     // bottom meets the plane. Objects in front (trees, people) never reach this test.
     const sceneZ = perspectiveDepthToViewZ(sceneDepth, cameraNear, cameraFar)
     const gap = max(sub(positionView.z, sceneZ), 0)
-    const foamEdge = add(0.85, noise.x.mul(0.4))
+    this.foamWidth = uniform(0.85)
+    this.foamAmount = uniform(1)
+    this.foamColor = uniform(new Color(0xffffff))
+    const foamEdge = add(1, noise.x.mul(0.47)).mul(this.foamWidth)
     const patch = smoothstep(float(-0.15), float(0.5), noise.y)
-    const foam = smoothstep(foamEdge.mul(0.15), foamEdge, gap).oneMinus().mul(mix(float(0.35), float(1), patch))
-    // Shore mask from a baked field (1 in the shallows, 0 offshore), so the beach
+    const foam = smoothstep(foamEdge.mul(0.15), foamEdge, gap).oneMinus().mul(mix(float(0.35), float(1), patch)).mul(this.foamAmount)
+    // Baked distance from land (x with a wandering rim, y plain; z is reef), so the beach
     // stays lighter even when the view-space gap reads as deep water.
     const shoreOrigin = uniform(new Vector2(options.shoreOrigin.x, options.shoreOrigin.y))
     const shoreSize = uniform(new Vector2(options.shoreSize.x, options.shoreSize.y))
@@ -200,15 +249,54 @@ export class WaterMesh extends Mesh {
       .mul(smoothstep(float(-0.001), float(0), shoreUv.y))
       .mul(smoothstep(float(-0.001), float(0), float(1).sub(shoreUv.x)))
       .mul(smoothstep(float(-0.001), float(0), float(1).sub(shoreUv.y)))
-    const shoreColor = texture(options.shoreMap, shoreUv).mul(shoreMask)
-    const shore = shoreColor.x
-    const clear = shoreColor.y
-    const shallowCyan = vec3(0.1, 0.58, 0.6)
-    const waterTint = mix(this.waterColor, shallowCyan, shore.mul(0.5))
+    const homeShore = texture(options.shoreMap, shoreUv)
+    // The backdrop islands' own shallows, turned with them.
+    this.farTurn = uniform(new Vector2(1, 0))
+    const farAt = vec2(
+      w.x.mul(this.farTurn.x).sub(w.y.mul(this.farTurn.y)),
+      w.x.mul(this.farTurn.y).add(w.y.mul(this.farTurn.x)),
+    )
+    const farColor = texture(options.farMap, farAt.div(options.farHalf * 2).add(0.5))
+    const seaward = min(mix(vec2(1), homeShore.xy, shoreMask), farColor.xy).mul(SHORE_RANGE)
+    this.shallowWidth = uniform(32)
+    this.lagoonWidth = uniform(54)
+    this.deepStart = uniform(34)
+    this.deepFade = uniform(82)
+    const reach = (meters, start, span) => {
+      const t = meters.sub(start).div(span).clamp(0, 1)
+      return t.mul(t).mul(t.mul(-2).add(3))
+    }
+    const shore = reach(seaward.x, 14, this.lagoonWidth).oneMinus()
+    const clear = reach(seaward.y, 3, this.shallowWidth).oneMinus()
+    // Open sea past the maps counts as SHORE_RANGE out, so the fade must be over by then.
+    const deep = reach(seaward.x, this.deepStart, min(this.deepFade, float(SHORE_RANGE).sub(this.deepStart)))
+    // Beach to open sea: mint over the sand, turquoise lagoon, waterColor, then deepColor. Linear RGB.
+    this.deepColor = uniform(new Color(0.002, 0.03, 0.1))
+    // From driving height the far sea is nearly all mirrored sky, so the deep dims that too.
+    this.deepMirror = uniform(new Color(0.22, 0.38, 0.62))
+    this.mintColor = uniform(new Color(0.07, 0.98, 0.8))
+    this.lagoonColor = uniform(new Color(0.004, 0.5, 0.44))
+    this.reefColor = uniform(new Color(0.004, 0.15, 0.16))
+    this.reefAmount = uniform(0.75)
+    // How much of the sand's own orange the shallows cover up.
+    this.shallowCover = uniform(0.72)
+    const waterTint = mix(
+      mix(mix(mix(this.waterColor, this.deepColor, deep), this.lagoonColor, shore), this.reefColor, homeShore.z.mul(shoreMask).mul(this.reefAmount)),
+      this.mintColor,
+      clear.mul(clear),
+    )
     const alpha = mix(float(0.22), float(0.9), smoothstep(float(0.15), float(3.2), gap))
-      .mul(mix(float(0.34), float(1), clear.oneMinus()))
+      .mul(mix(this.shallowCover, float(1), clear.oneMinus()))
       .mul(this.alpha)
-    material.opacityNode = mix(alpha, float(1), foam)
+    // The same haze as the islands, then the horizon's own fade on top.
+    this.horizonHaze = uniform(0.9)
+    const away = length(worldToEye)
+    const hazed = options.skyAt ? hazeAmount() : float(0)
+    const horizon = options.skyAt ? smoothstep(HORIZON_START, HORIZON_END, away).mul(this.horizonHaze) : float(0)
+    // The seabed below meets the far plane before the sea does, and showed as a seam under the horizon.
+    // So the deep turns solid well before that (about 290 m out from a low camera).
+    const solid = smoothstep(120, 290, away).mul(deep)
+    material.opacityNode = mix(mix(alpha, float(1), foam), float(1), max(solid, max(hazed, horizon)))
 
     material.colorNode = Fn(() => {
       const theta = max(dot(eyeDirection, surfaceNormal), 0.0)
@@ -218,11 +306,17 @@ export class WaterMesh extends Mesh {
       const scatter = waterTint.mul(theta)
       // Sun is warm sand; light the ripples in the water color so the surface stays cyan.
       const sunOnWater = diffuseLight.mul(waterTint).mul(2.2)
-      const reflected = mix(mirror, shallowCyan, shore.mul(0.3)).add(this.sunColor.mul(sunDisc).mul(sunLit))
-      const body = mix(sunOnWater.add(scatter), reflected, reflectance)
+      const skyOnWater = mirror.mul(mix(vec3(1), this.deepMirror, deep))
+      const reflected = mix(skyOnWater, waterTint, shore.mul(0.3)).add(this.sunColor.mul(sunDisc).mul(sunLit))
+      const body = mix(sunOnWater.add(scatter), reflected, reflectance).mul(swellTint)
       // The road is laid over the fresnel mix, as in Memeworld, so it reads at every angle.
-      return mix(body.add(sunRoad), vec3(1), foam)
+      return mix(body.add(sunRoad), this.foamColor, foam)
     })()
+    // Over the scene fog, as on the islands: the sky it fades into has the fog color in it already.
+    if (options.skyAt) {
+      const land = mix(output.rgb, hazeColor(options.skyAt), hazed)
+      material.outputNode = vec4(mix(land, hazeColor(options.skyAt, HORIZON_LOOKS, HORIZON_CEILING), horizon), output.a)
+    }
   }
 
   advance(dt) {

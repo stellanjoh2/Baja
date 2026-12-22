@@ -1,6 +1,10 @@
 import * as THREE from 'three/webgpu'
-import { attribute, dot, float, texture, uniform, vec3 } from 'three/tsl'
+import { attribute, dot, float, output, texture, uniform, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { NORMAL, OFF } from './aoMarks.js'
+import { createAntenna } from './antenna.js'
+import { createCargo } from './cargo.js'
+import { findLinks, poseLinks } from './truckLinks.js'
 import { SUSPENSION } from './vehicle.js'
 
 export const CORNERS = ['FL', 'FR', 'RL', 'RR']
@@ -76,39 +80,13 @@ export function rigTruck(model) {
   for (const corner of CORNERS) {
     const hub = chassis.getObjectByName(`Hub_${corner}`)
     const wheel = chassis.getObjectByName(`Wheel_${corner}`)
-    const shock = chassis.getObjectByName(`Shock_${corner}`)
     const rest = hub.position.clone()
     const size = new THREE.Box3().setFromObject(wheel).getSize(new THREE.Vector3())
     const sorted = [size.x, size.y, size.z].sort((a, b) => a - b)
     const measured = (sorted[1] + sorted[2]) / 4
     const radius = measured > 0.4 && measured < 0.8 ? measured : 0.564
     const axle = size.x <= size.y && size.x <= size.z ? 'x' : size.y <= size.z ? 'y' : 'z'
-    const arms = []
-    chassis.traverse((object) => {
-      if (!object.name.startsWith('Arm') && !object.name.startsWith('Radius')) return
-      if (!object.name.includes(`_${corner}`)) return
-      if (!object.geometry) return
-      object.geometry.computeBoundingBox()
-      const pivot = object.position.clone()
-      const restDir = object.geometry.boundingBox.getCenter(new THREE.Vector3())
-        .multiply(object.scale)
-        .applyQuaternion(object.quaternion)
-      const jointOffset = pivot.clone().add(restDir).sub(rest)
-      arms.push({
-        object,
-        restQuat: object.quaternion.clone(),
-        pivot,
-        restDir,
-        jointOffset,
-      })
-    })
-    let shockAxis = 1
-    if (shock?.geometry) {
-      shock.geometry.computeBoundingBox()
-      const s = shock.geometry.boundingBox.getSize(new THREE.Vector3())
-      shockAxis = s.x > s.y && s.x > s.z ? 0 : s.z > s.y ? 2 : 1
-    }
-    wheels[corner] = { hub, wheel, shock, shockAxis, rest, radius, axle, arms, front: corner[0] === 'F' }
+    wheels[corner] = { hub, wheel, rest, radius, axle, front: corner[0] === 'F' }
   }
 
   const corners = CORNERS.map((corner) => {
@@ -116,20 +94,30 @@ export function rigTruck(model) {
     return { x: spec.rest.x, y: spec.rest.y, z: spec.rest.z, radius: spec.radius, front: spec.front }
   })
   const steeringWheel = chassis.getObjectByName('SteeringWheel')
+  const links = findLinks(chassis)
+  const cargo = createCargo(chassis)
+  const antenna = createAntenna(chassis)
+  const gauges = createGauges(chassis)
+  lightRoof(model)
   const rig = {
     model,
     chassis,
     wheels,
     corners,
+    links,
+    cargo,
+    antenna,
+    gauges,
     flame: createFlame(model),
     lamps: createLamps(model),
     steeringWheel,
     steeringRest: steeringWheel ? steeringWheel.quaternion.clone() : null,
   }
   // Last: the flame, lamps and wheel radius above all look parts up by name first.
-  mergeStaticParts(chassis, wheels, steeringWheel)
-  addShadowMeshes(chassis, wheels, steeringWheel)
-  mergeMovingParts(chassis, wheels, steeringWheel)
+  const joints = movingJoints(rig)
+  mergeStaticParts(chassis, joints)
+  addShadowMeshes(chassis, joints)
+  mergeMovingParts(chassis, joints)
   return rig
 }
 
@@ -140,10 +128,10 @@ const shadowMaterials = new Map()
 const shadowGeometries = new Map()
 
 // A shadow has no colors, so two meshes can cast it for the whole truck: every part merged, with
-// the hubs, wheels, shocks, arms and steering wheel as bones so it still follows poseWheels.
+// the hubs, wheels, suspension links, cargo and steering wheel as bones so it still follows poseWheels.
 // 2 draws in the shadow pass instead of 68. Runs at the rest pose, before the driver is seated.
-function addShadowMeshes(chassis, wheels, steeringWheel) {
-  const bones = [chassis, ...movingJoints(wheels, steeringWheel)]
+function addShadowMeshes(chassis, joints) {
+  const bones = [chassis, ...joints]
   chassis.updateMatrixWorld(true)
   const toChassis = chassis.matrixWorld.clone().invert()
   const sides = new Map()
@@ -177,13 +165,11 @@ function addShadowMeshes(chassis, wheels, steeringWheel) {
   }
 }
 
-// Everything poseWheels moves, in the order the skeletons number their bones.
-function movingJoints(wheels, steeringWheel) {
+// Everything that moves on the truck, in the order the skeletons number their bones.
+function movingJoints({ wheels, links, cargo, antenna, gauges, steeringWheel }) {
   const joints = []
-  for (const { hub, wheel, shock, arms } of Object.values(wheels)) {
-    joints.push(hub, wheel, shock, ...arms.map((arm) => arm.object))
-  }
-  joints.push(steeringWheel)
+  for (const { hub, wheel } of Object.values(wheels)) joints.push(hub, wheel)
+  joints.push(...links.map((link) => link.object), ...cargo.items.map((item) => item.object), ...antenna.parts, ...gauges.needles, steeringWheel)
   return joints.filter(Boolean)
 }
 
@@ -199,8 +185,7 @@ const movingGeometries = new Map()
 // The same trick for the picture: the moving parts use only a handful of materials, so one skinned
 // mesh per material draws them all, 6 draws a truck instead of 49. The parts themselves stay in the
 // scene as the bones, on no layer, so nothing draws them. Runs at the rest pose, after the shadows.
-function mergeMovingParts(chassis, wheels, steeringWheel) {
-  const bones = movingJoints(wheels, steeringWheel)
+function mergeMovingParts(chassis, bones) {
   chassis.updateMatrixWorld(true)
   const toChassis = chassis.matrixWorld.clone().invert()
   const parts = new Map()
@@ -221,7 +206,7 @@ function mergeMovingParts(chassis, wheels, steeringWheel) {
     if (!movingGeometries.has(key)) {
       const baked = [...objects].map((o) => {
         const geometry = skinnedPart(o, bones, toChassis, true)
-        if (baking) addFinish(geometry, o.material)
+        if (baking) addFinish(geometry, o)
         return geometry
       })
       const geometry = mergeGeometries(baked, false)
@@ -324,14 +309,19 @@ function finishMaterial(key, objects) {
     mat.clearcoatRoughnessNode = finish.w
     mat.sheenNode = sheen.xyz
     mat.sheenRoughnessNode = sheen.w
-    mat.emissiveNode = attribute('glow', 'vec3')
+    const glow = attribute('glow', 'vec4')
+    mat.emissiveNode = glow.xyz
+    mat.outputNode = vec4(output.rgb, glow.w)
     finishMaterials.set(key, mat)
   }
   return finishMaterials.get(key)
 }
 
-// The part's own material, written into every vertex.
-function addFinish(geometry, mat) {
+// Thin or hanging clear of the body: ambient occlusion would smear a dark patch on the door behind them.
+const AO_OFF = /^(Mirror|Whip_|Antenna)/
+
+// The part's own material, written into every vertex, with its ambient occlusion mark (aoMarks.js).
+function addFinish(geometry, { name, material: mat }) {
   const count = geometry.attributes.position.count
   const fill = (values) => {
     const array = new Float32Array(count * values.length)
@@ -342,7 +332,7 @@ function addFinish(geometry, mat) {
   const glow = mat.emissive.clone().multiplyScalar(mat.emissiveIntensity)
   geometry.setAttribute('finish', fill([mat.roughness, mat.metalness, mat.clearcoat ?? 0, mat.clearcoatRoughness ?? 0]))
   geometry.setAttribute('sheen', fill([sheen.r, sheen.g, sheen.b, mat.sheenRoughness ?? 1]))
-  geometry.setAttribute('glow', fill([glow.r, glow.g, glow.b]))
+  geometry.setAttribute('glow', fill([glow.r, glow.g, glow.b, AO_OFF.test(name) ? OFF : NORMAL]))
 }
 
 // Every truck is a clone of the same model at its rest pose, so they share this geometry.
@@ -351,19 +341,11 @@ const finishGeometries = new Map()
 // The truck GLB is ~280 separate meshes, each its own draw in the main and shadow passes.
 // Everything that never moves relative to the chassis is baked into one mesh per material,
 // and the materials that differ only in finish into one mesh between them (5 draws for the
-// stock truck). Hubs, wheels, shocks, suspension arms and the steering wheel are left to
-// mergeMovingParts because poseWheels moves them. Lamp materials are per truck, so they keep
+// stock truck). The moving joints are left to mergeMovingParts. Lamp materials are per truck, so they keep
 // lighting on their own after the merge.
-function mergeStaticParts(chassis, wheels, steeringWheel) {
+function mergeStaticParts(chassis, joints) {
   const moving = new Set()
-  const keep = (object) => object?.traverse((o) => moving.add(o))
-  for (const spec of Object.values(wheels)) {
-    keep(spec.hub)
-    keep(spec.wheel)
-    keep(spec.shock)
-    for (const arm of spec.arms) keep(arm.object)
-  }
-  keep(steeringWheel)
+  for (const joint of joints) joint.traverse((o) => moving.add(o))
 
   chassis.updateMatrixWorld(true)
   const toChassis = chassis.matrixWorld.clone().invert()
@@ -406,7 +388,7 @@ function mergeStaticParts(chassis, wheels, steeringWheel) {
     if (!baking) geometry = mergeGeometries(group.geometries, false)
     else {
       if (!finishGeometries.has(key)) {
-        group.geometries.forEach((geo, i) => addFinish(geo, group.objects[i].material))
+        group.geometries.forEach((geo, i) => addFinish(geo, group.objects[i]))
         finishGeometries.set(key, mergeGeometries(group.geometries, false))
       }
       geometry = finishGeometries.get(key)
@@ -416,6 +398,47 @@ function mergeStaticParts(chassis, wheels, steeringWheel) {
     mesh.castShadow = group.castShadow
     mesh.receiveShadow = group.receiveShadow
     chassis.add(mesh)
+  }
+}
+
+// The five roof lamps and the bar in the bumper burn all the time. 0 turns them off.
+const ROOF_GLOW = 1.1
+// Material name: color and strength of its steady light. The dials are backlit to read in the shade.
+const LIT = { M_LightBar: [0xffeccc, ROOF_GLOW], M_Dial_Mark: [0xfff2dc, 0.45], M_Dial_Red: [0xff2a1c, 0.8] }
+
+function lightRoof(model) {
+  model.traverse((object) => {
+    const lit = object.isMesh && LIT[object.material.name]
+    if (!lit) return
+    object.material.emissive.setHex(lit[0])
+    object.material.emissiveIntensity = lit[1]
+  })
+}
+
+// Speedometer and rev meter in the cab. The needles are modelled at zero; a full dial is this turn,
+// as in scripts/truck_upgrade_blender.py. The revs are the speed the engine sound plays at.
+const GAUGE_SWEEP = THREE.MathUtils.degToRad(250)
+const GAUGE_KMH = 180
+const REVS_ZERO = 0.62
+const REVS_FULL = 1.75
+
+function createGauges(chassis) {
+  const needles = ['Gauge_Speed', 'Gauge_Revs'].map((name) => chassis.getObjectByName(name)).filter(Boolean)
+  const rest = needles.map((needle) => needle.quaternion.clone())
+  const shown = [0, 0]
+  return {
+    needles,
+    // Called for the player's truck only: nobody reads a rival's dials.
+    update(dt, kmh, engineRate) {
+      if (!(dt > 0)) return
+      const want = [kmh / GAUGE_KMH, (engineRate - REVS_ZERO) / (REVS_FULL - REVS_ZERO)]
+      needles.forEach((needle, i) => {
+        // Needles have a little weight.
+        shown[i] += (clamp(want[i], 0, 1) - shown[i]) * (1 - Math.exp(-dt * 14))
+        needle.quaternion.copy(rest[i])
+        needle.rotateY(-GAUGE_SWEEP * shown[i])
+      })
+    },
   }
 }
 
@@ -465,11 +488,6 @@ function createLamps(model) {
   }
 }
 
-const hinge = new THREE.Vector3(0, 0, 1)
-const tmpA = new THREE.Vector3()
-const tmpB = new THREE.Vector3()
-const align = new THREE.Quaternion()
-
 // Suspension, steering and spin on the visual wheels. Writes 0..1 travel per corner into `travels`.
 export function poseWheels(rig, vehicle, steer, travels) {
   CORNERS.forEach((corner, i) => {
@@ -484,22 +502,10 @@ export function poseWheels(rig, vehicle, steer, travels) {
     spec.wheel.rotation[spec.axle] = spin
 
     const travel = clamp(delta / SUSPENSION.maxTravel, -0.35, 1)
-    if (spec.shock) {
-      spec.shock.scale.set(1, 1, 1)
-      spec.shock.scale.setComponent(spec.shockAxis, 1 - travel * 0.4)
-    }
-    for (const arm of spec.arms) {
-      const target = tmpB.copy(spec.hub.position).add(arm.jointOffset).sub(arm.pivot)
-      tmpA.copy(arm.restDir).projectOnPlane(hinge)
-      target.projectOnPlane(hinge)
-      if (tmpA.lengthSq() < 1e-6 || target.lengthSq() < 1e-6) continue
-      tmpA.normalize()
-      target.normalize()
-      align.setFromUnitVectors(tmpA, target)
-      arm.object.quaternion.copy(arm.restQuat).premultiply(align)
-    }
     if (travels) travels[i] = clamp(travel, 0, 1)
   })
+  // After the hubs, and after the cargo has moved: links hang between them.
+  poseLinks(rig.links)
   // The cab wheel spins further than the road wheels so a turn reads from the driver's seat.
   // Positive steer yaws the front tires left. The column points forward, so a positive
   // spin around it looks clockwise from the seat and has to be flipped.
@@ -509,7 +515,7 @@ export function poseWheels(rig, vehicle, steer, travels) {
   }
 }
 
-// Twin exhausts under the rear bumper. The long blue jet is nitro.
+// Flames from the twin exhausts, which end under the rear bumper. The long blue jet is nitro.
 // The short orange tongues are overrun: a loaded pull leaves unburnt fuel in
 // the pipe, and it only lights once the throttle shuts, in a burst that thins
 // out as the pipe clears. Below a jog the engine is too slow to pop. Boost
@@ -522,11 +528,15 @@ const POP_LOAD = 0.4
 const POP_SIZE = 2
 const SOOT_BURST = 0.38
 
+// A flame that leaves the pipe at its width, swells and runs out to a point.
+function flameShape(mouth, belly, length, sides) {
+  const at = [[mouth, 0], [belly * 0.82, 0.1], [belly, 0.22], [belly * 0.72, 0.48], [0, 1]]
+  return new THREE.LatheGeometry(at.map(([r, y]) => new THREE.Vector2(r, y * length)), sides).rotateX(-Math.PI / 2)
+}
+
 function createFlame(model) {
-  const bumper = model.getObjectByName('BumperR')
-  const box = bumper ? new THREE.Box3().setFromObject(bumper) : new THREE.Box3(new THREE.Vector3(-1, 0.6, -2.4), new THREE.Vector3(1, 1, -2.1))
-  const outer = new THREE.ConeGeometry(0.17, 1.2, 12, 1, true).translate(0, 0.6, 0).rotateX(-Math.PI / 2)
-  const inner = new THREE.ConeGeometry(0.08, 0.7, 10, 1, true).translate(0, 0.35, 0).rotateX(-Math.PI / 2)
+  const outer = flameShape(0.044, 0.17, 1.2, 12)
+  const inner = flameShape(0.03, 0.08, 0.7, 10)
   const glow = new THREE.MeshBasicMaterial({
     color: 0x5fc8ff,
     transparent: true,
@@ -543,8 +553,8 @@ function createFlame(model) {
     depthWrite: false,
     side: THREE.DoubleSide,
   })
-  const popOuter = new THREE.ConeGeometry(0.18, 0.96, 9, 1, true).translate(0, 0.48, 0).rotateX(-Math.PI / 2)
-  const popInner = new THREE.ConeGeometry(0.07, 0.52, 7, 1, true).translate(0, 0.26, 0).rotateX(-Math.PI / 2)
+  const popOuter = flameShape(0.03, 0.18, 0.96, 9)
+  const popInner = flameShape(0.018, 0.07, 0.52, 7)
   const popGlow = new THREE.MeshBasicMaterial({
     color: 0xff4e0c,
     transparent: true,
@@ -564,10 +574,12 @@ function createFlame(model) {
   popCore.color.multiplyScalar(1.7)
   const jets = []
   const pops = []
-  const y = box.min.y + (box.max.y - box.min.y) * 0.35
-  for (const x of [-0.42, 0.42]) {
+  // Each pipe's origin is the middle of its mouth. In order from -x to +x: `tip` below counts on it.
+  for (const pipe of ['Exhaust_R', 'Exhaust_L']) {
     const group = new THREE.Group()
-    group.position.set(x, y, box.min.z - 0.02)
+    model.worldToLocal(model.getObjectByName(pipe).getWorldPosition(group.position))
+    // Just inside the pipe.
+    group.position.z += 0.03
     const a = new THREE.Mesh(outer, glow)
     const b = new THREE.Mesh(inner, core)
     a.renderOrder = 3

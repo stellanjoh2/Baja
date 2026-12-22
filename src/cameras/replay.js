@@ -2,7 +2,9 @@
 import * as THREE from 'three/webgpu'
 import { nearestOnTrack, pointAtS, terrainHeight, TRACK_LENGTH } from '../track.js'
 import { game, REPLAY_CAMS } from '../game/state.js'
+import { settings } from '../settings.js'
 import { clamp } from '../track/math.js'
+import { motionShare } from './spring.js'
 
 const REPLAY_HOLD = 5
 // Spectator angle ends this long after the truck passes, instead of sitting in the dust.
@@ -15,6 +17,8 @@ const HELI_ZOOM_START = 0.8
 const HELI_ZOOM_END = 1.05
 // Aerial replay cams (heli, drone) hold a slight Dutch angle, in degrees. The drone leans the other way.
 const AERIAL_DUTCH = 3
+// Handheld shake on the aerial cams, as a share of the picture's height. 0 is a locked-off gimbal.
+const AERIAL_SHAKE = 0.009
 
 export function createReplay({ race, car, crowd, heli, drone, camera }) {
   const { model, velocity, forward } = car
@@ -112,7 +116,7 @@ export function createReplay({ race, car, crowd, heli, drone, camera }) {
         if (ds < 0) spec.passed += dt
         if (spec.passed >= REPLAY_AFTER_PASS) due = true
       }
-      if (due) {
+      if (due && !game.replayPicked) {
         game.replayCamT = 0
         game.replayCam = (game.replayCam + 1) % REPLAY_CAMS.length
       }
@@ -143,8 +147,7 @@ export function createReplay({ race, car, crowd, heli, drone, camera }) {
     if (!game.paused) craftCamT += dt
     const t = craftCamT
     const buzz = replayMode === 'drone'
-    // Only a slow operator drift. The fast jitter and the borrowed driver head shake are gone:
-    // these are steady aerial shots, and the shake stays in the fps cam.
+    // Slow operator drift first; the lighter handheld shake goes on last, once the zoom is known.
     const amp = 1.2
     const sway = (buzz ? 0.11 : 0.32) * amp
     const wave = (f, phase) => Math.sin(t * f + phase)
@@ -166,6 +169,15 @@ export function createReplay({ race, car, crowd, heli, drone, camera }) {
       const zoom = z * z * (3 - 2 * z)
       camera.fov = HELI_FOV_WIDE + (HELI_FOV_TIGHT - HELI_FOV_WIDE) * zoom
     }
+    // Handheld shake: the operator's small corrections (about 1 Hz) with a finer tremble (2 to 4 Hz) on top.
+    // Sized by the field of view, so it looks the same on screen zoomed in or out. It swells and
+    // eases like gusts, and follows the camera shake and reduced motion settings.
+    const gust = 0.7 + 0.3 * wave(0.53, 0.6) * wave(0.31, 1.9)
+    const shake = THREE.MathUtils.degToRad(camera.fov) * AERIAL_SHAKE * gust
+      * (settings.shake / 100) * motionShare()
+    camera.rotateY((wave(5.3, 0.7) * 0.5 + wave(8.9, 2.1) * 0.3 + wave(17.3, 0.2) * 0.2) * shake)
+    camera.rotateX((wave(6.1, 1.8) * 0.5 + wave(10.7, 0.4) * 0.3 + wave(21.1, 1.3) * 0.2) * shake * 0.8)
+    camera.rotateZ((wave(4.7, 2.6) * 0.6 + wave(13.1, 0.9) * 0.4) * shake * 0.5)
     camera.updateProjectionMatrix()
   }
 

@@ -59,6 +59,7 @@ import {
   WORLD_GRAVEL_WEIGHT,
 } from './groundCover.js'
 import { decodePackedNormal, loadGroundTexture } from './groundTextures.js'
+import { setFresnelShare } from '../seaLight.js'
 
 // Seen from straight above, a texture smears down a steep bank. Where the ground is steeper than
 // SLOPE (cosines: none of it to all of it) it is projected from the side as well, along world x and
@@ -312,6 +313,8 @@ function groundMaterial() {
   material.roughnessNode = mix(mix(soilRough, asphalt.rough, paved), roadRocks.rough, roadAmt)
   material.clearcoatNode = asphaltCoat(paved.mul(asphalt.gloss).mul(float(1).sub(roadAmt)))
   material.clearcoatRoughnessNode = float(ASPHALT_SHEEN)
+  // The painted lawn takes no Fresnel, like the tufts on it (grass.js).
+  setFresnelShare(material, float(1).sub(grassAmt))
   return material
 }
 

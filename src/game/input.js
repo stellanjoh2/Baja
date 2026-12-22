@@ -4,11 +4,15 @@ import { game, PLAY_CAMS, REPLAY_CAMS, setPaused } from './state.js'
 
 export const keys = new Set()
 
-// C, the gamepad's View button and the touch camera button: the next driving camera, or in auto-race the next
-// broadcast camera.
+// C, the gamepad's View button and the touch camera button: the next driving camera, or in auto-race
+// Broadcast (cuts between them all), then each of its cameras held. The choice stays until the player changes it.
 export function cycleCamera() {
+  // Nothing to see change there, and the next race would start on a camera nobody chose.
+  if (onStartMenu()) return
   if (game.autoRace) {
-    game.replayCam = (game.replayCam + 1) % REPLAY_CAMS.length
+    const next = game.replayPicked ? game.replayCam + 1 : 0
+    game.replayPicked = next < REPLAY_CAMS.length
+    game.replayCam = next % REPLAY_CAMS.length
     game.replayCamT = 0
   } else {
     game.playCam = (game.playCam + 1) % PLAY_CAMS.length
@@ -25,7 +29,7 @@ function onStartMenu() {
 
 // Filled in as the game is built, so a key pressed while loading does nothing.
 export const actions = {
-  toggleWireframe: null,
+  cycleDebugView: null,
   toggleStats: null,
   toggleInspector: null,
   armFreeCam: null,
@@ -92,7 +96,7 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.code === 'F4') {
     event.preventDefault()
-    if (!event.repeat) actions.toggleWireframe?.()
+    if (!event.repeat) actions.cycleDebugView?.()
     return
   }
   if (event.code === 'F5') {

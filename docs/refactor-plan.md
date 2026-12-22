@@ -44,7 +44,7 @@ dependency order: each may import only from files above it.
 | `game/input.js` | keys, gamepad, pointer lock, and `actions` (what keys call once the game is built) | 141 |
 | `game/loading.js` | the loading text | 24 |
 | `game/renderer.js` | renderer, sizing, inspector (F5) | 55 |
-| `game/debugView.js` | wireframe (F4), stats (F) | 85 |
+| `game/debugView.js` | wireframe and unlit (F4), stats (F) | 125 |
 | `game/sky.js` | HDRI, fog, sun, `applyLook`, shadows | 175 |
 | `game/props.js` | builds all scenery in order and moves it each frame | 160 |
 | `game/trucks.js` | loads the trucks and makes `car`, the player's truck and its state | 78 |

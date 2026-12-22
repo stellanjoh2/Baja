@@ -1202,6 +1202,8 @@ export async function createCrowd(scene) {
     })
     const geometry = clusterGeometry(baked.geometry, people, data)
     const mesh = new THREE.Mesh(geometry, material)
+    // Culled by its box: a stand is long and low, and the sphere round it is often in view when nobody is.
+    mesh.intersectsFrustum = (frustum) => frustum.intersectsBox(geometry.boundingBox)
     mesh.castShadow = true
     mesh.receiveShadow = true
     scene.add(mesh)

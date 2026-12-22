@@ -50,9 +50,9 @@ async function main() {
     renderer,
     scene,
     getCamera: () => camera,
-    onWireframe: () => {
-      // Wireframe is raw: no tone mapping here, and no post chain in the frame loop.
-      renderer.toneMapping = debug.wireframe ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping
+    onView: () => {
+      // Wireframe and unlit are raw: no tone mapping here, and no post chain in the frame loop.
+      renderer.toneMapping = debug.raw ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping
       applyLook(tuner.settings)
       grade?.invalidate()
     },
@@ -195,13 +195,16 @@ async function main() {
     props.startBarriers.sync(propAlpha)
     props.cones.sync(propAlpha)
     props.fences.sync(propAlpha)
-    visuals.update(dt, simDt, stepAlpha)
+    // F3 holds the race but not the scenery, so its animation can be watched up close.
+    const hudFree = document.body.classList.contains('hud-free')
+    const sceneryLive = game.paused && hudFree && !game.photo.on && !game.placeMode
+    const ambientDt = sceneryLive ? dt : simDt
+    visuals.update(dt, simDt, ambientDt, stepAlpha)
 
     const shots = intro.read(simDt)
     const { counting, introBlend, cineShot } = shots
-    props.updateAir(dt, simDt, { car, race, rivals, racers, shots })
+    props.updateAir(dt, ambientDt, { car, race, rivals, racers, shots })
 
-    const hudFree = document.body.classList.contains('hud-free')
     const targetYaw = Math.atan2(forward.x, forward.z)
     if (game.placeMode) {
       placer.update(dt, keys)
@@ -214,7 +217,7 @@ async function main() {
       chase.update(dt, shots, targetYaw)
       intro.update(dt, shots, targetYaw)
     }
-    props.updateDrone(dt, simDt, { car, race, counting })
+    props.updateDrone(dt, ambientDt, { car, race, counting })
 
     const replayLive = replay.advance(dt, { hudFree, counting, crashOn: crashCam.crash.on })
     const replayMode = replayLive ? REPLAY_CAMS[game.replayCam] : 'game'
@@ -250,7 +253,7 @@ async function main() {
     else shadowAt.copy(model.position)
     sky.followShadows(shadowAt)
 
-    flow.updateReadout({ hudFree })
+    flow.updateReadout({ hudFree, aerial: replayMode === 'heli' || replayMode === 'drone' })
     // After the chase camera, whose landing thump it shares.
     hudMotion.update(dt)
 
@@ -266,7 +269,7 @@ async function main() {
     }
     game.online?.placeTag(camera)
     try {
-      if (debug.wireframe) renderer.render(scene, camera)
+      if (debug.raw) renderer.render(scene, camera)
       else {
         grade.setSun(flareDir)
         grade.render()

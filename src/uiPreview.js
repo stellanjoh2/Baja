@@ -73,6 +73,9 @@ const STATES = {
   'Red 3': () => racing({ phase: 'countdown', lights: { red: 3, go: false } }),
   Go: () => racing({ lights: { red: 0, go: true } }),
   Racing: () => racing(),
+  'Auto-race: broadcast': () => racing({ camera: 'BROADCAST · CHASE' }),
+  'Auto-race: camera': () => racing({ camera: 'DRIVER' }),
+  'Auto-race: aerial': () => racing({ camera: 'DRONE', aerial: true }),
   'Nitro on': () => {
     racing()
     hud.setNitro(0.4, true)

@@ -98,7 +98,7 @@ Every part has a fat ink outline, round ends and a hard shadow underneath, like 
 | Switch | `.switch` | Small pill, 4 px ink border, a cream knob; `--gloss-dark` with OFF, `--gloss` with ON | Settings |
 | Slider | `.set-range` | The loading bar: chequer track, gloss fill up to the value, cream knob, value in gold beside it | Settings |
 | Chip | `.chip`, `.lap`, `.finish-kicker` | Small pill, `--gloss`, ink text | None |
-| Quiet chip | `.best`, `.nitro-key`, `.start-opt` | Small pill, `--gloss-dark`, cream text | `.start-opt` turns `--gloss` when chosen |
+| Quiet chip | `.best`, `.cam`, `.nitro-key`, `.start-opt` | Small pill, `--gloss-dark`, cream text | `.start-opt` turns `--gloss` when chosen |
 | Bar | `.load-bar`, `.nitro-track` | Pill track with `--chequer`, filled with `--gloss` and a gloss streak | Nitro: brighter with a glow when burning, faded when low |
 | Card | `.pause-card`, `.finish-card` | 30 px round corners, 5 px ink border, `--panel`, 8 px ink shadow | None |
 | Chequer divider | `.accent` | Small slanted cream chequer, from the logo | None |
@@ -131,7 +131,9 @@ other racing games have taught them to.
 ```
 
 - **Top left, place and lap:** place (`2nd` large, `/ 4` small) with the lap chip under it.
-- **Top right, times:** race time, lap time, best lap.
+- **Top right, times:** race time, lap time, best lap. In auto-race a quiet chip under them names the camera:
+  `BROADCAST · CHASE` while it cuts between all of them, or just `DRIVER` when C holds one. The helicopter
+  and drone shots show no race HUD at all (`.is-aerial`), only the cards and touch buttons.
 - **Top middle, the start lights:** three lamps that turn red one a second, then all green on GO, which
   pops and fades out. Lights only, no countdown number.
 - **Upper middle, callouts** such as "STUCK IT", which pop in for about a second.
@@ -225,7 +227,7 @@ the HUD's elements.
 | Method | Called from | Does |
 |---|---|---|
 | `setMenuVisible(bool)` | `raceFlow.js` | Shows the menu and hides the gauges, or the reverse |
-| `setRace({ phase, lights, lap, raceTime, lapTime, bestText, position })` | `raceFlow.js`, each frame | Race readout and start lights. `position` is `"2nd / 4"`, split into its two sizes here |
+| `setRace({ phase, lights, lap, raceTime, lapTime, bestText, position, camera, aerial })` | `raceFlow.js`, each frame | Race readout and start lights. `position` is `"2nd / 4"`, split into its two sizes here. `camera` is the auto-race camera's name; empty hides its chip. `aerial` hides the race HUD for the helicopter and drone shots |
 | `setSpeed(kmh)`, `setNitro(amount, active)` | `truckVisuals.js`, each frame | Speedometer and nitro |
 | `setMinimap(points, x, z, yaw, others)` | `raceFlow.js`, each frame | Redraws the minimap canvas |
 | `setMotion({ x, y, roll, yaw, pitch, boost })` | `game/hudMotion.js`, each frame | Moves the race HUD's pane with the driving (section 6b) |

@@ -16,7 +16,7 @@ import {
 import { setFoliageHue, setLeafFinish, setPalmBrightness, setWind } from '../flora.js'
 import { setGrassLook } from '../grass.js'
 import { LOOK } from '../look.js'
-import { SeaHemisphereLight } from '../seaLight.js'
+import { SeaHemisphereLight, setFresnel } from '../seaLight.js'
 import { setAsphaltSun, terrainHeight } from '../track.js'
 import { setTruckBrightness, SHADOW_LAYER } from '../truck.js'
 import { createWater } from '../water.js'
@@ -70,15 +70,15 @@ export async function createSky({ renderer, scene, debug }) {
   const skyUV = equirectUV()
   const skySample = texture(hdri, vec2(skyUV.x.sub(hdriTurn).fract(), skyUV.y)).rgb.mul(skyIntensity)
   const skyClear = smoothstep(float(-0.02), float(0.42), positionWorldDirection.y)
-  const wireMix = uniform(0)
-  const wireBg = uniform(new THREE.Color(0x2a2a2a))
+  const rawMix = uniform(0)
+  const rawBg = uniform(new THREE.Color(0x2a2a2a))
   // The sky as the background draws it, looked up along any direction (the water's mirror).
   const skyAt = (dir) => {
     const uv = equirectUV(dir)
     const sky = texture(hdri, vec2(uv.x.sub(hdriTurn).fract(), uv.y)).rgb.mul(skyIntensity)
     return mix(fogSky, sky, mix(float(1), smoothstep(float(-0.02), float(0.42), dir.y), fogOpacity))
   }
-  scene.backgroundNode = mix(mix(fogSky, skySample, mix(float(1), skyClear, fogOpacity)), wireBg, wireMix)
+  scene.backgroundNode = mix(mix(fogSky, skySample, mix(float(1), skyClear, fogOpacity)), rawBg, rawMix)
   scene.backgroundIntensity = 1
   scene.environment = hdri
   scene.environmentIntensity = LOOK.hdriBrightness * ENV_GAIN
@@ -132,7 +132,7 @@ export async function createSky({ renderer, scene, debug }) {
       made.lensFlare.intensity = s.flareIntensity
       made.lensFlare.ghostIntensity = s.flareGhostIntensity
       made.lensFlare.scale = s.flareScale
-      made.lensFlare.enabled = !debug.wireframe
+      made.lensFlare.enabled = !debug.raw
     }
     SUN_OFFSET.setFromSphericalCoords(
       SUN_DISTANCE,
@@ -146,27 +146,36 @@ export async function createSky({ renderer, scene, debug }) {
     )
     sunViewInverse.lookAt(SUN_OFFSET, new THREE.Vector3(), new THREE.Vector3(0, 1, 0))
     sunView.copy(sunViewInverse).invert()
-    water.setSun(SUN_OFFSET, s.sunColor)
-    water.setColor(s.waterColor)
+    // The water adds its sunlight by hand, so a black sun is what turns it off.
+    water.setSun(SUN_OFFSET, debug.raw ? 0x000000 : s.sunColor)
+    water.setLook(s)
     setAsphaltSun(SUN_OFFSET)
     hemi.color.set(s.skyColor)
     hemi.groundColor.set(s.groundColor)
     hemi.seaColor.set(s.seaGroundColor)
     hemi.intensity = s.hemiIntensity
+    setFresnel({
+      strength: debug.raw ? 0 : s.fresnelStrength,
+      radius: s.fresnelRadius,
+      color: s.fresnelColor,
+      ground: s.fresnelGround,
+      leaves: s.fresnelLeaves,
+    })
     scene.fog.color.set(s.fogColor)
     fogSky.value.set(s.fogColor)
     scene.fog.near = s.fogNear
     scene.fog.far = Math.max(s.fogFar, s.fogNear + 1)
     fogNear.value = scene.fog.near
     fogFar.value = scene.fog.far
-    fogOpacity.value = debug.wireframe ? 0 : s.fogOpacity
-    wireMix.value = debug.wireframe ? 1 : 0
+    fogOpacity.value = debug.raw ? 0 : s.fogOpacity
+    rawMix.value = debug.raw ? 1 : 0
     skyIntensity.value = s.hdriBrightness * SKY_GAIN
     hdriTurn.value = THREE.MathUtils.degToRad(s.hdriRotation + HDRI_TURN) / (Math.PI * 2)
     scene.environmentRotation.y = THREE.MathUtils.degToRad(s.hdriRotation + HDRI_TURN)
     scene.environmentIntensity = s.hdriBrightness * ENV_GAIN
     if (made.vistas) made.vistas.rotation.y = THREE.MathUtils.degToRad(s.vistaRotation)
-    made.grade?.apply(debug.wireframe ? { ...s, bloomStrength: 0, aoStrength: 0 } : s)
+    water.turnFarShores(THREE.MathUtils.degToRad(s.vistaRotation))
+    made.grade?.apply(debug.raw ? { ...s, bloomStrength: 0, aoStrength: 0 } : s)
     // Diffuse light on flat sunlit ground, matching three's Lambert (albedo / π per light).
     const up = Math.max(Math.sin(THREE.MathUtils.degToRad(s.sunElevation)), 0)
     const sunC = new THREE.Color(s.sunColor)

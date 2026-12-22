@@ -34,7 +34,7 @@ export function playerLook(s) {
 }
 
 // The PLAY_CAMS index the Starting camera setting asks for.
-export function startCam() {
+function startCam() {
   return Math.max(0, PLAY_CAMS.indexOf(settings.camera))
 }
 

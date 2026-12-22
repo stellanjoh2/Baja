@@ -11,6 +11,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, cameraPosition, dot, float, hue as shiftHue, length, max, mix, positionGeometry, sin, smoothstep, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
 import { aoOff } from './aoMarks.js'
+import { setFresnelShare } from './seaLight.js'
 
 // Blades in one tuft, one triangle each.
 const BLADES = 12
@@ -133,6 +134,7 @@ function grassMaterial(clock, gain) {
   // The dev menu's Grass brightness and hue, its own pair: the foliage pair is tuned for texture maps.
   m.colorNode = shiftHue(mix(soil.mul(ROOT_SHADE), tip.mul(light), smoothstep(0, 0.6, blade.x)), GRASS_HUE).mul(GRASS_GAIN)
   aoOff(m)
+  setFresnelShare(m, 0) // thin blades turn edge-on everywhere and would glow all over
   return m
 }
 
