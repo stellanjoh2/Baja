@@ -45,3 +45,11 @@ Work by others used in this game.
 - **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 - **Files:** `public/textures/mission/concrete_color.jpg`, `public/textures/mission/concrete_normal.jpg`
 - **Changes:** resized to 512 px
+
+## Wall scrape sound
+
+- **Title:** Scraping metal sheet in an underpass, Freesound no. 646698 (from the file name)
+- **Author:** sounddesignforyou, on Freesound
+- **License:** not checked yet; look it up on the sound's Freesound page before release
+- **File:** `public/sounds/wall-scrape.opus`
+- **Changes:** a 1.9 s stretch cut out, evened in level, made louder and looped

@@ -4,6 +4,7 @@ import { GATES, groundColorAt, onPavement, terrainHeight, WATER_LEVEL } from './
 import { outputFor } from './slowmoAudio.js'
 import { aoVeil } from './aoMarks.js'
 import { createGravelSpray } from './gravelSpray.js'
+import { createSparks } from './sparks.js'
 import { assetUrl } from './assetUrl.js'
 import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from './puffs.js'
 
@@ -22,6 +23,16 @@ const MUSIC_URL = '/sounds/soundtrack.opus'
 // Trimmed so the hit is at the very start of the file.
 const LAND_URL = '/sounds/wheel-landing.wav'
 const BUMP_URLS = ['/sounds/car-bump-1.opus', '/sounds/car-bump-2.opus']
+// A 1.9 s loop with SCRAPE_PAD seconds of itself again at each end, so the seam never meets the file's edge.
+const SCRAPE_URL = '/sounds/wall-scrape.opus'
+const SCRAPE_PAD = 0.1
+// A full grind at speed, 3 dB over the recording, a little above the engine. Lighter and slower scrapes go down from there.
+const SCRAPE_LEVEL = 10 ** (3 / 20)
+// m/s along the wall: silent below the first (as the sparks in sparks.js), full from the second.
+const SCRAPE_SLOW = 7
+const SCRAPE_FAST = 25
+// Physics steps and frames don't line up, so a scrape is held this long (s) after its last step.
+const SCRAPE_HOLD = 0.08
 const ENGINE_URL = '/sounds/engine-run.opus'
 const GRAVEL_URL = '/sounds/gravel.opus'
 const REV_URLS = [1, 2, 3, 4, 5].map((i) => `/sounds/engine-rev-${i}.opus`)
@@ -156,6 +167,7 @@ export function createJuice(scene) {
   dust.renderOrder = 2
   scene.add(dust)
   const gravel = createGravelSpray(scene)
+  const sparks = createSparks(scene)
 
   // The sprites are unlit, so ground albedo is scaled by the light flat sunlit ground receives (setLight).
   const light = [0.77, 0.48, 0.24]
@@ -206,6 +218,8 @@ export function createJuice(scene) {
   const engineSample = { raw: null, buffer: null, decoding: null }
   const gravelSample = { raw: null, buffer: null, decoding: null }
   const gravelVoice = { source: null, gain: null, pan: null }
+  const scrapeSample = { raw: null, buffer: null, decoding: null }
+  const scrapeVoice = { source: null, gain: null, level: 0, pace: 0, hold: 0 }
   const revSamples = REV_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
   const popSample = { raw: null, buffer: null, decoding: null }
   const playerEngine = { source: null, gain: null, pan: null, rev: null, cursor: 0, detune: 1, phase: 0.2 }
@@ -215,6 +229,7 @@ export function createJuice(scene) {
     ...BUMP_URLS.map((url, i) => [url, bumpSamples[i]]),
     [ENGINE_URL, engineSample],
     [GRAVEL_URL, gravelSample],
+    [SCRAPE_URL, scrapeSample],
     [POP_URL, popSample],
     ...REV_URLS.map((url, i) => [url, revSamples[i]]),
   ].forEach(([url, sample]) => {
@@ -468,6 +483,7 @@ export function createJuice(scene) {
       gravel.spray(step, sample, sample.nitro)
     }
     gravel.update(step)
+    sparks.update(step)
 
     alive = 0
     for (let i = 0; i < POOL; i++) {
@@ -700,6 +716,48 @@ export function createJuice(scene) {
       const sample = ready[(Math.random() * ready.length) | 0]
       playSample(sample.buffer, level, rand(0.88, 1.1) - clamp(strength / 40, 0, 0.15))
     } catch (err) {}
+  }
+
+  // One physics step of one truck rubbing something: sparks, and the scrape heard from here.
+  // One voice does for all trucks and follows the loudest. Wood and cones
+  // (softProps.js) and trucks rubbing each other only spark.
+  function scrape(step, touch) {
+    sparks.scrape(step, touch)
+    if (touch.rub != null || touch.soft) return
+    const at = touch.vx * touch.nx + touch.vz * touch.nz
+    const along = Math.hypot(touch.vx - at * touch.nx, touch.vz - at * touch.nz)
+    const pace = clamp((along - SCRAPE_SLOW) / (SCRAPE_FAST - SCRAPE_SLOW), 0, 1)
+    if (pace === 0) return
+    const d = Math.hypot(touch.x - listener.x, touch.z - listener.z)
+    const fade = clamp((BUMP_HEAR - d) / (BUMP_HEAR - BUMP_NEAR), 0, 1)
+    const level = SCRAPE_LEVEL * Math.sqrt(pace) * (0.45 + 0.55 * touch.grind) * fade * fade * playerHear
+    if (scrapeVoice.hold > 0 && level < scrapeVoice.level) return
+    scrapeVoice.level = level
+    scrapeVoice.pace = pace
+    scrapeVoice.hold = SCRAPE_HOLD
+  }
+
+  function updateScrape(dt, paused, now) {
+    decodeSample(scrapeSample)
+    if (!scrapeVoice.source) {
+      if (!scrapeSample.buffer) return
+      const source = ctx.createBufferSource()
+      source.buffer = scrapeSample.buffer
+      source.loop = true
+      source.loopStart = SCRAPE_PAD
+      source.loopEnd = scrapeSample.buffer.duration - SCRAPE_PAD
+      const gain = ctx.createGain()
+      gain.gain.setValueAtTime(0, now)
+      source.connect(gain)
+      gain.connect(nodes.buses.sfx)
+      source.start(now, SCRAPE_PAD)
+      scrapeVoice.source = source
+      scrapeVoice.gain = gain
+    }
+    const on = scrapeVoice.hold > 0 && !paused && !muted
+    scrapeVoice.hold = Math.max(0, scrapeVoice.hold - dt)
+    scrapeVoice.gain.gain.setTargetAtTime(on ? scrapeVoice.level : 0, now, on ? 0.025 : 0.08)
+    if (on) scrapeVoice.source.playbackRate.setTargetAtTime(0.88 + 0.2 * scrapeVoice.pace, now, 0.1)
   }
 
   // One overrun pop. tip is -1 / 1 for a single pipe, 0 when both light.
@@ -1371,6 +1429,7 @@ export function createJuice(scene) {
         gainScale: self.hear,
         pan: self.pan,
       }, now, dt)
+      updateScrape(dt, sample.paused, now)
       ensureGravel()
       if (gravelVoice.gain) {
         const dirt = sample.paused || sample.airborne ? 0 : dirtShare(sample.wheels)
@@ -1460,6 +1519,7 @@ export function createJuice(scene) {
       }
       nodes.slideGain.gain.setTargetAtTime(0, now, 0.015)
       gravelVoice.gain?.gain.setTargetAtTime(0, now, 0.015)
+      scrapeVoice.gain?.gain.setTargetAtTime(0, now, 0.015)
       nodes.windGain?.gain.setTargetAtTime(0, now, 0.015)
       musicGain?.gain.setTargetAtTime(0, now, 0.015)
       stopNitroVoice(playerNitro, 0.02)
@@ -1488,6 +1548,8 @@ export function createJuice(scene) {
     resume,
     beep,
     bump,
+    scrape,
+    fenceSparks: sparks.scrape,
     landing,
     crackle,
     engineStart,

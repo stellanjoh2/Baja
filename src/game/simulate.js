@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { advanceProgress, driveRacer, freePose, observe } from '../ai.js'
 import { crossedGate, onGate, tick } from '../race.js'
 import { GATES, gridPose, isOffLimits, nearestOnTrack, pointAtS, pointAtT, TRACK_LENGTH } from '../track.js'
+import { createBarrierGlide } from '../barrierGlide.js'
 import { AIR, airControl, applyDrag, placeBody, stepNitro } from '../vehicle.js'
 import { clamp } from '../track/math.js'
 import { readInput } from './input.js'
@@ -75,7 +76,8 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   const playerProgress = car.progress
   const { fences, crowd, cones } = props
   const { landCam, kick: kickCam } = chase
-  const { detectBumps, noteFenceBreak } = contacts
+  const { detectBumps, noteFenceBreak, noteScrape } = contacts
+  const barrierGlide = createBarrierGlide()
   let resetHeld = false
   let upsideTime = 0
   let stuckTime = 0
@@ -259,6 +261,16 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     }
     if (car.grounded > 0) car.hasLanded = true
 
+    // Ahead of beforeStep: what the barriers take is not a knock from something else.
+    barrierGlide.step(
+      truckBodies,
+      dt,
+      (who) => {
+        const pedals = who === 0 ? input : rivals.list[who - 1].racer.input
+        return pedals.throttle > 0.1 && !(pedals.brake > 0.1) && !pedals.handbrake
+      },
+      (who, touch) => noteScrape(who, touch, dt),
+    )
     contacts.beforeStep()
     fences.hit(truckBodies, dt, noteFenceBreak)
     world.step()

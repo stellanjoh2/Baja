@@ -48,6 +48,7 @@ import { barrierSpots } from './barriers.js'
 import { createGrass } from './grass.js'
 import { roadBarrierSpots, ROAD_BARRIER_R } from './roadBarriers.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { markSoft } from './softProps.js'
 
 // Stylized cactus pack, split by scripts/cacti_blender.py: Cactus_01/02 prickly pears (1.56 and 1.32 m at source),
 // Cactus_03/04 barrels (0.33 and 0.49 m). The scatter keeps its two groups of spots, so no random draw moves:
@@ -186,13 +187,14 @@ function addOverhangTrunks(palms, lean, physics) {
     const stem = lean.stemAt(h / 2 / p.size)
     const out = Math.hypot(stem.x, stem.z) * p.size + Math.sin(p.tip) * (h / 2)
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
-    world.createCollider(
+    const trunk = world.createCollider(
       RAPIER.ColliderDesc.cylinder(h / 2, r)
         .setTranslation(p.x + Math.cos(p.heading) * out, terrainHeight(p.x, p.z) + h / 2 - 0.3, p.z + Math.sin(p.heading) * out)
         .setFriction(0.6)
         .setCollisionGroups(WORLD_GROUPS),
       body,
     )
+    markSoft(trunk)
   }
 }
 

@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
 import { pointAtS, terrainHeight } from './track.js'
 import { PROP_GROUPS } from './vehicle.js'
+import { markSoft } from './softProps.js'
 import { aoOff } from './aoMarks.js'
 import { dressWood } from './wood.js'
 import { makeStepBlend } from './stepBlend.js'
@@ -225,7 +226,7 @@ function addColliders(world, RAPIER, posts, sections) {
     _q.setFromEuler(_e.set(0, yaw, 0))
     const y0 = Math.min(a.y, b.y) - 0.4
     const y1 = Math.max(a.y, b.y) + HEIGHT
-    return world.createCollider(
+    const wall = world.createCollider(
       RAPIER.ColliderDesc.cuboid(SEG / 2, (y1 - y0) / 2, HALF_T)
         .setCollisionGroups(PROP_GROUPS)
         .setFriction(0.2)
@@ -233,6 +234,7 @@ function addColliders(world, RAPIER, posts, sections) {
         .setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }),
       body,
     )
+    return markSoft(wall)
   })
   const poles = posts.map((p) => {
     const pole = world.createCollider(
@@ -243,7 +245,7 @@ function addColliders(world, RAPIER, posts, sections) {
       body,
     )
     pole.setEnabled(false)
-    return pole
+    return markSoft(pole)
   })
   return { walls, poles }
 }
@@ -479,7 +481,7 @@ export function addFences(world, scene, RAPIER) {
         .setAngularDamping(0.35)
         .setCcdEnabled(true),
     )
-    world.createCollider(
+    const plank = world.createCollider(
       RAPIER.ColliderDesc.cuboid(half.x, half.y, half.z)
         .setMass(PLANK_MASS)
         .setFriction(0.7)
@@ -487,6 +489,7 @@ export function addFences(world, scene, RAPIER) {
         .setCollisionGroups(LOOSE_GROUPS),
       body,
     )
+    markSoft(plank)
     // The section is sheared to its slope and a rigid body can't be, so the mesh keeps that
     // baked in and rides the body: no jump on the frame it breaks.
     loose.push({ body, mesh: piece.mesh, slot: state.slot, rest: frame.invert().multiply(M), placed: false })
@@ -601,6 +604,7 @@ export function addFences(world, scene, RAPIER) {
         .setCollisionGroups(LOOSE_GROUPS),
       body,
     )
+    markSoft(collider)
     const rest = new THREE.Matrix4().makeScale(SCALE, SCALE, SCALE).setPosition(0, -mid, 0)
     loosePosts.push({ body, collider, half: size.multiplyScalar(0.5), buried: true, mesh: postMesh, slot: stake.slot, rest, placed: false })
   }

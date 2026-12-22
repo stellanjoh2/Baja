@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
 import { pointAtS, terrainHeight, TRACK_HALF } from './track.js'
-import { WORLD_GROUPS } from './vehicle.js'
+import { SCENERY_GROUPS } from './vehicle.js'
 import { ORANGE } from './palette.js'
 
 // Plastic water barrier from road_barrier.glb. 2 m long, 0.6 m wide, 0.81 m tall as modelled.
@@ -22,7 +22,7 @@ export const ROAD_BARRIER_R = Math.hypot(LENGTH / 2, HALF_W)
 // each apex; the chicane's two hairpins and the ocean drive's bends get one each,
 // as does the beach loop's last left-hander. Straights, the bridges, the jump and the spectator
 // hairpin stay clear.
-const RUNS = [
+export const RUNS = [
   { s0: 194, s1: 208, side: 1 },
   { s0: 236, s1: 247, side: -1 },
   { s0: 258, s1: 270, side: 1 },
@@ -120,7 +120,25 @@ function place(dummy, spot) {
   dummy.updateMatrix()
 }
 
-function addColliders(world, RAPIER, spots) {
+// The road-side face of every run, as points a metre apart. Trucks slide along it: barrierGlide.js.
+export function roadBarrierFaces() {
+  return RUNS.map(({ s0, s1, side }) => {
+    const from = s0 - LENGTH / 2
+    const to = s1 + LENGTH / 2
+    const n = Math.ceil(to - from)
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const p = pointAtS(from + ((to - from) * i) / n)
+      const lat = side * (LATERAL - HALF_W)
+      const x = p.x + p.fz * lat
+      const z = p.z - p.fx * lat
+      // tx, tz runs along the wall; nx, nz points out of it, back to the road.
+      return { x, y: terrainHeight(x, z), z, tx: p.fx, tz: p.fz, nx: -side * p.fz, nz: side * p.fx }
+    })
+  })
+}
+
+// The blocks only stop loose things, such as cones. No part of a truck meets them.
+export function addRoadBarrierColliders(world, RAPIER, spots = roadBarrierSpots()) {
   const dummy = new THREE.Object3D()
   const center = new THREE.Vector3()
   for (const spot of spots) {
@@ -129,7 +147,7 @@ function addColliders(world, RAPIER, spots) {
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
     world.createCollider(
       RAPIER.ColliderDesc.cuboid(0.22 * SCALE, HEIGHT / 2, LENGTH / 2 - 0.06)
-        .setCollisionGroups(WORLD_GROUPS)
+        .setCollisionGroups(SCENERY_GROUPS)
         .setTranslation(center.x, center.y, center.z)
         .setRotation({ x: dummy.quaternion.x, y: dummy.quaternion.y, z: dummy.quaternion.z, w: dummy.quaternion.w }),
       body,
@@ -155,7 +173,7 @@ function addInstances(group, src, spots) {
 // Colliders go in now; the mesh follows when the glb arrives.
 export function addRoadBarriers(world, scene, RAPIER) {
   const spots = roadBarrierSpots()
-  addColliders(world, RAPIER, spots)
+  addRoadBarrierColliders(world, RAPIER, spots)
   const group = new THREE.Group()
   group.name = 'RoadBarriers'
   scene.add(group)

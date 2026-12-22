@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from '../src/ai.js'
 import { TRACK_HALF, TRACK_LENGTH, addBridgeCollider, addGroundCollider, gridPose, groundGrid } from '../src/track.js'
+import { createBarrierGlide } from '../src/barrierGlide.js'
 import { createTruckBody, createVehicle } from '../src/vehicle.js'
 
 // Headless race: the three AI drivers plus a stand-in for the player, driven by the
@@ -43,6 +44,9 @@ const racers = specs.map((spec, i) => {
 })
 world.propagateModifiedBodyPositionsToColliders()
 
+const barrierGlide = createBarrierGlide()
+const bodies = racers.map((r) => r.body)
+let scrapes = 0
 const snapshot = (r) => ({ ...r.me, isPlayer: !!r.spec.isPlayer, progress: r.progress.value })
 function touching(a, b) {
   for (let i = 0; i < a.numColliders(); i++) {
@@ -86,6 +90,7 @@ while (t < GO + 300) {
   const raceTime = Math.max(0, t - GO)
   const views = racers.map(snapshot)
   racers.forEach((r, i) => driveRacer(r, DT, views.filter((_, j) => j !== i), phase))
+  barrierGlide.step(bodies, DT, (i) => racers[i].input.throttle > 0.1 && !(racers[i].input.brake > 0.1), (i, touch) => { if (touch.first) scrapes++ })
   world.step()
   racers.forEach((r, i) => {
     const before = Math.floor(r.progress.value / TRACK_LENGTH)
@@ -124,6 +129,7 @@ while (t < GO + 300) {
 
 const order = [...racers].sort((a, b) => (a.finishTime ?? 1e9) - (b.finishTime ?? 1e9) || b.progress.value - a.progress.value)
 let failed = false
+console.log(`barrier scrapes ${scrapes}`)
 for (const r of order) {
   const s = r.stats
   const laps = s.laps.map((x) => x.toFixed(1)).join(' / ')

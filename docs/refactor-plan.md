@@ -76,7 +76,7 @@ dependency order: each may import only from files above it.
 
 - `node scripts/world-hash.mjs save <file>` before a change that shouldn't alter the world, then
   `node scripts/world-hash.mjs check <file>` after. The match is exact. Shaders aren't covered.
-- `node scripts/ai.test.mjs`, `node scripts/vehicle.test.mjs`, `npx vite build`
+- `node scripts/ai.test.mjs`, `node scripts/vehicle.test.mjs`, `node scripts/barrier.test.mjs`, `npx vite build`
 
 ## Left as they were
 

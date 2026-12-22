@@ -253,6 +253,8 @@ const GROUP_SHELL = 0x4
 const GROUP_PROP = 0x8
 export const WORLD_GROUPS = (GROUP_WORLD << 16) | 0xffff
 export const PROP_GROUPS = (GROUP_PROP << 16) | 0xffff
+// Stops loose things (cones) but no part of a truck.
+export const SCENERY_GROUPS = (0x20 << 16) | GROUP_WORLD
 const HULL_GROUPS = (GROUP_HULL << 16) | GROUP_WORLD | GROUP_PROP
 const SHELL_GROUPS = (GROUP_SHELL << 16) | GROUP_SHELL
 const RAY_GROUPS = (GROUP_WORLD << 16) | GROUP_WORLD
@@ -295,7 +297,7 @@ export function createTruckBody(world) {
   return body
 }
 
-// Calls touching(i, j) for each pair of bodies (i < j) whose shells are in contact after the last step.
+// Calls touching(i, j, manifold) for each pair of bodies (i < j) whose shells are in contact after the last step.
 export function forEachShellContact(world, bodies, touching) {
   const index = new Map(bodies.map((body, i) => [body.handle, i]))
   const seen = new Set()
@@ -312,7 +314,7 @@ export function forEachShellContact(world, bodies, touching) {
         world.contactPair(shell, other, (manifold) => {
           if (seen.has(key) || manifold.numContacts() === 0) return
           seen.add(key)
-          touching(i, j)
+          touching(i, j, manifold)
         })
       })
     }

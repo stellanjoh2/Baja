@@ -1,5 +1,6 @@
 // Truck bumps, objects hit and fences broken: the sound and the camera thump for each.
 import { forEachShellContact } from '../vehicle.js'
+import { createBumpSparks } from './bumpSparks.js'
 import { clamp } from '../track/math.js'
 
 export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion }) {
@@ -12,6 +13,7 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
   // Truck-on-truck bumps: velocities from before the step give the closing speed the contact removed.
   const BUMP_REARM = 0.25
   const preStepVel = truckBodies.map(() => ({ x: 0, y: 0, z: 0 }))
+  const bumpSparks = createBumpSparks({ world, truckBodies, preStepVel, scrape: juice.scrape, burst: juice.fenceSparks })
   const lastBump = new Map()
   const lastObjectBump = new Map()
   let touchingPairs = new Set()
@@ -57,11 +59,24 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
     })
     touchingPairs = touchingNow
     detectObjectHits()
+    bumpSparks.step(dt)
   }
 
   function noteFenceBreak(who, speed, x, z) {
     juice.bump(speed * 0.6, x, z, who === 0)
+    bumpSparks.fence(who, speed, x, z)
     if (who === 0) kickCam(clamp(speed / 30, 0.15, 0.8), Math.random() < 0.5 ? -1 : 1)
+  }
+
+  // One step of a truck on the roadside barriers (barrierGlide.js): sparks for as long as it lasts,
+  // and a knock as it gets there.
+  function noteScrape(who, touch, dt) {
+    juice.scrape(dt, touch)
+    if (!touch.first || touch.into < 1.5) return
+    juice.bump(touch.into * 0.6, touch.x, touch.z, who === 0)
+    if (who !== 0) return
+    const right = bodyRight()
+    kickCam(clamp((touch.into - 1.5) / 14, 0, 1.25), Math.sign(touch.nx * right.x + touch.nz * right.z) || 1)
   }
 
   function bodyRight() {
@@ -105,6 +120,7 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
     beforeStep,
     detectBumps,
     noteFenceBreak,
+    noteScrape,
     get clock() {
       return bumpClock
     },

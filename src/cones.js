@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
 import { pointAtS, terrainHeight, TRACK_HALF } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
+import { markSoft } from './softProps.js'
 import { makeStepBlend } from './stepBlend.js'
 
 // Road cone from models/source/RoadCone.obj. The MTL had no texture, so the
@@ -127,6 +128,7 @@ function addBodies(world, RAPIER, spots) {
         .setCollisionGroups(WORLD_GROUPS),
       body,
     )
+    markSoft(collider)
     bodies.push({ body, collider, ignore: null })
   }
   return bodies
