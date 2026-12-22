@@ -183,7 +183,7 @@ Check a change at 1280×720, 1600×900, 3840×2160 and 814×380.
 | **Paused** | Centered card, on Esc | PAUSED, RESUME (main), SETTINGS, RESET CAR, RESTART RACE, MAIN MENU, a line of key hints. |
 | **Settings** | Centered card, 680 px, from the menu, pause or the friend-race lobby. The menu fades out while it is open | SETTINGS, a tab per section, a row per setting (name and hint left, control right), RESET TAB, a hint, BACK. Esc or a click outside goes back. The card is the same height on every tab, so the tabs never move; the body scrolls, title, tabs and buttons stay. While it is open, the keys work its controls and drive nothing. From the lobby, SETTINGS is the floating button at the top right, not a control on the card. It fades out with the lobby card, and stays hidden until the settings card has left. |
 | **Friend race** | Centered card, 460 px. The menu fades out while it is open. Opened by CREATE LOBBY, JOIN LOBBY, or by `?online` or `?race=CODE` in the address | JOIN LOBBY asks to paste the invite link, so a friend who already has the game open can join from the menu. CREATE LOBBY always opens a first screen that asks YOUR NAME (12 letters, filled with the saved name so it can be changed) and lets the host pick 2, 3 or 4 DRIVERS (quiet chips, default 2). JOIN LOBBY and a pasted invite never show the slot picker; a saved name skips the name, so opening the invite link lands in the room. Then a seat per driver with their state (empty seats say WAITING), the invite link and COPY LINK until every seat is filled, a status line, READY (main, off until every seat is filled), LEAVE. A floating SETTINGS button (second look) sits at the top right of the screen, `--edge-x` and `--edge-y` from the edges, outside the card, on every lobby state (name, create, paste, waiting, ready). It pops in with the card, hides when the lobby is closed, fades out with the card when settings opens, and stays hidden until settings has left. On a short phone the lobby card tightens its gaps so LEAVE and its shadow stay inside the card. Esc or LEAVE goes back to the menu. Everyone ready starts the race. |
-| **Finished** | Centered card | FINISH chip, total time, place and best lap, DRIVE AGAIN. The race HUD is hidden while it shows: results or HUD, never both. |
+| **Finished** | Centered card | FINISH chip, total time, place and best lap, DRIVE AGAIN (online BACK TO LOBBY). The race HUD is hidden while it shows: results or HUD, never both. |
 
 ### Phones held sideways
 
@@ -279,7 +279,7 @@ Every screen plays in and out. The motion is in the **Motion** section at the en
 | Pause | Game blurs and dims, card pops up, buttons follow one by one. Leaving is a quick drop. Whomp sounds in and out. |
 | Settings | Card rises over the menu, pause card or lobby card. The menu fades out in 0.25 s. The yellow tab pill slides between tabs, the page slides in from the tab's side, rows follow. Switches fade to yellow under a springy knob; slider values pop. |
 | Countdown | The light gantry drops in; each lamp punches as it lights. |
-| Race HUD | Hidden during the intro flight and the red lights. Each corner slides in from its own edge on GO (and when H shows it). Place, lap and best lap pop when they change; nitro flashes when full again and blinks when low. Callouts slam in big and tilted, then float up and fade. |
+| Race HUD | Hidden during the intro flight and the red lights. Each corner slides in from its own edge on GO (and when H shows it). Place, lap and best lap pop when they change; nitro flashes when full again and blinks when low. Callouts: section 6c. |
 | Driving | The race HUD (`.hud-pane`) hangs like a loose pane in front of the lens: it rests at 95% and comes up to 100% on nitro, slides and tilts out of turns, floats over jumps, drops with the camera on landings and shakes after every jump (the driver's head shake when rammed, sized by the fall), and rattles for half a second when you hit a truck, wall or fence. Springs in `game/hudMotion.js`; Camera shake in the settings scales the landings and hits. The start lights, nametag, touch controls and cards stay still. |
 | Results | Chequered ribbon unrolls, the card drops and slams down with confetti, the time counts up from zero and pops, then the place line and DRIVE AGAIN. |
 
@@ -338,13 +338,17 @@ colour of a warning differs (red). **Rule:** a new message gets no look or move 
 | Message | Priority | When |
 |---|---|---|
 | STUCK IT | 1 | A real jump landed flat |
-| NICE | 1 | A rival goes from 4 m ahead to 4 m behind. Not in the first 3 s, at most every 2.5 s |
+| NICE | 1 | A rival goes from 4 m ahead to 4 m behind. Not in the first 3 s, at most every 2.5 s. Gives 10% nitro |
 | TWO LAPS REMAINING, ONE LAP REMAINING | 2 | Starting lap 2 and lap 3 |
+| NEW BEST LAP | 2 | A lap beats the saved best, after the laps line. Not on the last lap (the results card says it) |
+| NAME FINISHED | 2 | A friend finishes while you still drive |
 | NAME LEFT | 2 | A friend leaves mid-race |
 | WRONG WAY | 3, `setWarning` | Facing and driving back down the road for 1 s, until the truck is turned round. Not in auto-race |
 
 One shows at a time, longer for a longer text. A higher priority cuts in. The rest wait, and are dropped when
 old (2.5 s for priority 1, 5 s for 2). With interface animations off they simply appear and go.
+
+Each plays one short whoosh and hit, WRONG WAY two low buzzes (`uiSound.js`), and nothing while it is hidden.
 
 ---
 

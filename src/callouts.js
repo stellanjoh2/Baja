@@ -3,6 +3,7 @@
 // rest wait their turn, or are dropped once they are old news. Which one to say and when is decided in
 // game/raceCallouts.js, simulate.js and net/friendRace.js.
 import { gsap } from 'gsap'
+import { uiSound } from './uiSound.js'
 
 // Seconds on screen, the way in included: longer for a longer text.
 const showFor = (text) => 0.9 + 0.06 * text.length
@@ -94,6 +95,11 @@ export function createCallouts(parent, calm) {
     const until = priority === 3 ? Infinity : now + showFor(text) * 1000
     current = { ...build(parent, text, priority === 3), priority, until, tl: null }
     drawn.add(current)
+    // No sound for a message the player can't see: callouts or the HUD off, crash and helicopter shots.
+    if (current.root.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true) {
+      if (priority === 3) uiSound.warn()
+      else uiSound.callout()
+    }
     if (!calm()) {
       current.tl = gsap.timeline()
       enter(current.tl, current)

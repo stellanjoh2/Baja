@@ -24,7 +24,12 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   const { endCrash } = crashCam
   const { respawn, resetCar } = sim
   let lastStartLabel = ''
-  const updateCallouts = createRaceCallouts(game.hud)
+  // A pass is worth a sip of nitro, half of what STUCK IT gives (simulate.js).
+  const updateCallouts = createRaceCallouts(game.hud, () => {
+    const tank = game.autoRace ? playerRacer.tank : nitro
+    tank.amount = Math.min(1, tank.amount + 0.1)
+    if (game.autoRace) nitro.amount = tank.amount
+  })
 
   // slot: the player's place on the grid in a race against a friend; left out, the plain race.
   function startRace(asAuto = false, slot = null) {

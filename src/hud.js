@@ -805,6 +805,7 @@ export function createHud(startNames = []) {
       restartBtn.hidden = on
       pauseCard.querySelector('.pause-title').textContent = on ? 'MENU' : 'PAUSED'
       menuBtn.textContent = on ? 'BACK TO LOBBY' : 'MAIN MENU'
+      againBtn.textContent = on ? 'BACK TO LOBBY' : 'DRIVE AGAIN'
     },
     // Once, before the waiting screen is first shown: its buttons.
     onLobby({ join, ready, leave, link, maxName, mic, chat: sendChat, maxChat }) {

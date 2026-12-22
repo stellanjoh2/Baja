@@ -119,6 +119,15 @@ const STATES = {
     racing()
     hud.setWarning('WRONG WAY')
   },
+  'Callout: best lap': () => {
+    racing()
+    hud.callout('ONE LAP REMAINING', 2)
+    hud.callout('NEW BEST LAP', 2)
+  },
+  'Callout: finished': () => {
+    racing()
+    hud.callout('MAXIMILIAN FINISHED', 2)
+  },
   'Callout: left': () => {
     racing()
     hud.callout('MAXIMILIAN LEFT', 2)

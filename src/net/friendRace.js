@@ -506,6 +506,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       d.ready = false
       d.racing = true
       d.finishTime = null
+      d.finishSaid = false
     }
     game.hud.setLobby(null)
     game.hud.transition(() => {
@@ -740,7 +741,13 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
     settle(phase) {
       const held = phase === 'countdown'
       const time = shared(stepTime)
-      for (const d of remotes()) d.remote.settle(time, held)
+      for (const d of remotes()) {
+        d.remote.settle(time, held)
+        // Once per race, and only to someone still driving.
+        if (d.finishSaid || d.remote.finishTime == null) continue
+        d.finishSaid = true
+        if (phase === 'racing') game.hud.callout(`${(d.name || 'FRIEND').toUpperCase()} FINISHED`, 2)
+      }
       if (race.phase === 'finished') finishTime ??= race.raceTime
       sendKnocks()
       // Countdown too: friends' copies need a short history by GO.

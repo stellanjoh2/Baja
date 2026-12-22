@@ -138,6 +138,18 @@ export const uiSound = {
     hiss({ from: 900, to: 200, q: 0.7, dur: 0.18, gain: 0.25, attack: 0.002 })
     tone({ from: 880, to: 1320, at: 0.06, dur: 0.18, gain: 0.08 })
   },
+  // A big message arriving in the race (callouts.js): a short whoosh into a hit.
+  callout() {
+    if (!ready('callout', 0.2)) return
+    hiss({ from: 500, to: 3200, q: 0.9, dur: 0.16, gain: 0.16, attack: 0.1 })
+    tone({ type: 'sine', from: 190, to: 70, at: 0.13, dur: 0.2, gain: 0.34 })
+    tone({ from: 740, to: 1110, at: 0.14, dur: 0.14, gain: 0.12 })
+  },
+  // WRONG WAY: two low buzzes.
+  warn() {
+    if (!ready('warn', 0.5)) return
+    for (const at of [0, 0.22]) tone({ type: 'square', from: 330, to: 262, at, dur: 0.17, gain: 0.13 })
+  },
   // Count-up finished: a small two-note sting.
   ding() {
     if (!ready('ding', 0.2)) return

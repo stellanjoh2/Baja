@@ -7,11 +7,12 @@ function setup() {
   const said = []
   let warning = null
   let clears = 0
+  let passes = 0
   const update = createRaceCallouts({
     callout: (text) => said.push(text),
     setWarning: (text) => { warning = text },
     clearCallouts: () => { clears++; warning = null },
-  })
+  }, () => passes++)
   const rival = (value) => ({ racer: { progress: { value } } })
   const s = {
     race: { phase: 'racing', lap: 1, raceTime: 0 },
@@ -24,7 +25,7 @@ function setup() {
     Object.assign(s, change)
     for (let t = 0; t < seconds; t += 0.1) { s.race.raceTime += 0.1; update(s) }
   }
-  return { s, said, run, update, warning: () => warning, clears: () => clears }
+  return { s, said, run, update, warning: () => warning, clears: () => clears, passes: () => passes }
 }
 const back = { fwd: { x: 0, z: -1 }, tfx: 0, tfz: 1, vAlong: -10, dist: 0 }
 
@@ -40,6 +41,14 @@ const back = { fwd: { x: 0, z: -1 }, tfx: 0, tfz: 1, vAlong: -10, dist: 0 }
   Object.assign(t.s.race, { phase: 'racing', lap: 1, raceTime: 0 }); t.run(1)
   assert.equal(t.said.length, 2)
 }
+{ // Best lap: only when there was a time to beat, and the lap beat it
+  const t = setup()
+  t.s.race.bestLap = null; t.run(1)
+  Object.assign(t.s.race, { lap: 2, bestLap: 60 }); t.run(1)
+  assert.deepEqual(t.said, ['TWO LAPS REMAINING'])
+  Object.assign(t.s.race, { lap: 3, bestLap: 58 }); t.run(1)
+  assert.deepEqual(t.said.slice(1), ['ONE LAP REMAINING', 'NEW BEST LAP'])
+}
 { // Passing
   const t = setup()
   t.run(5)
@@ -52,6 +61,7 @@ const back = { fwd: { x: 0, z: -1 }, tfx: 0, tfz: 1, vAlong: -10, dist: 0 }
   assert.equal(t.said.length, 1, 'still side by side')
   t.run(1, { progress: 0 }); t.run(1, { progress: 30 })
   assert.equal(t.said.length, 2, 'lost and taken back')
+  assert.equal(t.passes(), 2, 'nitro once per NICE')
 }
 { // Off the line, and a friend leaving
   const t = setup()

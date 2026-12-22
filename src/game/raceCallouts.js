@@ -1,4 +1,4 @@
-// Watches the race and decides when to say NICE, how many laps are left, and WRONG WAY.
+// Watches the race and decides when to say NICE, how many laps are left, a new best lap, and WRONG WAY.
 // How the messages look and take turns is in callouts.js. Tested by scripts/callouts.test.mjs.
 
 const LAPS = 3
@@ -19,10 +19,11 @@ const WRONG_DIST = 15
 
 const LEFT = { 1: 'ONE LAP REMAINING', 2: 'TWO LAPS REMAINING' }
 
-// hud: callout, setWarning and clearCallouts from hud.js.
-export function createRaceCallouts(hud) {
+// hud: callout, setWarning and clearCallouts from hud.js. onPass() runs with every NICE.
+export function createRaceCallouts(hud, onPass = () => {}) {
   let live = false
   let lap = 1
+  let best = null
   let nicedAt = -Infinity
   let wrongFrom = null
   let wrong = false
@@ -38,6 +39,7 @@ export function createRaceCallouts(hud) {
   function start(race) {
     live = true
     lap = race.lap
+    best = race.bestLap
     nicedAt = -Infinity
     wrongFrom = null
     wrong = false
@@ -49,6 +51,9 @@ export function createRaceCallouts(hud) {
     lap = race.lap
     const left = LEFT[LAPS + 1 - lap]
     if (left) hud.callout(left, 2)
+    // Only a time that was there to beat. The last lap's is on the results card.
+    if (best != null && race.bestLap < best) hud.callout('NEW BEST LAP', 2)
+    best = race.bestLap
   }
 
   function watchPasses(race, progress, rivals) {
@@ -66,6 +71,7 @@ export function createRaceCallouts(hud) {
     if (!passed || race.raceTime < PASS_FROM || race.raceTime - nicedAt < PASS_REST) return
     nicedAt = race.raceTime
     hud.callout('NICE')
+    onPass()
   }
 
   function watchDirection(race, view, autoRace) {
