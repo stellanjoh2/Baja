@@ -143,7 +143,7 @@ export function createHud(startNames = []) {
   const confetti = add('div', 'confetti', finish)
   const finishCard = add('div', 'finish-card', finish)
   add('div', 'accent', finishCard)
-  add('div', 'finish-kicker', finishCard, 'FINISH')
+  const finishKicker = add('div', 'finish-kicker', finishCard)
   const finishTitle = add('div', 'finish-title', finishCard)
   const finishSub = add('div', 'finish-sub', finishCard)
   const againBtn = add('button', 'btn btn-go', finishCard, 'DRIVE AGAIN')
@@ -1002,7 +1002,8 @@ export function createHud(startNames = []) {
       setSetting('hud', !settings.hud)
     },
     // Called every frame while the race is finished; only the first call plays the results in.
-    setFinished(title, sub) {
+    // headline: how the player did, on the chip.
+    setFinished(title, sub, headline = 'FINISH') {
       const show = title != null
       const was = root.classList.contains('is-finished')
       root.classList.toggle('is-finished', show)
@@ -1014,6 +1015,7 @@ export function createHud(startNames = []) {
         return
       }
       finishSub.textContent = sub ?? ''
+      setText(finishKicker, headline)
       const changed = title !== finishTarget
       finishTarget = title
       if (!was) {
@@ -1104,7 +1106,7 @@ export function createHud(startNames = []) {
     setStatus(text) {
       setText(status, text)
     },
-    // Big messages in the upper middle (callouts.js): callout(text, priority), setWarning(text or null).
+    // Big messages in the upper middle (callouts.js): callout(text, priority, reward), setWarning(text or null).
     callout: callouts.say,
     setWarning: callouts.setWarning,
     clearCallouts: callouts.clear,

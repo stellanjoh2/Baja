@@ -53,3 +53,19 @@ Work by others used in this game.
 - **License:** not checked yet; look it up on the sound's Freesound page before release
 - **File:** `public/sounds/wall-scrape.opus`
 - **Changes:** a 1.9 s stretch cut out, evened in level, made louder and looped
+
+## Soundtrack
+
+- **Title:** Piano Jungle Euphoria
+- **Author:** stellis666, made with Suno on 2026-12-22 (from the file's own tags)
+- **License:** not checked yet; Suno's terms depend on the plan the song was made under, so confirm before release
+- **File:** `public/sounds/soundtrack.opus`
+- **Changes:** made louder, and the ending folded over the start so it loops without a gap
+
+## Nitro reward sound (placeholder)
+
+- **Title:** WarpDrive_02, Freesound no. 270554 (from the file name)
+- **Author:** LittleRobotSoundFactory, on Freesound
+- **License:** not checked yet; look it up on the sound's Freesound page before release
+- **File:** `public/sounds/270554__littlerobotsoundfactory__warpdrive_02.wav`
+- **Changes:** none

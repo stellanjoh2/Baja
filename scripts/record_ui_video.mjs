@@ -204,7 +204,7 @@ await run(async () => {
       lapText = 'LAP 2 / 3'
       best = '1:01.77'
     }
-    if (Math.abs(t - 5) < 0.02) hud.callout('STUCK IT')
+    if (Math.abs(t - 5) < 0.02) hud.callout('STUCK IT', 1, true)
     race(t)
     hud.setMinimap(lap, 150 - t * 10, 90 - t * 6, 0.8 + t * 0.1, rivals)
     await sleep(16)

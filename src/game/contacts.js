@@ -1,14 +1,17 @@
 // Truck bumps, objects hit and fences broken: the sound and the camera thump for each.
 import { forEachShellContact } from '../vehicle.js'
 import { createBumpSparks } from './bumpSparks.js'
+import { isSoft } from '../softProps.js'
 import { clamp } from '../track/math.js'
+import { rumbleHit, rumbleScrape } from './rumble.js'
 
 export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion }) {
   const { body } = car
-  // The chase camera's thump and the HUD's rattle, from the same knock.
+  // The chase camera's thump, the HUD's rattle and the controller's, from the same knock.
   const kickCam = (intensity, side) => {
     chase.kick(intensity, side)
     hudMotion.hit(intensity, side)
+    rumbleHit(intensity)
   }
   // Truck-on-truck bumps: velocities from before the step give the closing speed the contact removed.
   const BUMP_REARM = 0.25
@@ -63,8 +66,10 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
     bumpSparks.step(dt)
   }
 
-  function noteFenceBreak(who, speed, x, z) {
+  // broke: how many planks and posts came loose, each with its own thud.
+  function noteFenceBreak(who, speed, x, z, broke) {
     juice.bump(speed * 0.6, x, z, who === 0)
+    juice.woodBreak(broke, speed, x, z, who === 0)
     bumpSparks.fence(who, speed, x, z)
     if (who === 0) kickCam(clamp(speed / 30, 0.15, 0.8), Math.random() < 0.5 ? -1 : 1)
   }
@@ -73,11 +78,26 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
   // and a knock as it gets there.
   function noteScrape(who, touch, dt) {
     juice.scrape(dt, touch)
+    if (who === 0) rumbleScrape()
     if (!touch.first || touch.into < 1.5) return
     juice.bump(touch.into * 0.6, touch.x, touch.z, who === 0)
     if (who !== 0) return
     const right = bodyRight()
     kickCam(clamp((touch.into - 1.5) / 14, 0, 1.25), Math.sign(touch.nx * right.x + touch.nz * right.z) || 1)
+  }
+
+  // The player's truck thrown back off something solid (crashBounce.js). onWall: a barrier or bridge wall,
+  // where noteScrape has already made the thud and the sparks.
+  function noteCrash(touch, dt, onWall = false) {
+    const { x, z, nx, nz, into } = touch
+    fpsCam.ram(into, -nx, -nz)
+    const soft = !onWall && isSoft(touch.collider)
+    if (!soft) juice.crash(into, x, z, true)
+    if (onWall) return
+    juice.scrape(dt, { ...touch, soft })
+    juice.bump(into * 0.6, x, z, true)
+    const right = bodyRight()
+    kickCam(clamp((into - 1.5) / 8, 0, 1.25), Math.sign(nx * right.x + nz * right.z) || 1)
   }
 
   function bodyRight() {
@@ -122,6 +142,7 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
     detectBumps,
     noteFenceBreak,
     noteScrape,
+    noteCrash,
     get clock() {
       return bumpClock
     },

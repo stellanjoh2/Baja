@@ -28,6 +28,7 @@ function wake() {
 }
 window.addEventListener('pointerdown', wake, { capture: true })
 window.addEventListener('keydown', wake, { capture: true })
+window.addEventListener('padpress', wake)
 
 function level() {
   if (!settings.sound || !settings.uiSounds) return 0

@@ -1,5 +1,6 @@
 import { BRIDGE_END, BRIDGE_S, GORGE_S, JUMP_S, TRACK_HALF, TRACK_LENGTH, isOffLimits, nearestOnTrack, pointAtS, terrainHeight } from './track.js'
-import { AIR, airControl, applyDrag, createNitro, NITRO, placeBody, steerLock, stepNitro } from './vehicle.js'
+import { createPowerslide } from './game/powerslide.js'
+import { AIR, airControl, applyDrag, createNitro, FLOW_ARC, inPowerDrift, NITRO, placeBody, steerLock, stepNitro } from './vehicle.js'
 import { BLUE, GREEN, RED } from './palette.js'
 
 const L = TRACK_LENGTH
@@ -70,6 +71,60 @@ const NITRO_PLAN = {
   room: 4, // ...where the plan is this much faster than the truck, m/s
   bend: 1.3, // let go this many seconds before a bend or crest. Less and trucks fly off the drop at s 612.
   steer: 0.4, // or when it takes this much lock to stay on line
+}
+
+// Powerslides. The drivers take a bend sideways when it is long and open enough for the player's own rules
+// (powerslide.js), and earn the same full tank for it.
+const SLIDE = {
+  curve: 0.012, // the racing line bends at least this much all the way, 1/m
+  turn: 1.05, // and this far in all, rad
+  radius: 11, // and nowhere tighter than this, m
+  early: 4, // tap the handbrake this many meters before the bend
+  tap: 0.22, // for this long, s
+  speed: 10, // and only at this speed or more, m/s
+  lateral: 11.5, // what the slide can hold, m/s²
+  clear: 9, // no truck closer than this many meters behind or alongside...
+  gap: 18, // ...or this many ahead, plus a second of closing speed
+  reach: 0.9, // let go when a truck ahead is this many seconds away: a slide can't brake
+  catch: 0.3, // countersteer this many seconds before the end of the bend...
+  straight: 0.1, // ...until the nose is this close to where it goes, rad...
+  run: 24, // ...or this many meters past it
+  jump: 70, // no slide that ends this close before the jump, m: it needs a straight, fast run-up
+  wide: 1.2, // give up this far outside the usable road, m
+}
+const slideZones = []
+
+function findSlideZones() {
+  const bend = new Float64Array(N)
+  for (let i = 0; i < N; i++) {
+    const at = (k) => {
+      const j = (i + k + N) % N
+      return [cx[j] + tz[j] * line[j], cz[j] - tx[j] * line[j]]
+    }
+    const [ax, az] = at(-3)
+    const [bx, bz] = at(0)
+    const [dx, dz] = at(3)
+    const turn = Math.atan2(dx - bx, dz - bz) - Math.atan2(bx - ax, bz - az)
+    bend[i] = Math.atan2(Math.sin(turn), Math.cos(turn)) / (3 * STEP)
+  }
+  let zone = null
+  for (let i = 0; i < N; i++) {
+    // Plan heading grows to the left; dir is 1 for a right-hander, as in vehicle.js.
+    const dir = Math.abs(bend[i]) < SLIDE.curve ? 0 : -Math.sign(bend[i])
+    if (!zone || zone.dir !== dir) {
+      zone = { dir, from: i * STEP, to: i * STEP, turn: 0, most: 0 }
+      if (dir) slideZones.push(zone)
+    }
+    zone.to = i * STEP
+    zone.turn += Math.abs(bend[i]) * STEP
+    zone.most = Math.max(zone.most, Math.abs(bend[i]))
+  }
+  const fits = slideZones.filter((z) => {
+    const runUp = gapS(z.to, JUMP_S)
+    return z.turn > SLIDE.turn && z.most < 1 / SLIDE.radius && !(runUp > 0 && runUp < SLIDE.jump)
+  })
+  slideZones.length = 0
+  slideZones.push(...fits)
 }
 
 function buildPlan() {
@@ -166,6 +221,7 @@ function buildPlan() {
 }
 
 buildPlan()
+findSlideZones()
 
 function sample(arr, s) {
   const f = wrapS(s) / STEP
@@ -269,9 +325,9 @@ export function advanceProgress(tracker, s) {
 export const RACE_DISTANCE = LAP_COUNT * L
 
 export const DRIVERS = [
-  { name: 'Vega', color: BLUE, pace: 1.36, nitroChance: 1.0, bias: 0.4 },
-  { name: 'Rook', color: GREEN, pace: 1.32, nitroChance: 1.0, bias: -0.5 },
-  { name: 'Moss', color: RED, pace: 1.28, nitroChance: 0.88, bias: 0.0 },
+  { name: 'Vega', color: BLUE, pace: 1.36, nitroChance: 1.0, slideChance: 0.95, bias: 0.4 },
+  { name: 'Rook', color: GREEN, pace: 1.32, nitroChance: 1.0, slideChance: 0.85, bias: -0.5 },
+  { name: 'Moss', color: RED, pace: 1.28, nitroChance: 0.88, slideChance: 0.75, bias: 0.0 },
 ]
 
 export function createRacer(world, body, vehicle, spec, random = Math.random) {
@@ -282,7 +338,7 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
     vehicle,
     world,
     me: {},
-    input: { steer: 0, throttle: 0, brake: 0, handbrake: false, nitro: 0, steady: true },
+    input: { steer: 0, throttle: 0, brake: 0, handbrake: false, nitro: 0, steady: true, drift: false },
     tank: createNitro(0.4 + random() * 0.4),
     nitroOn: false,
     nitroLock: 1.35 + random() * 1.8,
@@ -303,8 +359,21 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
     finishTime: null,
     respawns: 0,
     note: '',
+    // The bend being slid through, the last one thought about, and seconds left of the handbrake tap.
+    slide: null,
+    slideSeen: null,
+    slideTap: 0,
+    slideOut: false,
+    slides: 0,
+    judge: null,
+    lastV: null,
     random,
   }
+  racer.judge = createPowerslide((good) => {
+    if (!good) return
+    racer.slides++
+    racer.tank.amount = 1
+  })
   return racer
 }
 
@@ -318,6 +387,11 @@ export function placeRacer(racer, pose) {
   racer.wrongTime = 0
   racer.avoidW = 0
   racer.nitroOn = false
+  racer.slide = null
+  racer.slideSeen = null
+  racer.input.drift = false
+  racer.judge.reset()
+  racer.lastV = null
   observe(racer.body, racer.vehicle, racer.me)
 }
 
@@ -431,6 +505,51 @@ function planTraffic(racer, others, lineLat) {
   return { w: bestW, lat: bestLat, speedCap, blockedAhead, lo, hi }
 }
 
+// Starts a slide at a bend worth one, keeps it on the racing line, and ends it. True while sliding.
+function stepSlide(racer, dt, others, v) {
+  const me = racer.me
+  const into = (z) => gapS(z.from - SLIDE.early, me.s)
+  if (!racer.slide) {
+    const zone = slideZones.find((z) => into(z) >= 0 && into(z) < 14)
+    if (!zone) racer.slideSeen = null
+    if (!zone || racer.slideSeen === zone) return false
+    if (v < SLIDE.speed || me.grounded < 4 || racer.danger > 0.1 || racer.nitroOn || racer.reverseTime > 0) return false
+    racer.slideSeen = zone
+    const crowded = others.some((o) => {
+      const ds = gapS(me.s, o.s)
+      return ds > -SLIDE.clear && ds < SLIDE.gap + Math.max(me.vAlong - o.vAlong, 0)
+    })
+    if (crowded || racer.random() > (racer.spec.slideChance ?? 0.9)) return false
+    racer.slide = zone
+    racer.slideTap = SLIDE.tap
+    racer.slideOut = false
+  }
+  racer.slideTap -= dt
+  const lost = me.dist > sample(limit, me.s) + 1.5 + SLIDE.wide || me.up.y < 0.85 || v < 5 || (me.grounded === 0 && racer.airTime > 0.2)
+  const closing = others.some((o) => {
+    const gap = gapS(me.s, o.s) - CAR_LENGTH
+    return gap > -CAR_LENGTH && gap < 4 + Math.max(me.vAlong - o.vAlong, 0) * SLIDE.reach && Math.abs(o.lat - me.lat) < PASS_PLAYER
+  })
+  const past = gapS(racer.slide.to, me.s)
+  if (past > -v * SLIDE.catch) racer.slideOut = true
+  const caught = racer.slideOut && (racer.vehicle.slide < SLIDE.straight || past > SLIDE.run)
+  if (lost || closing || caught || (racer.slideTap < -0.2 && racer.vehicle.flow < 0.1)) racer.slide = null
+  return !!racer.slide
+}
+
+// The same rules as the player's, a knock being a sudden loss of speed.
+function judgeSlide(racer, dt) {
+  const me = racer.me
+  const last = racer.lastV
+  const hit = !!last && Math.hypot(me.vx - last.x, me.vz - last.z) > 1.6
+  racer.lastV = { x: me.vx, z: me.vz }
+  const vehicle = racer.vehicle
+  racer.judge.step(dt, {
+    sliding: inPowerDrift(vehicle, Math.hypot(me.vx, me.vz)), dir: vehicle.flowDir, angle: vehicle.slide,
+    vx: me.vx, vz: me.vz, offRoad: me.dist > TRACK_HALF, hit,
+  })
+}
+
 function nearestFree(others, s) {
   for (let back = 0; back < 8; back++) {
     const at = s - back * 9
@@ -479,6 +598,7 @@ export function driveRacer(racer, dt, others, phase) {
     return input
   }
 
+  judgeSlide(racer, dt)
   const v = Math.max(me.speed, 0)
   const spec = racer.spec
   const bias = spec.bias * clamp(1 - Math.abs(sample(line, me.s)) / 4, 0, 1)
@@ -511,6 +631,22 @@ export function driveRacer(racer, dt, others, phase) {
   const lock = steerLock(v)
   let steer = clamp(-wheel / lock, -1, 1)
 
+  const sliding = stepSlide(racer, dt, others, v)
+  input.drift = sliding
+  if (sliding) {
+    // Steer by where the truck goes, not where it points: the sideways pull that brings that onto the
+    // racing line, turned back into the steering that asks vehicle.js for it.
+    const dir = racer.slide.dir
+    const go = Math.hypot(me.vx, me.vz) || 1
+    const swing = (dx * me.vz - dz * me.vx) / (go * reach)
+    const pull = -dir * 2 * swing * go * go / reach
+    const press = pull > FLOW_ARC.neutral
+      ? (pull - FLOW_ARC.neutral) / (FLOW_ARC.into - FLOW_ARC.neutral)
+      : (pull - FLOW_ARC.neutral) / (FLOW_ARC.neutral - FLOW_ARC.counter)
+    const most = racer.slideOut ? -0.5 : 1
+    steer = dir * clamp(racer.slideTap > 0 ? Math.max(press, 0.5) : press, -1, most)
+  }
+
   // Target speed from the plan, read far enough ahead to cover reaction and pedal lag.
   const seg = Math.floor(wrapS(me.s) / 10) % racer.pace.length
   const pace = racer.pace[seg] * spec.pace
@@ -522,11 +658,11 @@ export function driveRacer(racer, dt, others, phase) {
   target = Math.min(target, traffic.speedCap)
   // Can the truck actually bend onto the aim point at this speed? If not, slow until it can.
   const needed = Math.abs(2 * Math.sin(alpha)) / reach
-  if (needed > 1e-3) target = Math.min(target, Math.max(Math.sqrt((TUNE.lateral * 1.28) / needed), 5))
+  if (needed > 1e-3) target = Math.min(target, Math.max(Math.sqrt((sliding ? SLIDE.lateral : TUNE.lateral * 1.28) / needed), 5))
   // Knocked off line or pointed across the track: slow enough to turn back before driving on.
   const headingErr = Math.acos(clamp((me.fwd.x * me.tfx + me.fwd.z * me.tfz) / (Math.hypot(me.fwd.x, me.fwd.z) || 1), -1, 1))
   const wide = me.dist - sample(limit, me.s) - 1.5
-  if (headingErr > 0.55 || wide > 0) {
+  if (!sliding && (headingErr > 0.55 || wide > 0)) {
     target = Math.min(target, 7 + 10 * clamp(1 - (headingErr - 0.55) / 0.8, 0, 1) - clamp(wide, 0, 6))
   }
 
@@ -541,7 +677,7 @@ export function driveRacer(racer, dt, others, phase) {
   const hardLean = Math.abs(lean) > 0.16
   const overload = Math.abs(latAcc) > TUNE.lateral * 1.25
   const spinning = v > 8 && Math.abs(beta) > 0.55
-  const danger = tipping || hardLean || overload || spinning
+  const danger = sliding ? Math.abs(lean) > 0.3 : tipping || hardLean || overload || spinning
   racer.danger = danger ? Math.min(racer.danger + dt * 4, 1) : Math.max(racer.danger - dt * 1.5, 0)
   if (danger) {
     racer.calm = 0
@@ -555,7 +691,7 @@ export function driveRacer(racer, dt, others, phase) {
     steer *= 1 - 0.35 * racer.danger
     target = Math.min(target, v - 2.5 * racer.danger)
   }
-  const rolling = me.grounded > 0 && (tipping || hardLean)
+  const rolling = !sliding && me.grounded > 0 && (tipping || hardLean)
   if (rolling) {
     // Steer toward the low side: the turn swings the weight back over the lifted wheels.
     steer = clamp(steer * 0.3 + clamp(lean * 3.5, -0.8, 0.8), -1, 1)
@@ -576,9 +712,14 @@ export function driveRacer(racer, dt, others, phase) {
   else brake = clamp(-err * 0.26, 0.15, 1)
   // Braking hard with lock on unloads the rear and starts a slide.
   brake = Math.min(brake, 0.3 / Math.max(Math.abs(steer), 0.3))
+  if (sliding) {
+    // Power holds a slide and the brake ends it. Too fast is a lift, never a stab.
+    brake = 0
+    throttle = err > -1 ? 1 : err > -4 ? 0.6 : 0.35
+  }
   // The pedal at a crawl is reverse. To wait, hold the handbrake so a hill cannot roll the truck back.
   if (v < 2.5) brake = 0
-  input.handbrake = target < 1 && me.vAlong < 2.5 && racer.reverseTime <= 0
+  input.handbrake = (sliding && racer.slideTap > 0) || (target < 1 && me.vAlong < 2.5 && racer.reverseTime <= 0)
   if (rolling) {
     // Locking the brakes on two wheels pivots the truck over them. Roll out gently instead.
     brake = 0
@@ -599,7 +740,7 @@ export function driveRacer(racer, dt, others, phase) {
   // must a small steering correction: once lit it runs until the tank is dry or a bend is coming.
   racer.nitroLock -= dt
   const spare = (span) => Math.min(minAhead(vmax, me.s, span) * pace, minAhead(crestCap, me.s, span)) - v
-  const clear = traffic.blockedAhead > 20
+  const clear = traffic.blockedAhead > 20 && !sliding
   if (racer.nitroOn) {
     const bend = spare(Math.max(12, v * NITRO_PLAN.bend)) < 1 || Math.abs(steer) > NITRO_PLAN.steer
     if (bend || traffic.blockedAhead < 10 || racer.danger > 0.2 || racer.airTime > 0.25 || racer.tank.amount <= 0) racer.nitroOn = false

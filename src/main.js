@@ -13,6 +13,7 @@ import { PLAYER_SLOT } from './rivals.js'
 import { gridPose, START_POINTS } from './track.js'
 import { settings } from './settings.js'
 import { createTuner } from './tuner.js'
+import { connectReward } from './game/nitroReward.js'
 import { actions, keys, readInput } from './game/input.js'
 import { game, PLAY_CAMS, REPLAY_CAMS, setPaused } from './game/state.js'
 import { clamp } from './track/math.js'
@@ -71,6 +72,7 @@ async function main() {
   applyLook(tuner.settings)
   const grade = createLook(renderer, scene, camera, tuner.settings)
   sky.made.grade = grade
+  connectReward({ portal: grade.portal, juice })
   // Dev only: lets profiling tools read renderer.info and walk the scene. Stripped from builds.
   if (import.meta.env.DEV) globalThis.__baja = { renderer, scene, camera, world, grade, skyAt, race: () => race }
   const props = await buildProps({ world, scene, camera, sky, juice, refreshLook: () => applyLook(tuner.settings) })
@@ -260,6 +262,7 @@ async function main() {
     props.lensFlare.update(dt)
     // Radial blur and the cool tint are the driving lens. Broadcast cuts, freecam, and the start shots stay clean.
     const playerCam = !game.placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2 && !crashView
+    grade.portal.update(game.paused ? 0 : dt, playerCam && !game.paused)
     grade.setNitro(game.paused || !playerCam || !settings.nitroBlur ? 0 : car.nitroVisual)
     // Field of view in the settings: added to the driving cameras for this render only, as each sets its own every frame.
     const fovAdd = playerCam && playView ? settings.fov : 0

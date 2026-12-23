@@ -1,25 +1,30 @@
 // One physics step of the race, and putting the truck back on the road when it needs it.
 import * as THREE from 'three/webgpu'
 import { advanceProgress, driveRacer, freePose, observe } from '../ai.js'
-import { crossedGate, onGate, tick } from '../race.js'
-import { GATES, gridPose, isOffLimits, nearestOnTrack, pointAtS, pointAtT, TRACK_LENGTH } from '../track.js'
+import { crossedGate, nextGateOnRoad, onGate, tick } from '../race.js'
+import { GATES, gridPose, isOffLimits, nearestOnTrack, pointAtS, pointAtT, TRACK_HALF, TRACK_LENGTH } from '../track.js'
 import { createBarrierGlide } from '../barrierGlide.js'
-import { AIR, airControl, applyDrag, placeBody, stepNitro } from '../vehicle.js'
+import { createCrashBounce } from '../crashBounce.js'
+import { AIR, airControl, applyDrag, createDriftNitro, inPowerDrift, placeBody, stepDriftNitro, stepNitro } from '../vehicle.js'
 import { clamp } from '../track/math.js'
 import { readInput } from './input.js'
+import { REWARD, rewardNitro } from './nitroReward.js'
+import { createPowerslide } from './powerslide.js'
 import { game } from './state.js'
 
 // The truck is stuck after this long on the pedals without getting this many meters away.
 const STUCK_SECONDS = 4
 const STUCK_RADIUS = 3
 
-// How far the nearest road point may jump in one step and still count as this stretch.
-// Bigger jumps are the lap folding back on itself, or a cut across the infield.
-const ROAD_S_STEP = 20
 // A missed checkpoint only pulls the truck back if it has just slipped past.
 const GATE_PULLBACK = 40
 // Still beside this stretch, including the shoulder and a wide hairpin.
 const STRETCH_DIST = 16
+
+// A powerslide may run this far past the edge of the road (m), and a sideways jolt of this many m/s in one
+// step is a hit.
+const SLIDE_EDGE = 1
+const SLIDE_HIT = 1.5
 
 function wrapS(s) {
   return ((s % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH
@@ -29,13 +34,6 @@ function gapS(from, to) {
   let d = wrapS(to - from)
   if (d > TRACK_LENGTH / 2) d -= TRACK_LENGTH
   return d
-}
-
-function crossedS(prev, now, mark) {
-  const span = wrapS(now - prev)
-  if (span < 1e-4 || span > ROAD_S_STEP) return false
-  const toMark = wrapS(mark - prev)
-  return toMark > 0 && toMark <= span
 }
 
 // Distance to this stretch of road, ignoring a hairpin's other leg.
@@ -76,8 +74,17 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   const playerProgress = car.progress
   const { fences, crowd, cones } = props
   const { landCam, kick: kickCam } = chase
-  const { detectBumps, noteFenceBreak, noteScrape } = contacts
+  const { detectBumps, noteFenceBreak, noteScrape, noteCrash } = contacts
   const barrierGlide = createBarrierGlide()
+  const crashBounce = createCrashBounce(world, body)
+  const driftNitro = createDriftNitro()
+  // A fence broken or a knock on a barrier in this step: a crash to the powerslide, even without a jolt.
+  let knocked = false
+  const powerslide = createPowerslide((good) => {
+    if (!good) return
+    rewardNitro(car, REWARD.powerslide)
+    game.hud.callout('POWERSLIDE!', 1, true)
+  }, () => game.hud.callout('POWERSLIDE FAILED'))
   let resetHeld = false
   let upsideTime = 0
   let stuckTime = 0
@@ -92,6 +99,8 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   // Last in-bounds spot, so shoulder progress can follow the truck's own motion.
   let roadPrev = null
   let lastIn = null
+  // The nearest spot on the lap one step ago, for the checkpoints. Null after a respawn.
+  let gateFromS = null
 
   // Back on the road in the stretch the truck last had, a few meters behind.
   function resetCar(reason) {
@@ -117,8 +126,11 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
 
   function respawn(reason, pose) {
     placeBody(body, vehicle, pose)
+    powerslide.reset()
+    crashBounce.reset()
     car.roadS = nearestOnTrack(pose.x, pose.z).s
     roadPrev = null
+    gateFromS = null
     lastIn = { x: pose.x, z: pose.z }
     car.hasLanded = false
     car.grounded = 0
@@ -164,6 +176,13 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
         input.handbrake = true
         input.nitro = false
       }
+      // Thrown back off something: no push until the tires grip again, or it would drive straight back into it.
+      crashBounce.tick(dt)
+      input.loose = crashBounce.loose
+      if (input.loose > 0) {
+        input.throttle *= 1 - input.loose
+        if (input.loose > 0.3) input.nitro = false
+      }
       input.nitro = stepNitro(nitro, input.nitro && input.throttle > 0.1, dt)
     }
 
@@ -171,7 +190,6 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     const aiPhase = race.phase === 'finished' ? 'racing' : race.phase
     observe(body, vehicle, playerView)
     playerView.progress = advanceProgress(playerProgress, playerView.s)
-    const prevRoadS = car.roadS
     // Keep the last stretch while the truck is still in play, including the shoulder.
     // Asphalt-only tracking froze as soon as a truck ran wide, so a later fall
     // came back wherever it had last been on the racing surface.
@@ -213,6 +231,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       nitro.active = input.nitro > 0
     } else {
       vehicle.step(dt, input)
+      stepDriftNitro(driftNitro, nitro, vehicle, Math.hypot(velocity.x, velocity.z), dt)
     }
     car.steerAngle = vehicle.steerAngle
     car.grounded = vehicle.grounded
@@ -237,16 +256,14 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       const rollSign = Math.abs(landCam.roll) + Math.abs(landCam.rollV) > 0.002
         ? Math.sign(landCam.rollV || landCam.roll)
         : (Math.random() < 0.5 ? -1 : 1)
-      // A real jump held flat is a stick: a sip of nitro, and the camera only settles.
+      // A real jump held flat is a stick: half a tank of nitro, and the camera only settles.
       // Crooked, or still rotating, keeps the full slam.
       const ang = body.angvel()
       const stuck = fellFor > 0.4 && landingLevel(model.quaternion, ang)
       kickCam(intensity, rollSign, stuck ? 0.42 : 1.25)
       if (stuck) {
-        const tank = game.autoRace ? playerRacer.tank : nitro
-        tank.amount = Math.min(1, tank.amount + 0.2)
-        if (game.autoRace) nitro.amount = tank.amount
-        game.hud.callout('STUCK IT')
+        rewardNitro(car, REWARD.stuckIt)
+        game.hud.callout('STUCK IT', 1, true)
       }
     }
     if (car.hasLanded && car.airTime > JUMP_AIR) axleInAir.fill(true)
@@ -261,6 +278,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     }
     if (car.grounded > 0) car.hasLanded = true
 
+    knocked = false
     // Ahead of beforeStep: what the barriers take is not a knock from something else.
     barrierGlide.step(
       truckBodies,
@@ -269,12 +287,36 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
         const pedals = who === 0 ? input : rivals.list[who - 1].racer.input
         return pedals.throttle > 0.1 && !(pedals.brake > 0.1) && !pedals.handbrake
       },
-      (who, touch) => noteScrape(who, touch, dt),
+      (who, touch) => {
+        if (who === 0 && touch.first && touch.into >= SLIDE_HIT) knocked = true
+        noteScrape(who, touch, dt)
+        if (who === 0 && !game.autoRace && crashBounce.wall(vehicle, touch, velocity)) noteCrash(touch, dt, true)
+      },
     )
     contacts.beforeStep()
-    fences.hit(truckBodies, dt, noteFenceBreak)
+    fences.hit(truckBodies, dt, (who, ...at) => {
+      if (who === 0) knocked = true
+      noteFenceBreak(who, ...at)
+    })
+    // After the fences, so one that breaks is out of the way.
+    if (!game.autoRace) {
+      const crash = crashBounce.step(vehicle, dt)
+      if (crash) noteCrash(crash, dt)
+    }
     world.step()
     detectBumps(dt)
+    if (!game.autoRace && (race.phase === 'racing' || race.phase === 'menu')) {
+      const v = body.linvel()
+      powerslide.step(dt, {
+        sliding: inPowerDrift(vehicle, Math.hypot(v.x, v.z)),
+        dir: vehicle.flowDir,
+        angle: vehicle.slide,
+        vx: v.x,
+        vz: v.z,
+        offRoad: playerView.dist > TRACK_HALF + SLIDE_EDGE,
+        hit: knocked || Math.hypot(v.x - velocity.x, v.z - velocity.z) > SLIDE_HIT,
+      })
+    } else powerslide.reset()
     crowd.hit(truckBodies).forEach((n, who) => { if (n > 0) crashCam.noteCrowdHit(n, who, contacts.clock) })
     cones.hit(truckBodies)
     if (!game.online) {
@@ -301,11 +343,18 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
         if (race.phase === 'menu') race.lastGate = i
         else finishGate(race, car, rivals, juice, onGate(race, i))
       }
-      // The painted line is only as wide as the asphalt. A truck that stays in
-      // bounds but runs wide still has to clear the checkpoint, or a later fall
-      // used to send it back there from anywhere in the next half lap.
-      if (race.phase === 'racing' && crossedS(prevRoadS, car.roadS, pointAtT(GATES[race.nextGate].t).s)) {
-        finishGate(race, car, rivals, juice, onGate(race, race.nextGate))
+      // A truck that stays in bounds but runs wide clears the checkpoint too. Missing one would lose the
+      // race without a word: the rest only count in order, the finish line included.
+      if (race.phase === 'racing' && !isOffLimits(pos.x, pos.y, pos.z)) {
+        const s = nearestOnTrack(pos.x, pos.z).s
+        const gate = gateFromS == null ? null : nextGateOnRoad(race, gateFromS, s)
+        gateFromS = s
+        if (gate === 'passed') finishGate(race, car, rivals, juice, onGate(race, race.nextGate))
+        else if (gate === 'cut') {
+          const before = wrapS(pointAtT(GATES[race.nextGate].t).s - 6)
+          respawn('Missed a checkpoint', freePose(rivals.list.map((r) => r.racer.me), before))
+          return input
+        }
       }
     }
 

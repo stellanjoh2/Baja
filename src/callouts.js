@@ -1,4 +1,4 @@
-// The big messages in the upper middle of a race: STUCK IT, NICE, laps remaining, WRONG WAY, who left.
+// The big messages in the upper middle of a race: STUCK IT, OVERTAKE, laps remaining, WRONG WAY, who left.
 // One look and one move in and out for all of them, done with GSAP (hud.css, .co). One shows at a time; the
 // rest wait their turn, or are dropped once they are old news. Which one to say and when is decided in
 // game/raceCallouts.js, simulate.js and net/friendRace.js.
@@ -11,12 +11,16 @@ const showFor = (text) => 0.9 + 0.06 * text.length
 const WAIT = { 1: 2.5, 2: 5, 3: Infinity }
 // Seconds the leaving message has to itself before the next one starts in.
 const HANDOVER = 0.18
+// A nitro reward's letters wait for the black hole to open and come up as its wave blows out (nitroPortal.js).
+const REWARD_DELAY = 0.13
+// A message of priority 2 that a reward pushed off sooner than this comes back after it.
+const READ = 0.9
 
 // Each letter is drawn three times, in layers that move as one: all outlines at the back, so no letter's
 // outline covers its neighbour, then the colour, then a white copy for the glint.
-function build(parent, text, warning) {
+function build(parent, text, kind) {
   const root = document.createElement('div')
-  root.className = warning ? 'co is-warning' : 'co'
+  root.className = kind ? `co ${kind}` : 'co'
   // Beyond Latin a name stays whole: some scripts join their letters.
   const parts = /[^\u0000-\u024f]/.test(text) ? [text] : [...text]
   const [ink, fill, shine] = ['co-ink', 'co-fill', 'co-shine'].map((className) => {
@@ -85,15 +89,22 @@ export function createCallouts(parent, calm) {
     const now = performance.now()
     waiting = waiting.filter((w) => now - w.at <= WAIT[w.priority] * 1000)
     // Highest priority first; the order they came in otherwise (sort is stable).
-    waiting.sort((a, b) => b.priority - a.priority)
+    waiting.sort((a, b) => b.reward - a.reward || b.priority - a.priority)
     if (!waiting.length) return
     if (current) {
-      if (waiting[0].priority <= current.priority) return arm()
+      // A reward cuts in on anything but a warning, or it would miss its wave.
+      const cuts = waiting[0].reward ? current.priority < 3 : waiting[0].priority > current.priority
+      if (!cuts) return arm()
+      if (current.priority === 2 && now - current.from < READ * 1000) {
+        waiting.push({ text: current.text, priority: 2, reward: false, at: now })
+      }
       leave(current, 2)
     }
-    const { text, priority } = waiting.shift()
-    const until = priority === 3 ? Infinity : now + showFor(text) * 1000
-    current = { ...build(parent, text, priority === 3), priority, until, tl: null }
+    const { text, priority, reward } = waiting.shift()
+    const delay = reward && !calm() ? REWARD_DELAY : 0
+    const until = priority === 3 ? Infinity : now + (delay + showFor(text)) * 1000
+    const kind = priority === 3 ? 'is-warning' : reward ? 'is-nitro' : ''
+    current = { ...build(parent, text, kind), text, priority, from: now, until, tl: null }
     drawn.add(current)
     // No sound for a message the player can't see: callouts or the HUD off, crash and helicopter shots.
     if (current.root.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true) {
@@ -101,7 +112,7 @@ export function createCallouts(parent, calm) {
       else uiSound.callout()
     }
     if (!calm()) {
-      current.tl = gsap.timeline()
+      current.tl = gsap.timeline({ delay })
       enter(current.tl, current)
     }
     arm()
@@ -118,9 +129,10 @@ export function createCallouts(parent, calm) {
   }
 
   // priority: 2 cuts in on 1, and waits longer for its turn. 3 is for setWarning.
-  function say(text, priority = 1) {
+  // reward: it paid nitro. Cyan, and shown at once, together with the burst on the screen.
+  function say(text, priority = 1, reward = false) {
     if (waiting.some((w) => w.text === text)) return
-    waiting.push({ text, priority, at: performance.now() })
+    waiting.push({ text, priority, reward, at: performance.now() })
     next()
   }
 

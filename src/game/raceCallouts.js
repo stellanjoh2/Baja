@@ -1,4 +1,5 @@
-// Watches the race and decides when to say NICE, how many laps are left, a new best lap, and WRONG WAY.
+// Watches the race and decides when to say OVERTAKE, how many laps are left, a new best lap, which AI rival has
+// finished, and WRONG WAY.
 // How the messages look and take turns is in callouts.js. Tested by scripts/callouts.test.mjs.
 
 const LAPS = 3
@@ -7,7 +8,7 @@ const LAPS = 3
 const PASS_GAP = 4
 // The scramble off the line, under the start lights, says nothing (seconds).
 const PASS_FROM = 3
-// Two trucks taken in one move are one NICE (seconds).
+// Two trucks taken in one move are one OVERTAKE (seconds).
 const PASS_REST = 2.5
 // Facing back down the road (cosine to the road's direction) and rolling that way (m/s) for this long.
 // Turning past square to the road takes the warning away. Further off the road than WRONG_DIST (meters),
@@ -19,7 +20,7 @@ const WRONG_DIST = 15
 
 const LEFT = { 1: 'ONE LAP REMAINING', 2: 'TWO LAPS REMAINING' }
 
-// hud: callout, setWarning and clearCallouts from hud.js. onPass() runs with every NICE.
+// hud: callout, setWarning and clearCallouts from hud.js. onPass() runs with every OVERTAKE.
 export function createRaceCallouts(hud, onPass = () => {}) {
   let live = false
   let lap = 1
@@ -29,6 +30,8 @@ export function createRaceCallouts(hud, onPass = () => {}) {
   let wrong = false
   // Rival -> true while they are ahead of the player.
   let ahead = new Map()
+  // AI rivals whose finish has been said.
+  const finished = new Set()
 
   function stop() {
     if (!live) return
@@ -44,6 +47,7 @@ export function createRaceCallouts(hud, onPass = () => {}) {
     wrongFrom = null
     wrong = false
     ahead = new Map()
+    finished.clear()
   }
 
   function watchLaps(race) {
@@ -70,8 +74,17 @@ export function createRaceCallouts(hud, onPass = () => {}) {
     ahead = now
     if (!passed || race.raceTime < PASS_FROM || race.raceTime - nicedAt < PASS_REST) return
     nicedAt = race.raceTime
-    hud.callout('NICE')
+    hud.callout('OVERTAKE', 1, true)
     onPass()
+  }
+
+  // Friends say theirs in net/friendRace.js, from the time they send.
+  function watchFinishes(rivals) {
+    for (const r of rivals) {
+      if (r.remote || !r.racer.finished || finished.has(r)) continue
+      finished.add(r)
+      hud.callout(`${r.spec.name.toUpperCase()} FINISHED`, 2)
+    }
   }
 
   function watchDirection(race, view, autoRace) {
@@ -95,6 +108,7 @@ export function createRaceCallouts(hud, onPass = () => {}) {
     if (!live) start(race)
     watchLaps(race)
     watchPasses(race, progress, rivals)
+    watchFinishes(rivals)
     watchDirection(race, view, autoRace)
   }
 }

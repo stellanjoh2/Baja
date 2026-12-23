@@ -395,6 +395,8 @@ export function addFences(world, scene, RAPIER) {
   const knocks = { sections: [], posts: [] }
   const pending = []
   let echoing = false
+  // Boards knocked loose by the truck hit() is on.
+  let planks = 0
   let postMesh = null
   // The post's box in metres, foot below ground (y < 0) to top.
   const postBox = new THREE.Box3()
@@ -504,6 +506,7 @@ export function addFences(world, scene, RAPIER) {
     meshes[kind].setMatrixAt(state.slot, HIDDEN)
     meshes[kind].instanceMatrix.needsUpdate = true
     for (const piece of pieces[kind]) throwPlank(state, piece, v, at)
+    planks += pieces[kind].length
   }
 
   // A rail has been torn off this post: it rocks the way the truck went.
@@ -609,7 +612,7 @@ export function addFences(world, scene, RAPIER) {
     loosePosts.push({ body, collider, half: size.multiplyScalar(0.5), buried: true, mesh: postMesh, slot: stake.slot, rest, placed: false })
   }
 
-  // onBreak(who, speed, x, z) fires once per truck per step that broke something.
+  // onBreak(who, speed, x, z, { planks, posts }) fires once per truck per step that broke something.
   function hit(trucks, dt, onBreak) {
     if (!ready) return
     rockPosts(dt)
@@ -621,6 +624,7 @@ export function addFences(world, scene, RAPIER) {
       let turned = false
       let count = 0
       let pulled = 0
+      planks = 0
       const aim = () => {
         if (turned) return
         const r = truck.rotation()
@@ -655,7 +659,7 @@ export function addFences(world, scene, RAPIER) {
       if (count + pulled === 0) return
       const keep = (1 - RAM_LOSS) ** count * (1 - POST_LOSS) ** pulled
       truck.setLinvel({ x: v.x * keep, y: v.y, z: v.z * keep }, true)
-      onBreak?.(who, speed, t.x, t.z)
+      onBreak?.(who, speed, t.x, t.z, { planks, posts: pulled })
     })
   }
 

@@ -7,6 +7,7 @@ import { createGravelSpray } from './gravelSpray.js'
 import { createSparks } from './sparks.js'
 import { createSplinters } from './splinters.js'
 import { createTireVoice, sliding } from './tireSound.js'
+import { createWoodThuds } from './woodSound.js'
 import { assetUrl } from './assetUrl.js'
 import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from './puffs.js'
 
@@ -34,6 +35,9 @@ const LENS_CLEAR = 0.25
 const WIND = { x: 0.7, z: 0.35 }
 const WIND_URL = '/sounds/desert-wind.opus'
 const NITRO_URL = '/sounds/nitro.opus'
+// With the burst for a nitro reward (nitroPortal.js). A placeholder: it hits at once and dies away over 2 s, as the burst does.
+const REWARD_URL = '/sounds/270554__littlerobotsoundfactory__warpdrive_02.wav'
+const REWARD_LEVEL = 1.5
 const START_URL = '/sounds/v8-engine-start.opus'
 const MUSIC_URL = '/sounds/soundtrack.opus'
 // Trimmed so the hit is at the very start of the file.
@@ -98,7 +102,7 @@ const START_LEVEL = 0.55
 const START_HOLD = 10
 const START_FADE = 3
 // Loud parts of the song land level with one car on the gas.
-// The file itself has its quiet verses lifted, so they hold up against the engines too.
+// The file is mastered to about -10 LUFS for this level, and cut to 64 bars so it loops on the beat.
 const MUSIC_LEVEL = 0.42 * 10 ** (15.5 / 20)
 // Per axle. Front and rear each play their own hit, the rear a little deeper.
 // It has to come out over the truck's own engine, which peaks far above the other sounds.
@@ -240,6 +244,7 @@ export function createJuice(scene) {
   const scrapeSample = { raw: null, buffer: null, decoding: null }
   const scrapeVoice = { source: null, gain: null, level: 0, pace: 0, hold: 0 }
   const revSamples = REV_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
+  const rewardSample = { raw: null, buffer: null, decoding: null }
   const popSample = { raw: null, buffer: null, decoding: null }
   const playerEngine = { source: null, gain: null, pan: null, rev: null, cursor: 0, detune: 1, phase: 0.2 }
   const rivalEngines = []
@@ -284,6 +289,12 @@ export function createJuice(scene) {
   function loadBeds() {
     if (bedsRequested) return
     bedsRequested = true
+    fetch(assetUrl(REWARD_URL))
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((data) => {
+        rewardSample.raw = data
+      })
+      .catch(() => {})
     fetch(assetUrl(WIND_URL))
       .then((res) => res.arrayBuffer())
       .then((data) => {
@@ -680,9 +691,9 @@ export function createJuice(scene) {
 
     const tires = createTireVoice(context)
     tires.out.connect(buses.sfx)
+    const wood = createWoodThuds(context, buses.sfx)
 
-
-    return { master, noise, slideFilter, slideGain, buses, crank, tires }
+    return { master, noise, slideFilter, slideGain, buses, crank, tires, wood }
   }
 
   async function startWind() {
@@ -796,6 +807,14 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  // The player earned nitro. strength: 0 to 1, as strong as the burst on the screen.
+  function reward(strength = 1) {
+    if (!nodes || muted || !ctx || !rewardSample.buffer) return
+    try {
+      playSample(rewardSample.buffer, REWARD_LEVEL * strength * playerHear, rand(0.97, 1.03))
+    } catch (err) {}
+  }
+
   // strength: closing speed in m/s. Position is only used when the player is not involved.
   function bump(strength, x, z, involvesPlayer) {
     if (!nodes || muted || !ctx || strength < 1) return
@@ -848,6 +867,21 @@ export function createJuice(scene) {
         const index = bursts.indexOf(gain)
         if (index >= 0) bursts.splice(index, 1)
       }
+    } catch (err) {}
+  }
+
+  // A truck through a wooden fence: a thud for every plank and post (woodSound.js), on top of bump().
+  function woodBreak(broke, speed, x, z, involvesPlayer) {
+    if (!nodes || muted || !ctx) return
+    try {
+      const dx = x - listener.x
+      const dz = z - listener.z
+      const d = Math.hypot(dx, dz)
+      const fade = clamp((BUMP_HEAR - d) / (BUMP_HEAR - BUMP_NEAR), 0, 1)
+      const hear = involvesPlayer ? playerHear : fade * fade
+      if (hear < 0.01) return
+      const pan = involvesPlayer || d < 1 ? 0 : ((dx * listener.fz - dz * listener.fx) / d) * 0.6
+      nodes.wood.hit(broke, speed, hear, pan, involvesPlayer)
     } catch (err) {}
   }
 
@@ -1233,6 +1267,7 @@ export function createJuice(scene) {
       decodeSample(engineSample)
       decodeSample(gravelSample)
       decodeSample(popSample)
+      decodeSample(rewardSample)
       revSamples.forEach(decodeSample)
     } catch (err) {
       try { if (ctx) ctx.close() } catch (closeErr) {}
@@ -1613,6 +1648,7 @@ export function createJuice(scene) {
       if (!musicBuffer && musicRaw) decodeMusic()
       decodeSample(landSample)
       decodeSample(popSample)
+      decodeSample(rewardSample)
       bumpSamples.forEach(decodeSample)
       listener.x = sample.position?.x ?? listener.x
       listener.z = sample.position?.z ?? listener.z
@@ -1689,8 +1725,10 @@ export function createJuice(scene) {
     beep,
     bump,
     crash,
+    woodBreak,
     scrape,
     landing,
+    reward,
     crackle,
     engineStart,
     startLine,

@@ -41,6 +41,7 @@ export const actions = {
 }
 
 window.addEventListener('keydown', (event) => {
+  padLast = false
   // The settings screen takes the keys while it is open: Esc goes back, the rest work its controls
   // (arrows move a slider) and none of them drive or start a race.
   if (game.hud?.settingsOpen()) {
@@ -133,11 +134,22 @@ document.addEventListener('pointerlockchange', () => {
 window.addEventListener('keyup', (event) => keys.delete(event.code))
 
 // ---------- Gamepad outside the driving ----------
-// Start pauses and resumes, View changes camera. On a menu, card or the settings, the d-pad or left stick moves
+// Start pauses and resumes, View changes camera, A skips the intro flight. On a menu, card or the settings, the d-pad or left stick moves
 // between buttons, A presses, B goes back, and the bumpers change settings tabs. Driving itself is in readInput.
 const PAD = { a: 0, b: 1, lb: 4, rb: 5, view: 8, start: 9, up: 12, down: 13, left: 14, right: 15 }
 const held = new Set()
 let repeatAt = 0
+// The gamepad, and whether it was touched after the keyboard. Vibration goes only to one being played on.
+let connected = null
+let padLast = false
+let padDown = false
+export function padInUse() {
+  return padLast ? connected : null
+}
+function padTouched(pad) {
+  return pad.buttons.some((b) => b.pressed || b.value > 0.1)
+    || Math.abs(pad.axes[0] ?? 0) > 0.3 || Math.abs(pad.axes[1] ?? 0) > 0.3
+}
 let lastDir = ''
 
 // The layer on top, if one is up: its root element.
@@ -189,6 +201,13 @@ function pollPad(now) {
   requestAnimationFrame(pollPad)
   let pad = null
   for (const candidate of navigator.getGamepads?.() ?? []) if (candidate) pad = candidate
+  connected = pad
+  if (pad && !padLast) padLast = padTouched(pad)
+  // A pad sends no events of its own. Everything that waits for the first key or click listens for this too,
+  // sound above all, and it comes before the press does anything.
+  const down = !!pad?.buttons.some((b) => b.pressed)
+  if (down && !padDown) window.dispatchEvent(new Event('padpress'))
+  padDown = down
   if (!pad || !game.hud) return
   const pressed = (i) => !!pad.buttons[i]?.pressed
   const tapped = (i) => {
@@ -226,6 +245,8 @@ function pollPad(now) {
   }
   if (!layer) {
     if (view) cycleCamera()
+    // As W does. The press that starts the race is spent on the menu, so it takes a new one.
+    if (a) actions.skipRaceIntro?.()
     return
   }
   if (step === 'up') moveFocus(layer, -1)

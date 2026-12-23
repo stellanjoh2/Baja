@@ -1,6 +1,7 @@
 // Puts the ground, the bridges, the arch and the first-turn rocks into the scene and the physics world.
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from '../loaders.js'
+import { markGlide } from '../softProps.js'
 import { PROP_GROUPS, WORLD_GROUPS } from '../vehicle.js'
 import { placeYaw } from './math.js'
 import { pointAtS, pointAtT } from './centerline.js'
@@ -119,9 +120,9 @@ function addDeckCollider(world, RAPIER, bridge) {
     fixedBox(world, RAPIER, probe, [BRIDGE_INNER, 0.4, step / 2 + 0.1])
     for (const side of [-1, 1]) {
       placeYaw(probe, p.x, p.z, p.yaw, deckTop + 0.5, side * (BRIDGE_INNER + 0.25))
-      fixedBox(world, RAPIER, probe, [0.25, 0.55, step / 2 + 0.1])
+      markGlide(fixedBox(world, RAPIER, probe, [0.25, 0.55, step / 2 + 0.1]))
       placeYaw(probe, p.x, p.z, p.yaw, deckTop + BUMPER_HALF_H - 0.2, side * bumperAt)
-      fixedBox(world, RAPIER, probe, [BUMPER_HALF_T, BUMPER_HALF_H, step / 2 + 0.15], PROP_GROUPS, true)
+      markGlide(fixedBox(world, RAPIER, probe, [BUMPER_HALF_T, BUMPER_HALF_H, step / 2 + 0.15], PROP_GROUPS, true))
     }
   }
   const at = (along, lateral) => {
@@ -137,7 +138,7 @@ function addDeckCollider(world, RAPIER, bridge) {
       const len = Math.hypot(dx, dz)
       probe.position.set((a.x + b.x) / 2, deckTop, (a.z + b.z) / 2)
       probe.rotation.set(0, Math.atan2(dx, dz), 0)
-      fixedBox(world, RAPIER, probe, [0.25, 1.1, len / 2])
+      markGlide(fixedBox(world, RAPIER, probe, [0.25, 1.1, len / 2]))
       // Bumper on the road side of the wing, turned the same way.
       const mid = at(end * (BRIDGE_END + WING_END) / 2, 0)
       let nx = dz / len
@@ -148,7 +149,7 @@ function addDeckCollider(world, RAPIER, bridge) {
       }
       const off = 0.25 + BUMPER_INSET - BUMPER_HALF_T
       probe.position.set(probe.position.x + nx * off, deckTop + BUMPER_HALF_H - 0.2, probe.position.z + nz * off)
-      fixedBox(world, RAPIER, probe, [BUMPER_HALF_T, BUMPER_HALF_H, len / 2 + 0.3], PROP_GROUPS, true)
+      markGlide(fixedBox(world, RAPIER, probe, [BUMPER_HALF_T, BUMPER_HALF_H, len / 2 + 0.3], PROP_GROUPS, true))
     }
   }
 }

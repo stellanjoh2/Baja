@@ -100,11 +100,19 @@ const STATES = {
   },
   Callout: () => {
     racing()
-    hud.callout('STUCK IT')
+    hud.callout('STUCK IT', 1, true)
   },
   'Callout: pass': () => {
     racing()
-    hud.callout('NICE')
+    hud.callout('OVERTAKE', 1, true)
+  },
+  'Callout: powerslide': () => {
+    racing()
+    hud.callout('POWERSLIDE!', 1, true)
+  },
+  'Callout: powerslide failed': () => {
+    racing()
+    hud.callout('POWERSLIDE FAILED')
   },
   'Callout: two laps': () => {
     racing()
@@ -132,11 +140,11 @@ const STATES = {
     racing()
     hud.callout('MAXIMILIAN LEFT', 2)
   },
-  // Taking turns: NICE comes when STUCK IT has gone.
+  // Taking turns: OVERTAKE comes when STUCK IT has gone.
   'Callout: queue': () => {
     racing()
-    hud.callout('STUCK IT')
-    setTimeout(() => hud.callout('NICE'), 300)
+    hud.callout('STUCK IT', 1, true)
+    setTimeout(() => hud.callout('OVERTAKE', 1, true), 300)
   },
   Paused: () => {
     racing()
@@ -150,7 +158,11 @@ const STATES = {
   }])),
   Finished: () => {
     racing({ phase: 'finished', position: '1st / 4' })
-    hud.setFinished('3:07.42', '1st place · New best lap')
+    hud.setFinished('3:07.42', 'New best lap', 'YOU WON')
+  },
+  'Finished: 2nd': () => {
+    racing({ phase: 'finished', position: '2nd / 4' })
+    hud.setFinished('3:07.42', 'Best lap 1:01.77', 'YOU CAME 2ND')
   },
   // The waiting screen of a race against a friend.
   'Lobby: name': () => lobby({ asking: true, name: '' }),

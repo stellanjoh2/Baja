@@ -2,12 +2,14 @@
 // over a spread of speeds and angles, and says whether it slid along, stopped, or went over.
 //   node scripts/barrier.test.mjs [--trace] [--part=1/4]
 // The parts don't depend on each other, so they can run at the same time.
+// --player adds what only the player's truck does: a nearly square hit throws it back (crashBounce.js).
 // --bridge does the same against the walls of both stone bridges, and the wing walls at their mouths.
 import RAPIER from '@dimforge/rapier3d-compat'
 import { addBridgeCollider, addGroundCollider, groundGrid, nearestOnTrack, pointAtS, terrainHeight } from '../src/track.js'
 import { RUNS } from '../src/roadBarriers.js'
 import { BRIDGES, BRIDGE_END, DECK_LIFT, WING_END } from '../src/track/bridges.js'
 import { OVER_SPEED, createBarrierGlide } from '../src/barrierGlide.js'
+import { createCrashBounce } from '../src/crashBounce.js'
 import { applyDrag, createTruckBody, createVehicle, placeBody } from '../src/vehicle.js'
 
 const DT = 1 / 60
@@ -18,6 +20,7 @@ const CORNERS = [
   { x: -1, y: 0.56385, z: -1.55, radius: 0.564, front: false },
 ]
 const trace = process.argv.includes('--trace')
+const asPlayer = process.argv.includes('--player')
 const onBridge = process.argv.includes('--bridge')
 // On a bridge the truck starts 1.5 m off the middle of the deck, or for a wing wall out on the
 // shoulder, heading along the road at the wall's own slant plus the angle.
@@ -79,6 +82,8 @@ function crash(run, kmh, deg, steer) {
     if (i < 59) world.step()
   }
   glide = createBarrierGlide()
+  const bounce = asPlayer ? createCrashBounce(world, body) : null
+  let thrown = 0
   let maxLat = 0
   let into = null
   let lift = 0
@@ -88,9 +93,16 @@ function crash(run, kmh, deg, steer) {
   let out = null
   for (let t = 0; t < 1.6; t += DT) {
     // vehicle.js: positive steer is right, which is the road's +lateral side reversed in yaw.
-    vehicle.step(DT, { throttle: 1, brake: 0, steer: -run.side * steer, handbrake: false, nitro: 0, pitch: 0 })
+    const loose = bounce?.loose ?? 0
+    const came = body.linvel()
+    bounce?.tick(DT)
+    vehicle.step(DT, { throttle: 1 - loose, brake: 0, steer: -run.side * steer, handbrake: false, nitro: 0, pitch: 0, loose })
     applyDrag(body, DT)
-    glide.step([body], DT, () => true, (_, touch) => { into ??= touch.into })
+    glide.step([body], DT, () => loose === 0, (_, touch) => {
+      into ??= touch.into
+      if (bounce?.wall(vehicle, touch, came)) thrown++
+    })
+    if (bounce?.step(vehicle, DT)) thrown++
     world.step()
     const pos = body.translation()
     const q = body.rotation()
@@ -108,7 +120,7 @@ function crash(run, kmh, deg, steer) {
     out = { lat, v: Math.hypot(vel.x, vel.z), along: vel.x * c.fx + vel.z * c.fz }
   }
   const over = maxLat > 6.6
-  return { over, stuck: !over && out.v < 3, kept: out.v / v, minV: minV / v, lift, minUp, maxYaw, into, ...out }
+  return { over, stuck: !over && out.v < 3, kept: out.v / v, minV: minV / v, lift, minUp, maxYaw, into, thrown, ...out }
 }
 
 const cases = []
@@ -122,13 +134,13 @@ for (const c of cases.filter((_, i) => i % parts === part - 1)) {
   const over = r.filter((x) => x.over).length
   const stuck = r.filter((x) => x.stuck).length
   const avg = (k) => (r.reduce((s, x) => s + x[k], 0) / r.length).toFixed(2)
-  console.log(`${c.steer ? 'into ' : 'free '} ${String(c.deg).padStart(3)} ${String(c.kmh).padStart(4)} | ${over} ${stuck} /${r.length} | kept ${avg('kept')} low ${avg('minV')} (${Math.min(...r.map((x) => x.minV)).toFixed(2)}) lift ${avg('lift')} (${Math.max(...r.map((x) => x.lift)).toFixed(2)}) up ${avg('minUp')} (${Math.min(...r.map((x) => x.minUp)).toFixed(2)}) yaw ${avg('maxYaw')}`)
+  console.log(`${c.steer ? 'into ' : 'free '} ${String(c.deg).padStart(3)} ${String(c.kmh).padStart(4)} | ${over} ${stuck} /${r.length} | kept ${avg('kept')} low ${avg('minV')} (${Math.min(...r.map((x) => x.minV)).toFixed(2)}) lift ${avg('lift')} (${Math.max(...r.map((x) => x.lift)).toFixed(2)}) up ${avg('minUp')} (${Math.min(...r.map((x) => x.minUp)).toFixed(2)}) yaw ${avg('maxYaw')}${asPlayer ? ` thrown ${avg('thrown')}` : ''}`)
   if (trace) r.forEach((x, i) => console.log(`     run ${WALLS[i].s0.toFixed(0)}${WALLS[i].wing ? ' wing' : ''} side ${WALLS[i].side}: over ${x.over} kept ${x.kept.toFixed(2)} lift ${x.lift.toFixed(2)} lat ${x.lat.toFixed(1)} up ${x.minUp.toFixed(2)}`))
   // Below the limit a hit has to slide along, upright: never over, and never stopped unless square.
   for (const x of r) {
     if (x.into === null || (!onBridge && x.into > OVER_SPEED)) continue
     glances++
-    if (x.over || x.minUp < 0.7 || (x.stuck && c.deg <= 45)) bad++
+    if (x.over || x.minUp < 0.7 || (x.stuck && !x.thrown && c.deg <= 45)) bad++
   }
 }
 console.log(`${onBridge ? 'bridge runs' : 'hits below the limit'}: ${glances - bad} of ${glances} slid along`)

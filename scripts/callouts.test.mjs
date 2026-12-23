@@ -1,4 +1,4 @@
-// When the race messages fire: laps remaining, NICE on a pass, WRONG WAY.
+// When the race messages fire: laps remaining, OVERTAKE on a pass, a rival finishing, WRONG WAY.
 // Run: node scripts/callouts.test.mjs
 import assert from 'node:assert/strict'
 import { createRaceCallouts } from '../src/game/raceCallouts.js'
@@ -55,13 +55,13 @@ const back = { fwd: { x: 0, z: -1 }, tfx: 0, tfz: 1, vAlong: -10, dist: 0 }
   t.run(1, { progress: 21 })
   assert.deepEqual(t.said, [], 'side by side is not a pass')
   t.run(1, { progress: 30 })
-  assert.deepEqual(t.said, ['NICE'], 'two in one move is one NICE')
+  assert.deepEqual(t.said, ['OVERTAKE'], 'two in one move is one OVERTAKE')
   t.run(3)
   t.run(1, { progress: 21 }); t.run(1, { progress: 30 })
   assert.equal(t.said.length, 1, 'still side by side')
   t.run(1, { progress: 0 }); t.run(1, { progress: 30 })
   assert.equal(t.said.length, 2, 'lost and taken back')
-  assert.equal(t.passes(), 2, 'nitro once per NICE')
+  assert.equal(t.passes(), 2, 'nitro once per OVERTAKE')
 }
 { // Off the line, and a friend leaving
   const t = setup()
@@ -70,6 +70,21 @@ const back = { fwd: { x: 0, z: -1 }, tfx: 0, tfz: 1, vAlong: -10, dist: 0 }
   const u = setup()
   u.run(5); u.run(1, { rivals: [] })
   assert.deepEqual(u.said, [])
+}
+{ // An AI rival finishing: once each, again in the next race, never for a friend's truck
+  const t = setup()
+  const [vega, friend] = t.s.rivals
+  vega.spec = { name: 'Vega' }
+  friend.remote = {}
+  t.run(5)
+  vega.racer.finished = friend.racer.finished = true; t.run(2)
+  assert.deepEqual(t.said, ['VEGA FINISHED'])
+  t.s.race.phase = 'finished'; t.run(1)
+  vega.racer.finished = false
+  Object.assign(t.s.race, { phase: 'racing', raceTime: 0 }); t.run(1)
+  assert.equal(t.said.length, 1)
+  vega.racer.finished = true; t.run(1)
+  assert.equal(t.said.length, 2)
 }
 { // Wrong way
   const t = setup()

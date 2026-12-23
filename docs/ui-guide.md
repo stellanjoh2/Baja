@@ -52,6 +52,7 @@ Defined once, as CSS variables at the top of `src/hud.css`. Use the variable, ne
 | `--cream` | `#f6ecd2` | Light text, second-rank numbers, the chequer. |
 | `--gold` | `#ffd21f` | Key numbers: race time, speed, finish time, percentages. |
 | `--gloss` | yellow → orange gradient | Main buttons, chips, filled bars. The logo's "CLUB". |
+| `--cyan`, `--gloss-cyan` | `#22dcf5`, cyan gradient | Nitro only: the bar, its glow, the charge ring on phones, and callouts that paid nitro. |
 | `--gloss-cream` | cream gradient | Second buttons. The logo's "BOUNCE". |
 | `--gloss-dark` | dark brown gradient | Switched-off toggles, quiet chips (BEST, SHIFT, debug starts). |
 | `--chequer` | dark chequer, 14 px | The empty part of any bar or track. |
@@ -99,7 +100,7 @@ Every part has a fat ink outline, round ends and a hard shadow underneath, like 
 | Slider | `.set-range` | The loading bar: chequer track, gloss fill up to the value, cream knob, value in gold beside it | Settings |
 | Chip | `.chip`, `.lap`, `.finish-kicker` | Small pill, `--gloss`, ink text | None |
 | Quiet chip | `.best`, `.cam`, `.nitro-key`, `.start-opt` | Small pill, `--gloss-dark`, cream text | `.start-opt` turns `--gloss` when chosen |
-| Bar | `.load-bar`, `.nitro-track` | Pill track with `--chequer`, filled with `--gloss` and a gloss streak | Nitro: brighter with a glow when burning, faded when low |
+| Bar | `.load-bar`, `.nitro-track` | Pill track with `--chequer`, filled with `--gloss` (nitro: `--gloss-cyan`) and a gloss streak | Nitro: brighter with a glow when burning, faded when low |
 | Card | `.pause-card`, `.finish-card` | 30 px round corners, 5 px ink border, `--panel`, 8 px ink shadow | None |
 | Chequer divider | `.accent` | Small slanted cream chequer, from the logo | None |
 
@@ -184,7 +185,7 @@ Check a change at 1280×720, 1600×900, 3840×2160, 814×380 and 390×700.
 | **Paused** | Centered card, on Esc | PAUSED, RESUME (main), SETTINGS, RESET CAR, RESTART RACE, MAIN MENU, a line of key hints. |
 | **Settings** | Centered card, 680 px, from the menu, pause or the friend-race lobby. The menu fades out while it is open | SETTINGS, a tab per section, a row per setting (name and hint left, control right), RESET TAB, a hint, BACK. Esc or a click outside goes back. The card is the same height on every tab, so the tabs never move; the body scrolls, title, tabs and buttons stay. While it is open, the keys work its controls and drive nothing. From the lobby, SETTINGS is the floating button at the top right, not a control on the card. It fades out with the lobby card, and stays hidden until the settings card has left. |
 | **Friend race** | Centered card, 460 px. The menu fades out while it is open. Opened by CREATE LOBBY, JOIN LOBBY, or by `?online` or `?race=CODE` in the address | JOIN LOBBY asks to paste the invite link, so a friend who already has the game open can join from the menu. CREATE LOBBY always opens a first screen that asks YOUR NAME (12 letters, filled with the saved name so it can be changed) and lets the host pick 2, 3 or 4 DRIVERS (quiet chips, default 2). JOIN LOBBY and a pasted invite never show the slot picker; a saved name skips the name, so opening the invite link lands in the room. Then a seat per driver with their state (empty seats say WAITING), the invite link and COPY LINK until every seat is filled, a status line, READY (main, off until every seat is filled), LEAVE. A floating SETTINGS button (second look) sits at the top right of the screen, `--edge-x` and `--edge-y` from the edges, outside the card, on every lobby state (name, create, paste, waiting, ready). It pops in with the card, hides when the lobby is closed, fades out with the card when settings opens, and stays hidden until settings has left. On a short phone the lobby card tightens its gaps so LEAVE and its shadow stay inside the card. Esc or LEAVE goes back to the menu. Everyone ready starts the race. |
-| **Finished** | Centered card | FINISH chip, total time, place and best lap, DRIVE AGAIN (online BACK TO LOBBY). The race HUD is hidden while it shows: results or HUD, never both. |
+| **Finished** | Centered card | Chip with the result (YOU WON, YOU CAME 2ND), total time, best lap, DRIVE AGAIN (online BACK TO LOBBY). The race HUD is hidden while it shows: results or HUD, never both. |
 
 ### Phones held sideways
 
@@ -229,7 +230,9 @@ centre, the status line above them, the start lights lower. Dragging the picture
 
 `game/input.js` (`pollPad`): on the menu, a card or the settings, the d-pad or left stick moves between buttons
 (up and down skip the tabs that aren't chosen; left and right change tab or nudge a slider), A presses, B goes
-back, the bumpers change settings tab. Start pauses and resumes, View changes camera. The chosen control gets a
+back, the bumpers change settings tab. Start pauses and resumes, View changes camera, A skips the intro flight. A pad sends no browser events, so each
+fresh press fires `padpress` on the window: anything that waits for the first click or key (sound does) must listen
+for it too. The chosen control gets a
 cream ring (`html.pad-nav`), gone again when the mouse moves.
 
 ---
@@ -248,7 +251,7 @@ the HUD's elements.
 | `setMotion({ x, y, roll, yaw, pitch, boost })` | `game/hudMotion.js`, each frame | Moves the race HUD's pane with the driving (section 6b) |
 | `callout(text, priority = 1)` | `raceCallouts.js`, `simulate.js`, `friendRace.js` | Shows a big message, or puts it in line (section 6c) |
 | `setWarning(text)`, `clearCallouts()` | `raceCallouts.js` | A message that stays until set to null; everything gone at once |
-| `setPaused(bool)`, `setFinished(title, sub)` | `state.js`, `raceFlow.js` | Cards |
+| `setPaused(bool)`, `setFinished(title, sub, headline)` | `state.js`, `raceFlow.js` | Cards |
 | `toggle()` | `input.js` (H) | Flips the Show HUD setting, which is saved |
 | `setOff(bool)`, `flash()` | preview page, various | Hides the race HUD for now without saving; a dark flash |
 | `onLobby({ join, ready, leave, link, maxName })`, `setLobby(state)`, `lobbyOpen()`, `closeLobby()` | `net/friendRace.js`, `input.js` (Esc) | The friend race card. `join` is called with `{ name, link, slots }` on create (`slots` 2, 3 or 4) and without `slots` on join or paste. `setLobby` takes `pickingSlots`, `slots` and `seats`; old `friend` / `friendName` / `paint` / `friendPaint` still draw two seats. Online the pause card says MENU, since the race goes on under it. Esc leaves, same as LEAVE |
@@ -273,9 +276,9 @@ the file that uses it (the cameras read camera shake, reduced camera motion and 
 | Tab | Settings | Done by |
 |---|---|---|
 | Video | Render resolution 50–100%, shadows, shadow detail (1024, 2048 or 2560 px map), brightness, colour, show FPS (also `?fps` in the address) | `renderer.js`, `applySettings.js` |
-| Effects | Bloom, ambient occlusion, sun flare, lens dirt, tilt-shift, vignette, chromatic aberration, nitro blur, distance haze, swaying plants | `playerLook()` puts them over the tuner's look; `main.js` for nitro blur |
+| Effects | Bloom, ambient occlusion, sun flare, lens dirt, tilt-shift, vignette, chromatic aberration, nitro blur, nitro reward burst, distance haze, swaying plants | `playerLook()` puts them over the tuner's look; `main.js` for nitro blur, `game/nitroReward.js` for the burst |
 | Sound | Sound, master, music on and volume, engines, effects, world (crowd, wind, helicopter, seagulls), voice (friend's microphone), menu sounds | `juice.js` buses, `slowmoAudio.js` `setVolume`, and `net/voice.js` |
-| HUD | Show HUD (H flips it), interface animations, touch controls (Auto, On, Off), HUD size 70–150%, km/h or mph, and each part on its own: position, lap, times, best lap, minimap, speedometer, nitro, start lights, callouts, status line | `hud.js`: `no-<part>` classes, `--hud-size` |
+| HUD | Show HUD (H flips it), interface animations, touch controls (Auto, On, Off), controller vibration (`game/rumble.js`), HUD size 70–150%, km/h or mph, and each part on its own: position, lap, times, best lap, minimap, speedometer, nitro, start lights, callouts, status line | `hud.js`: `no-<part>` classes, `--hud-size` |
 | Camera | Starting camera, field of view −10° to +20°, reduced camera motion (halves sway, bank, zoom and shake of the driving cameras, `motionShare()` in `spring.js`), camera shake, slow-motion crash shots, race intro flight | `raceFlow.js`, `main.js`, `chase.js`, `fps.js`, `crash.js` |
 
 Switching shadows on or off rebuilds the lit shaders once, so that change can hitch for a moment.
@@ -296,7 +299,7 @@ Every screen plays in and out. The motion is in the **Motion** section at the en
 | Countdown | The light gantry drops in; each lamp punches as it lights. |
 | Race HUD | Hidden during the intro flight and the red lights. Each corner slides in from its own edge on GO (and when H shows it). Place, lap and best lap pop when they change; nitro flashes when full again and blinks when low. Callouts: section 6c. |
 | Driving | The race HUD (`.hud-pane`) hangs like a loose pane in front of the lens: it rests at 95% and comes up to 100% on nitro, slides and tilts out of turns, floats over jumps, drops with the camera on landings and shakes after every jump (the driver's head shake when rammed, sized by the fall), and rattles for half a second when you hit a truck, wall or fence. Springs in `game/hudMotion.js`; Camera shake in the settings scales the landings and hits. The start lights, nametag, touch controls and cards stay still. |
-| Results | Chequered ribbon unrolls, the card drops and slams down with confetti, the time counts up from zero and pops, then the place line and DRIVE AGAIN. |
+| Results | Chequered ribbon unrolls, the card drops and slams down with confetti, the time counts up from zero and pops, then the best lap line and DRIVE AGAIN. |
 
 **Rules for motion**
 
@@ -346,17 +349,20 @@ every control in one place, by its kind. They follow Sound, Master volume, Effec
 
 One system for every big message: `src/callouts.js` draws them all the same way and moves them with GSAP.
 Letters flip up from the middle, a glint runs along them, and they flip on over the top to leave. Only the
-colour of a warning differs (red). **Rule:** a new message gets no look or move of its own.
+colour differs for a warning (red) and for one that paid nitro (cyan: STUCK IT, POWERSLIDE!, OVERTAKE). Those come in
+with their wave (`src/nitroPortal.js`), so they cut in on anything but a warning. **Rule:** a new message gets no look or move of its own.
 
 `src/game/raceCallouts.js` decides when to say the race ones; `node scripts/callouts.test.mjs` checks that.
 
 | Message | Priority | When |
 |---|---|---|
-| STUCK IT | 1 | A real jump landed flat |
-| NICE | 1 | A rival goes from 4 m ahead to 4 m behind. Not in the first 3 s, at most every 2.5 s. Gives 10% nitro |
+| STUCK IT | 1 | A real jump landed flat. Gives 50% nitro and the small wave |
+| POWERSLIDE! | 1 | A good power drift and 0.45 s of clean driving out of it, no crash, spin or running off: 2 s or more sideways, about 15° on average, round 50° of bend, on the road, no hits, out with speed (`game/powerslide.js`). Gives 100% nitro and the black hole |
+| POWERSLIDE FAILED | 1 | A slide that was meant (1 s or more, round 20° of bend) ruined by a crash, a spin or running off, during it or on the way out. Yellow, no nitro. One that just ends early says nothing |
+| OVERTAKE | 1 | A rival goes from 4 m ahead to 4 m behind. Not in the first 3 s, at most every 2.5 s. Gives 10% nitro and a softer small wave |
 | TWO LAPS REMAINING, ONE LAP REMAINING | 2 | Starting lap 2 and lap 3 |
 | NEW BEST LAP | 2 | A lap beats the saved best, after the laps line. Not on the last lap (the results card says it) |
-| NAME FINISHED | 2 | A friend finishes while you still drive |
+| NAME FINISHED | 2 | A friend or an AI rival finishes while you still drive |
 | NAME LEFT | 2 | A friend leaves mid-race |
 | WRONG WAY | 3, `setWarning` | Facing and driving back down the road for 1 s, until the truck is turned round. Not in auto-race |
 

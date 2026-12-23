@@ -16,3 +16,14 @@ export function markWood(collider) {
 
 export const isSoft = (collider) => soft.has(collider.handle)
 export const isWood = (collider) => wood.has(collider.handle)
+
+// Walls a truck slides along by rule (barrierGlide.js), which also decides when one is hit hard enough
+// to be thrown back off it.
+const glide = new Set()
+
+export function markGlide(collider) {
+  glide.add(collider.handle)
+  return collider
+}
+
+export const isGlide = (collider) => glide.has(collider.handle)

@@ -134,8 +134,9 @@ const DRIFT_HOLD_FADE = 0.3
 const DRIFT_FADE = 2.4
 const MAX_BETA = 1.0
 // Power drift: a handbrake tap into a turn starts it, and throttle keeps it going for as long as
-// the driver steers into the turn. Steering sets the slide angle (rad): in is wide, neutral is
-// shallow and slowly straightens, countersteer ends it. Lifting off or braking ends it too.
+// the driver steers into the turn. Steering sets the slide angle (rad) and the line: in is wide and
+// tight, neutral is shallow and opens up. Letting go, countersteering, lifting off or braking all
+// end it, but only when held: a short correction is part of a long slide.
 // Without this a short tap died at once and a longer one spun the truck to a stop.
 const FLOW_FROM = 8
 const FLOW_END = 5
@@ -144,10 +145,24 @@ const FLOW_NEUTRAL = 0.3
 const FLOW_PULL = 0.14
 const FLOW_SWING = 1.6
 const FLOW_GRACE = 0.35
+// Seconds of neutral steering or countersteer before the drift starts to fade.
+const FLOW_NEUTRAL_HOLD = 1
+const FLOW_COUNTER_HOLD = 0.8
+// Everything that answers a countersteer in a slide works this much harder from half lock against it: the nose, the
+// line and the front wheels. The truck's weight eats most of it: 0.2 catches a slide about 10% sooner.
+const FLOW_COUNTER_QUICK = 0.2
 const FLOW_FILL = 2.5
 const FLOW_NEUTRAL_FADE = 0.6
 const FLOW_COUNTER_FADE = 1.8
-const FLOW_LIFT_FADE = 2.6
+const FLOW_LIFT_FADE = 1.5
+// Sideways pull (m/s²) toward the inside of the turn at full, neutral and counter steering. The tires
+// alone give about 10 whatever the steering does, so a slide ran wide and only the handbrake tightened it.
+const FLOW_ARC_IN = 16.5
+const FLOW_ARC_NEUTRAL = 7
+const FLOW_ARC_COUNTER = 0
+// How hard the line is held to that, and the most it may add to the tires (m/s²).
+const FLOW_ARC_CHASE = 2.5
+const FLOW_ARC_MAX = 7.5
 // How loose the rear is in a power drift, against a full handbrake slide. Looser runs wide:
 // at 0.1 the drift follows about the same line as a full-lock turn on grip.
 const FLOW_LOOSE = 0.1
@@ -161,6 +176,8 @@ const FLOW_STEER = 0.35
 // Share of the speed the sideways tires scrub off that is given back on full throttle,
 // so the engine still accelerates the truck. Top speed and hills stay the engine's business.
 const FLOW_CARRY = 0.9
+// Full steering gives back less, so a tight line costs a little speed and can be held through a hairpin.
+const FLOW_CARRY_IN = 0.84
 // Plain cornering loosens the rear with speed so the tail swings wider in fast turns.
 // Nothing below CARVE_LOW m/s, full effect from CARVE_HIGH m/s.
 const CARVE_REAR_LOOSEN = 0.2
@@ -226,6 +243,8 @@ export const AIR = { pitch: 1792, roll: 1344, gravity: 1.4, delay: 0.3 }
 // a wheel up and flipping it. The extra mass drops off once the landing is done.
 const LAND_MASS = 1.2
 const LAND_HOLD = 0.5
+// Share of their grip the tires lose right after a crash (input.loose, crashBounce.js).
+const LOOSE_GRIP = 0.85
 const COM = { x: 0, y: 0.6, z: 0.1 }
 const INERTIA = { x: 3360, y: 6400, z: 1440 }
 
@@ -258,6 +277,41 @@ export function stepNitro(tank, want, dt) {
   return tank.active ? 1 : 0
 }
 
+// The sideways pull a power drift holds by steering (m/s²), for a driver that plans it (ai.js).
+export const FLOW_ARC = { into: FLOW_ARC_IN, neutral: FLOW_ARC_NEUTRAL, counter: FLOW_ARC_COUNTER }
+
+// A held power drift fills the tank on top of the normal refill. Nothing for the first second, then
+// faster the longer it lasts, so one long slide always beats several short ones. A 3.5 s slide is worth
+// about a third of a tank. `most` stops circling on the spot from filling it.
+// rates: tank per second. gap: seconds a correction or a hop may interrupt the slide.
+export const DRIFT_NITRO = { from: 1, full: 3, low: 0.08, high: 0.16, most: 0.5, slip: 0.15, speed: 8, gap: 0.65 }
+
+export function createDriftNitro() {
+  return { time: 0, away: 0, earned: 0 }
+}
+
+export function inPowerDrift(vehicle, speed) {
+  return vehicle.flow >= 0.5 && vehicle.slide >= DRIFT_NITRO.slip && speed >= DRIFT_NITRO.speed && vehicle.grounded >= 2
+}
+
+// Returns what this step added. Burning pauses it: spending and earning at once would never run dry.
+export function stepDriftNitro(run, tank, vehicle, speed, dt) {
+  if (!inPowerDrift(vehicle, speed)) {
+    run.away += dt
+    if (run.away > DRIFT_NITRO.gap) run.time = run.earned = 0
+    return 0
+  }
+  run.away = 0
+  run.time += dt
+  if (tank.active || run.time < DRIFT_NITRO.from) return 0
+  const held = clamp((run.time - DRIFT_NITRO.from) / (DRIFT_NITRO.full - DRIFT_NITRO.from), 0, 1)
+  const rate = DRIFT_NITRO.low + (DRIFT_NITRO.high - DRIFT_NITRO.low) * held
+  const add = Math.min(rate * dt, DRIFT_NITRO.most - run.earned, 1 - tank.amount)
+  run.earned += add
+  tank.amount += add
+  return add
+}
+
 // Collision groups are (membership << 16) | filter.
 // The small hull carries the truck on the ground; the shell is the visible truck
 // and only meets other shells, so a bigger shape cannot change how it drives.
@@ -271,7 +325,7 @@ export const WORLD_GROUPS = (GROUP_WORLD << 16) | 0xffff
 export const PROP_GROUPS = (GROUP_PROP << 16) | 0xffff
 // Stops loose things (cones) but no part of a truck.
 export const SCENERY_GROUPS = (0x20 << 16) | GROUP_WORLD
-const HULL_GROUPS = (GROUP_HULL << 16) | GROUP_WORLD | GROUP_PROP
+export const HULL_GROUPS = (GROUP_HULL << 16) | GROUP_WORLD | GROUP_PROP
 const SHELL_GROUPS = (GROUP_SHELL << 16) | GROUP_SHELL
 const RAY_GROUPS = (GROUP_WORLD << 16) | GROUP_WORLD
 
@@ -401,9 +455,14 @@ export function createVehicle(world, body, corners) {
   let drift = 0
   let pull = 0
   let flow = 0
+  // Pace of the slide's answer to the steering, 1 unless countersteering.
+  let flowQuick = 1
   let flowDir = 0
   let flowAngle = 0
   let flowLift = 0
+  let flowIdle = 0
+  let flowArc = 0
+  let slide = 0
   let course = 0
   let courseRate = 0
   let braking = false
@@ -433,6 +492,9 @@ export function createVehicle(world, body, corners) {
     pull = 0
     flow = 0
     flowAngle = 0
+    flowIdle = 0
+    flowArc = 0
+    slide = 0
     courseRate = 0
     braking = false
     brakePedal = 0
@@ -462,33 +524,50 @@ export function createVehicle(world, body, corners) {
     }
   }
 
+  // A crash stops the drivetrain and ends any drift, so neither fights the way the truck is thrown.
+  function knock() {
+    drive = drift = pull = flow = courseRate = 0
+    for (const wheel of wheels) wheel.omega = wheel.fx = wheel.fy = 0
+  }
+
   // How far into a power drift the truck is (flow, 0 to 1), which way, and the angle it holds.
-  // The AI never drifts on purpose, so its plans are left alone.
+  // The AI only drifts where it means to (input.drift, ai.js). Elsewhere its plans are left alone.
   function stepFlow(dt, input, steer, speed, sideSpeed, ground, lin) {
     const heading = Math.atan2(lin.x, lin.z)
     const turned = Math.atan2(Math.sin(heading - course), Math.cos(heading - course)) / dt
     course = heading
     courseRate = ground > 3 ? courseRate + (clamp(turned, -2, 2) - courseRate) * (1 - Math.exp(-dt * 10)) : 0
-    if (input.steady) return
+    if (input.steady && !input.drift) {
+      flow = Math.max(0, flow - dt * FLOW_COUNTER_FADE)
+      return
+    }
     const throttle = input.throttle ?? 0
     const brake = input.brake ?? 0
     const angle = Math.atan2(sideSpeed, Math.max(speed, 0.1))
     flowLift = throttle > 0.3 ? 0 : flowLift + dt
     if (input.handbrake && grounded >= 2 && ground > FLOW_FROM && flowLift < FLOW_GRACE && Math.abs(steer) > 0.2) {
       const dir = Math.sign(steer)
-      if (flow === 0 || dir !== flowDir) flowAngle = Math.max(0, angle * dir)
+      if (flow === 0 || dir !== flowDir) {
+        flowAngle = Math.max(0, angle * dir)
+        flowArc = Math.max(0, -courseRate * dir * ground)
+      }
       flowDir = dir
       flow = Math.min(1, flow + dt * PULL_RISE * 2)
     }
     if (flow === 0) return
     const into = steer * flowDir
+    flowIdle = into > 0.2 ? 0 : flowIdle + dt
     if (flowLift > FLOW_GRACE || brake > 0.1 || ground < FLOW_END || speed < 1) flow -= dt * FLOW_LIFT_FADE
     else if (into > 0.2) flow += dt * FLOW_FILL
-    else flow -= dt * (into < -0.2 ? FLOW_COUNTER_FADE : FLOW_NEUTRAL_FADE)
+    else if (into < -0.2) flow -= flowIdle > FLOW_COUNTER_HOLD ? dt * FLOW_COUNTER_FADE : 0
+    else if (flowIdle > FLOW_NEUTRAL_HOLD) flow -= dt * FLOW_NEUTRAL_FADE
     flow = clamp(flow, 0, 1)
     const wide = into > 0 ? FLOW_NEUTRAL + (FLOW_IN - FLOW_NEUTRAL) * into : FLOW_NEUTRAL * (1 + into)
     const target = (wide + FLOW_PULL * pull) * flow
-    flowAngle += clamp(target - flowAngle, -FLOW_SWING * dt, FLOW_SWING * dt)
+    flowQuick = 1 + FLOW_COUNTER_QUICK * clamp(-into * 2, 0, 1)
+    flowAngle += clamp(target - flowAngle, -FLOW_SWING * flowQuick * dt, FLOW_SWING * flowQuick * dt)
+    const arc = FLOW_ARC_NEUTRAL + (into > 0 ? FLOW_ARC_IN - FLOW_ARC_NEUTRAL : FLOW_ARC_NEUTRAL - FLOW_ARC_COUNTER) * into
+    flowArc += (arc - flowArc) * (1 - Math.exp(-dt * 10 * flowQuick))
   }
 
   function step(dt, input) {
@@ -522,6 +601,7 @@ export function createVehicle(world, body, corners) {
     const sideSpeed = dot(lin, left)
     const ground = Math.hypot(speed, sideSpeed)
     const beta = ground > 3 ? Math.atan2(Math.abs(sideSpeed), Math.max(speed, 0.1)) : 0
+    slide = beta
     if (ground > 6 && grounded > 0) {
       const kick = Math.max(pull, brakeIn * Math.abs(steerCmd) * 0.8)
       drift = Math.max(drift, kick)
@@ -546,7 +626,7 @@ export function createVehicle(world, body, corners) {
     const rackTarget = -steerCmd * steerLock(roll, drift)
     const steerTarget = rackTarget + (slideSteer - rackTarget) * flow
     // Rack speed. Writing the target in one step pops the front tires to the new angle.
-    const steerRate = 1.4 + 1.8 * crawl + drift * 1.8
+    const steerRate = (1.4 + 1.8 * crawl + drift * 1.8) * (1 + (flowQuick - 1) * flow)
     steerAngle += clamp(steerTarget - steerAngle, -steerRate * dt, steerRate * dt)
 
     const rise = tireRoom(steerAngle)
@@ -739,6 +819,7 @@ export function createVehicle(world, body, corners) {
     }
     grounded = 0
     let scrub = 0
+    const hold = 1 - LOOSE_GRIP * clamp(input.loose ?? 0, 0, 1)
     for (let i = 0; i < wheels.length; i++) {
       const wheel = wheels[i]
       const driveTorque = i === 0 ? torqueFL : i === 1 ? torqueFR : i === 2 ? torqueL : i === 3 ? torqueR : 0
@@ -776,8 +857,8 @@ export function createVehicle(world, body, corners) {
       const alpha = Math.atan2(vLat, ref)
       const load = Math.max(wheel.susp, 0)
       const sens = Math.pow(clamp(load / STATIC, 0.25, 3.5), -0.12)
-      let muLat = MU_LAT * sens
-      let muLong = MU_LONG * sens
+      let muLat = MU_LAT * sens * hold
+      let muLong = MU_LONG * sens * hold
       if (!wheel.front || frontDriven) muLong *= grip
       const turn = 1 + TURN * (1 - drift)
       muLat *= turn
@@ -886,11 +967,17 @@ export function createVehicle(world, body, corners) {
     if (flow > 0 && grounded >= 2 && !frontsUp) {
       // Yaw is positive to the left, so a right-hand drift (flowDir 1) holds a negative angle.
       const angle = Math.atan2(-sideSpeed, speed)
-      const want = courseRate - clamp(flowDir * flowAngle + angle, -0.6, 0.6) * FLOW_CHASE
-      const torque = clamp((want - dot(body.angvel(), up)) * FLOW_YAW, -FLOW_YAW_MAX, FLOW_YAW_MAX)
+      const want = courseRate - clamp(flowDir * flowAngle + angle, -0.6, 0.6) * FLOW_CHASE * flowQuick
+      const torque = clamp((want - dot(body.angvel(), up)) * FLOW_YAW, -FLOW_YAW_MAX * flowQuick, FLOW_YAW_MAX * flowQuick)
       body.addTorque(scale(up, torque * flow), true)
-      const carry = (Math.max(scrub, 0) * FLOW_CARRY * flow * throttle * (1 - pull)) / Math.max(ground, 1)
+      const tightness = clamp(steerCmd * flowDir, 0, 1)
+      const carry = (Math.max(scrub, 0) * (FLOW_CARRY + (FLOW_CARRY_IN - FLOW_CARRY) * tightness) * flow * throttle * (1 - pull)) / Math.max(ground, 1)
       body.addForce(scale(reject(lin, up), carry), true)
+      // Bends the line, not the nose, and through the center of mass so it adds no body roll.
+      // courseRate is positive to the left.
+      const bend = clamp((-flowDir * flowArc - courseRate * ground) * FLOW_ARC_CHASE * flowQuick, -FLOW_ARC_MAX * flowQuick, FLOW_ARC_MAX * flowQuick)
+      const inward = (MASS * bend * flow * (grounded / 4)) / Math.max(Math.hypot(lin.x, lin.z), 1)
+      body.addForce(reject({ x: lin.z * inward, y: 0, z: -lin.x * inward }, up), true)
     }
 
     if (nitro > 0 && grounded >= 2) {
@@ -990,12 +1077,21 @@ export function createVehicle(world, body, corners) {
   return {
     step,
     reset,
+    knock,
     wheelSuspensionLength: (i) => wheels[i].length,
     wheelRotation: (i) => wheels[i].rotation,
     wheelIsInContact: (i) => wheels[i].grounded,
     wheelSlip: (i) => wheels[i].slip,
     get grounded() {
       return grounded
+    },
+    // Angle (rad) between where the truck points and where it goes.
+    get slide() {
+      return slide
+    },
+    // Which way a power drift turns: 1 right, -1 left.
+    get flowDir() {
+      return flowDir
     },
     get flow() {
       return flow

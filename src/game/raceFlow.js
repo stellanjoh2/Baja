@@ -5,6 +5,7 @@ import { PLAYER_SLOT } from '../rivals.js'
 import { CENTERLINE, gridPose, nearestOnTrack, START_POINTS } from '../track.js'
 import { settings } from '../settings.js'
 import { actions, cycleCamera } from './input.js'
+import { REWARD, rewardNitro } from './nitroReward.js'
 import { createRaceCallouts } from './raceCallouts.js'
 import { game, replayLabel, setPaused } from './state.js'
 
@@ -25,11 +26,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   const { respawn, resetCar } = sim
   let lastStartLabel = ''
   // A pass is worth a sip of nitro, half of what STUCK IT gives (simulate.js).
-  const updateCallouts = createRaceCallouts(game.hud, () => {
-    const tank = game.autoRace ? playerRacer.tank : nitro
-    tank.amount = Math.min(1, tank.amount + 0.1)
-    if (game.autoRace) nitro.amount = tank.amount
-  })
+  const updateCallouts = createRaceCallouts(game.hud, () => rewardNitro(car, REWARD.overtake))
 
   // slot: the player's place on the grid in a race against a friend; left out, the plain race.
   function startRace(asAuto = false, slot = null) {
@@ -65,6 +62,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     if (online) race.intro = 0
     heli.reset(playerProgress.value || 0)
     drone.reset()
+    // A song still playing from the last race fades out here, so GO starts it from the top again.
+    juice.stopMusic()
     juice.engineStart()
   }
   // Starting, restarting and leaving go through the screen wipe (hud.js transition), which hides the cut.
@@ -158,7 +157,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     if (race.phase === 'finished') {
       game.hud.setFinished(
         formatTime(race.raceTime),
-        `${ordinal(car.finishPlace)} place · ${race.improved ? 'New best lap' : `Best ${formatTime(race.bestLap)}`}`,
+        race.improved ? 'New best lap' : `Best lap ${formatTime(race.bestLap)}`,
+        car.finishPlace === 1 ? 'YOU WON' : `YOU CAME ${ordinal(car.finishPlace).toUpperCase()}`,
       )
     }
   }

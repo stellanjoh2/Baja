@@ -2,9 +2,9 @@ import { ACESFilmicToneMapping, AgXToneMapping, ClampToEdgeWrapping, LinearToneM
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js'
-import { motionBlur } from 'three/addons/tsl/display/MotionBlur.js'
-import { convertToTexture, dot, float, int, luminance, mix, pass, renderOutput, rtt, screenSize, screenUV, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { convertToTexture, dot, float, Fn, int, Loop, luminance, mix, pass, renderOutput, rtt, screenSize, screenUV, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { createAO } from './ao.js'
+import { createNitroPortal } from './nitroPortal.js'
 import { createSunMeter } from './sunMeter.js'
 
 export const TONE_MAPPINGS = {
@@ -15,12 +15,15 @@ export const TONE_MAPPINGS = {
   Linear: LinearToneMapping,
 }
 
-// Nitro's acid look (acid, below): extra saturation, the colour of the added light, and how much of it there is
-// in the middle of the screen and at the edges.
-const NITRO_VIVID = 0.6
-const NITRO_LIGHT = [0, 0.42, 1]
-const NITRO_LIGHT_MID = 0.14
-const NITRO_LIGHT_EDGE = 0.6
+// Nitro's acid look (acid, below): extra saturation and contrast, what it leaves of the picture in the middle and
+// at the edges, and the colour of the added light with how much of it there is in each place.
+const NITRO_VIVID = 0.85
+const NITRO_PUNCH = 0.5
+const NITRO_KEEP_MID = [0.94, 0.98, 1]
+const NITRO_KEEP_EDGE = [0.3, 0.8, 1]
+const NITRO_LIGHT = [0, 0.45, 1]
+const NITRO_LIGHT_MID = 0.2
+const NITRO_LIGHT_EDGE = 1
 
 // Bloom and lens dirt tints are raw multipliers, so their hex is read without the sRGB-to-linear conversion THREE.Color does.
 function rawHex(hex) {
@@ -47,6 +50,8 @@ export function createLook(renderer, scene, camera, settings) {
     aberration: uniform(0),
     aberrationScale: uniform(0.25),
     nitro: uniform(0),
+    // The acid look on its own: nitro's, or what a nitro reward leaves behind (nitroPortal.js). No streaks with that.
+    acid: uniform(0),
     tiltStrength: uniform(0),
     tiltFocus: uniform(0.4),
     tiltBand: uniform(0.14),
@@ -100,17 +105,38 @@ export function createLook(renderer, scene, camera, settings) {
     return vec4(graded, 1)
   }
 
-  // The acid look while nitro burns: every colour more vivid, and electric blue light (the exhaust flame's)
-  // screened over it, faint in the middle and strong at the edges. Light is added, never filtered out: a blue
-  // filter cancels the warm sand and only leaves it grey. Works on the finished picture, 0..1.
+  // The acid look while nitro burns, and for a moment after a nitro reward: harder, more vivid colours, and electric
+  // blue light (the exhaust flame's) added on top, faint in the middle and strong at the edges. The light follows the
+  // picture's own brightness, so bright sand blazes and shade stays dark; an even light only lays a fog over it.
+  // Some red goes first at the edges, or blue on orange sand adds up to pink. Works on the finished picture, 0..1.
   function acid(rgb) {
     const c = rgb.clamp(0, 1)
     const luma = dot(c, vec3(0.2126, 0.7152, 0.0722))
-    const vivid = mix(vec3(luma), c, u.nitro.mul(NITRO_VIVID).add(1)).clamp(0, 1)
-    const rim = smoothstep(float(0.2), float(0.72), uv().sub(0.5).length())
-    const light = vec3(...NITRO_LIGHT).mul(mix(float(NITRO_LIGHT_MID), float(NITRO_LIGHT_EDGE), rim)).mul(u.nitro)
-    return vec3(1).sub(vec3(1).sub(vivid).mul(vec3(1).sub(light)))
+    const vivid = mix(vec3(luma), c, u.acid.mul(NITRO_VIVID).add(1)).clamp(0, 1)
+    const hard = mix(vivid, vivid.mul(vivid).mul(vec3(3).sub(vivid.mul(2))), u.acid.mul(NITRO_PUNCH))
+    const rim = smoothstep(float(0.17), float(0.66), uv().sub(0.5).length())
+    const keep = mix(vec3(1), mix(vec3(...NITRO_KEEP_MID), vec3(...NITRO_KEEP_EDGE), rim), u.acid)
+    const light = vec3(...NITRO_LIGHT).mul(mix(float(NITRO_LIGHT_MID), float(NITRO_LIGHT_EDGE), rim))
+      .mul(luma.mul(1.1).add(0.45)).mul(u.acid)
+    return hard.mul(keep).add(light).clamp(0, 1)
   }
+
+  const portal = createNitroPortal()
+
+  // Radial streaks from the center: fake velocity, no MRT needed. The same sum as three's motionBlur (10 steps
+  // on top of the pixel itself, over 10, so it lifts the picture a tenth, which the look is tuned with), but it
+  // reads and finishes through the nitro reward's portal.
+  const STREAKS = 10
+  const lens = Fn(([frame]) => {
+    const at = portal.warp(uv()).toVar()
+    const velocity = uv().sub(0.5).mul(u.nitro.mul(0.08))
+    const sum = frame.sample(at).toVar()
+    Loop({ start: int(1), end: int(STREAKS), type: 'int', condition: '<=' }, ({ i }) => {
+      sum.addAssign(frame.sample(at.add(velocity.mul(float(i).div(STREAKS - 1).sub(0.5)))))
+    })
+    sum.divAssign(STREAKS)
+    return vec4(portal.paint(sum.rgb, uv()), sum.a)
+  })
 
   const pipeline = new RenderPipeline(renderer)
   pipeline.outputColorTransform = false
@@ -129,8 +155,7 @@ export function createLook(renderer, scene, camera, settings) {
     const mapped = renderOutput(grade(base), TONE_MAPPINGS[name] ?? ACESFilmicToneMapping, SRGBColorSpace)
     const edge = smoothstep(u.vignetteInner, u.vignetteOuter, uv().sub(0.5).length())
     let out = vec4(acid(mapped.rgb.mul(float(1).sub(edge.mul(u.vignette)))), mapped.a)
-    // Radial screen-space streaks from center — fake velocity, no MRT needed.
-    out = motionBlur(convertToTexture(out), uv().sub(0.5).mul(u.nitro.mul(0.08)), int(10))
+    out = lens(convertToTexture(out))
     if (aberration) out = chromaticAberration(out, u.aberration, vec2(0.5, 0.5), u.aberrationScale)
     return out
   }
@@ -186,7 +211,10 @@ export function createLook(renderer, scene, camera, settings) {
     sunMeter,
     setNitro(amount) {
       u.nitro.value = amount
+      u.acid.value = Math.max(amount, portal.tint)
     },
+    // The burst for a nitro reward (game/nitroReward.js fires it).
+    portal,
     // The scene's own pass, for building its shaders at load (game/warmup.js).
     scenePass,
     // Dev profiling only.

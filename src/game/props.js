@@ -96,6 +96,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   }
   window.addEventListener('pointerdown', armAudio)
   window.addEventListener('keydown', armAudio)
+  window.addEventListener('padpress', armAudio)
 
   // ambientDt: scenery time. It is 0 in a pause, but keeps running in F3, where the trucks stand still.
   function updateShore(ambientDt) {

@@ -120,6 +120,7 @@ export function createVoice(onState) {
   })
   window.addEventListener('pointerdown', unlock)
   window.addEventListener('keydown', unlock)
+  window.addEventListener('padpress', unlock)
 
   function share() {
     if (!stream || !room || sent) return
@@ -190,6 +191,7 @@ export function createVoice(onState) {
       dropAll()
       window.removeEventListener('pointerdown', unlock)
       window.removeEventListener('keydown', unlock)
+      window.removeEventListener('padpress', unlock)
       ctx?.close().catch(() => {})
       ctx = null
       gain = null

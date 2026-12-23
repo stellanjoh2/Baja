@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { buildClearance, loadTruck, roomAt } from './clearance.mjs'
-import { SUSPENSION, configureChassis, createVehicle } from '../src/vehicle.js'
+import { DRIFT_NITRO, SUSPENSION, configureChassis, createDriftNitro, createNitro, createVehicle, stepDriftNitro } from '../src/vehicle.js'
 
 const DT = 1 / 60
 const CORNERS = [
@@ -302,6 +302,75 @@ for (const [name, side, held, bumps] of [
   }, 4.4)
 }
 
+// One tap has to last a whole long bend, and steering has to choose the line. It used to run wide
+// whatever the driver did, so only more handbrake tightened it.
+{
+  const radius = {}
+  for (const [name, steer] of [['full', 1], ['half', 0.5]]) {
+    await scenario(`long drift, ${name} steering`, () => 0, (t) => input({
+      throttle: 1,
+      steer: t > 2 ? (t > 3 ? steer : 1) : 0,
+      handbrake: t > 2.1 && t < 2.25,
+    }), (s) => {
+      const slide = s.samples.filter((sample) => sample.t > 4)
+      expect(Math.min(...slide.map((sample) => sample.slip)) > 0.25, 'slide closed')
+      expect(s.end.speed > s.at(4).speed - 0.5, `speed ${s.at(4).speed.toFixed(1)} -> ${s.end.speed.toFixed(1)}`)
+      expect(s.minUp > 0.9, `up ${s.minUp}`)
+      expect(s.end.y > -1, 'left the test ground')
+      radius[name] = s.end.speed / Math.abs(s.end.yawRate)
+    }, 9)
+  }
+  if (!(radius.half > radius.full * 1.2)) {
+    console.error(`steering picks the drift line FAILED: ${JSON.stringify(radius)}`)
+    failures.push('steering picks the drift line')
+  } else console.log(`steering picks the drift line: ${radius.full.toFixed(0)} m at full, ${radius.half.toFixed(0)} m at half`)
+}
+
+await scenario('short corrections keep the drift', () => 0, (t) => input({
+  throttle: t > 3.3 && t < 3.6 ? 0 : 1,
+  steer: t < 2 ? 0 : (t > 4.3 && t < 4.7) ? -1 : (t > 5.6 && t < 6.2) ? 0 : 1,
+  handbrake: t > 2.1 && t < 2.25,
+}), (s) => {
+  expect(s.end.slip > 0.35, `slip ${s.end.slip}`)
+  expect(s.vehicle.flow > 0.9, `flow ${s.vehicle.flow}`)
+  expect(s.end.y > -1, 'left the test ground')
+}, 8)
+
+// Nitro for a held drift: a long slide pays more than the same time in short ones, grip driving pays nothing,
+// a short correction keeps the run going, and circling stops paying.
+{
+  const paid = {}
+  const on = (from, to, t) => t > from && t < to
+  const plans = {
+    long: (t) => ({ steer: t > 2 ? 1 : 0, handbrake: on(2.1, 2.25, t) }),
+    tapped: (t) => ({ steer: t < 2 || on(3.4, 4.4, t) ? (t < 2 ? 0 : -1) : 1, handbrake: on(2.1, 2.25, t) || on(4.6, 4.75, t) }),
+    grip: (t) => ({ steer: t > 2 ? 1 : 0 }),
+    corrected: (t) => ({ steer: t < 2 ? 0 : on(4, 4.3, t) ? -1 : 1, handbrake: on(2.1, 2.25, t) }),
+    circling: (t) => ({ steer: t > 2 ? 1 : 0, handbrake: on(2.1, 2.25, t) }),
+    burning: (t) => ({ steer: t > 2 ? 1 : 0, handbrake: on(2.1, 2.25, t) }),
+  }
+  for (const [name, plan] of Object.entries(plans)) {
+    const tank = createNitro(0)
+    tank.active = name === 'burning'
+    const run = createDriftNitro()
+    let sum = 0
+    await scenario(`drift nitro, ${name}`, () => 0, (t, body, vehicle) => {
+      const v = body.linvel()
+      sum += stepDriftNitro(run, tank, vehicle, Math.hypot(v.x, v.z), DT)
+      return input({ throttle: 1, ...plan(t) })
+    }, (s) => expect(s.end.y > -1, 'left the test ground'), name === 'circling' ? 11 : 6)
+    paid[name] = sum
+  }
+  const shown = Object.entries(paid).map(([name, sum]) => `${name} ${(sum * 100).toFixed(0)}%`).join(', ')
+  const ok = paid.long > 0.25 && paid.long < 0.5 && paid.tapped < paid.long * 0.6 && paid.grip === 0 && paid.burning === 0
+    && paid.corrected > paid.long * 0.7 && Math.abs(paid.circling - DRIFT_NITRO.most) < 0.01
+  if (ok) console.log(`drift nitro pays: ${shown}`)
+  else {
+    console.error(`drift nitro pays FAILED: ${shown}`)
+    failures.push('drift nitro pays')
+  }
+}
+
 await scenario('countersteer ends the drift straight', () => 0, (t) => input({
   throttle: 1,
   steer: t > 2 && t < 3 ? 1 : t >= 3 && t < 3.5 ? -1 : 0,
@@ -479,8 +548,8 @@ function drag(body) {
 }
 
 function addGround(world, heightAt) {
-  const x0 = -32
-  const x1 = 32
+  const x0 = -64
+  const x1 = 64
   const z0 = -15
   const z1 = 260
   const spacing = 1

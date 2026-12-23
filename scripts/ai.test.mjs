@@ -135,7 +135,7 @@ for (const r of order) {
   const laps = s.laps.map((x) => x.toFixed(1)).join(' / ')
   console.log(
     `${r.spec.name.padEnd(7)} finish ${r.finishTime?.toFixed(1) ?? 'DNF'}  laps ${laps}  top ${s.top.toFixed(0)} km/h  `
-    + `minUp ${s.minUp.toFixed(2)}  maxLean ${s.maxLean.toFixed(2)}  offRoad ${s.offRoad.toFixed(1)}s  nitro ${s.nitro.toFixed(1)}s  `
+    + `minUp ${s.minUp.toFixed(2)}  maxLean ${s.maxLean.toFixed(2)}  offRoad ${s.offRoad.toFixed(1)}s  nitro ${s.nitro.toFixed(1)}s  slides ${r.slides}  `
     + `respawns ${r.respawns}${s.reasons.length ? ` (${s.reasons.join(', ')})` : ''}${r.spec.isPlayer ? '' : `  playerHits ${s.playerHits}  rivalHits ${s.rivalHits}`}`,
   )
   if (!r.finished) failed = true

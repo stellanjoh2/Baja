@@ -102,12 +102,15 @@ motion crash camera. That is a big part of the game's personality, and also its 
 - **Steering** gets less sharp as speed rises, so the truck is twitchy in a hairpin and calm on a straight.
 - **Grip** changes with the ground: the dirt road, asphalt near the finish, loose sand, scrubby desert off the road
   (which costs time on purpose), grass, shallow water.
-- **Power drift:** a handbrake tap plus throttle starts a slide and holds it. Countersteer and throttle carry it
-  through the corner.
+- **Power drift:** a handbrake tap plus throttle starts a slide and holds it. Steering picks the line: full is
+  tight, easing off opens it up. Short corrections don't end it.
 - **Jumps:** in the air the player can pitch and roll the truck a little to line up the landing. Landings are
   heavy and settle the truck instead of bouncing it over.
 - **Nitro:** one tank, shown on the HUD. Full burns in 3 s and refills in 10 s, starting 0.8 s after letting go. It
-  needs 20% in the tank to start. A full tank at every race start.
+  needs 20% in the tank to start. A full tank at every race start. Holding a power drift for more than a second
+  fills it faster, up to half a tank a drift, but not while burning. A long, clean one round a bend is called
+  POWERSLIDE! and fills the whole tank. Ruin one with a crash, a spin or by leaving the road and it says
+  POWERSLIDE FAILED.
 - **Collisions:** trucks bump each other, smash fence planks loose and knock over cones and spectators. Walls,
   bridge parapets, boulders and buildings are solid.
 - **Recovery:** the player can reset at any time. A truck that's flipped, stuck or fallen off the world is put back
@@ -155,13 +158,16 @@ Today all four trucks are the same model with the same handling. Do you want:
 | Photo mode | P | (none yet) | (none) |
 | Menus | Mouse, Tab | D-pad or stick, A press, B back, bumpers change tab | Tap |
 
-Any driving key on the menu starts a race. W, or tapping GAS, skips the intro flight. Touch controls show on touch
+Any driving key on the menu starts a race. W, A / Cross on a gamepad, or tapping GAS, skips the intro flight. Touch controls show on touch
 screens (or always or never, in the settings), with the HUD moved around them: see docs/ui-guide.md.
 
 **[Built] Settings** (main menu and pause): video (resolution, shadows, brightness, colour), every screen effect
 on or off, sound and five volume levels, the HUD (on or off, size, km/h or mph, each part on its own) and the
 camera (starting view, field of view, shake, crash slow-motion, intro flight). Saved in the browser.
 See docs/ui-guide.md, section 6a.
+
+**[Built] Vibration** on a gamepad, while driving with it: hits, landings, nose slams, barrier scrapes, nitro, loose
+ground and slides. Strength in the settings (HUD tab). `src/game/rumble.js`.
 
 **[Proposed]** The right stick for looking around on the gamepad.
 
@@ -177,6 +183,8 @@ Developer keys (F, F3, F4, F5, M and the tuning panel) are tools for the team, n
 - **3 laps.** A lap is about **1,425 m**.
 - **7 gates** in order: Start/Finish, CP1 to CP6. A lap only counts through all of them, so a short cut costs the
   lap. CP2 sits at the top of the mesa hairpin and CP3 down on the ocean drive, which stops the two obvious cuts.
+  Passing one wide on the shoulder counts. A shortcut past one puts the truck back just before it, with the note
+  "Missed a checkpoint" (`nextGateOnRoad()` in `src/race.js`, tested by `scripts/gates.test.mjs`).
 - Position, race time, lap time and best lap on the HUD. **Best lap** is saved in the browser.
 - Finishing shows place, total time and best lap or "New best lap".
 
@@ -204,7 +212,9 @@ to each camera on its own, and a small label names the one that is on. It double
 
 The rivals drive the same physics truck as the player, on a planned racing line with a safe speed for every
 stretch. They brake a little earlier than they need to, leave room when passing, line up carefully for the jump and
-the bridges, and recover on their own when they go off. They don't drift.
+the bridges, and recover on their own when they go off. They powerslide
+through the long bends when the road round them is clear, and a good one fills their tank by the same rules as
+the player's. They take the hairpin before the jump without a slide, to get a straight, fast run-up.
 
 **[Proposed] Personalities.** Give each a face and a voice line or two on the finish card:
 

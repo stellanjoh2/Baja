@@ -51,7 +51,7 @@ export function fixedBox(world, RAPIER, obj, half, groups = WORLD_GROUPS, slick 
   const desc = RAPIER.ColliderDesc.cuboid(...half)
   // A slick wall has no grip: a truck that rubs it slides along instead of being spun out.
   if (slick) desc.setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0)
-  world.createCollider(
+  return world.createCollider(
     desc
       .setCollisionGroups(groups)
       .setTranslation(obj.position.x, obj.position.y, obj.position.z)

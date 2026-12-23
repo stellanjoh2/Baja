@@ -1,4 +1,4 @@
-import { GATES, pointAtT } from './track.js'
+import { GATES, pointAtT, TRACK_LENGTH } from './track.js'
 
 // Bumped when the lap's length changes, last for the gorge and its tall bridge: old times no longer compare.
 const BEST_KEY = 'madcup-best-lap-gorge'
@@ -54,6 +54,23 @@ export function crossedGate(px, pz, x, z, gate) {
   const u = cross(qpx, qpz, rx, rz) / denom
   if (t < -EPS || t > 1 + EPS || u < -EPS || u > 1 + EPS) return false
   return rx * gate.fx + rz * gate.fz > 0
+}
+
+// The farthest the nearest road point moves in one step from running wide or clipping a corner is about 36 m.
+// Shortcuts that skip a checkpoint start at 61 m.
+const CUT = 50
+
+// The next checkpoint, for a truck whose nearest road point went from one spot on the lap to another in a step.
+// The painted line is only as wide as the asphalt, so this counts a truck that passes it on the shoulder.
+// 'passed', 'cut' for a shortcut past it, else null.
+export function nextGateOnRoad(state, fromS, toS) {
+  const wrap = (s) => ((s % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH
+  const moved = wrap(toS - fromS)
+  // Past half a lap it is rolling backwards.
+  if (moved === 0 || moved > TRACK_LENGTH / 2) return null
+  const toGate = wrap(pointAtT(GATES[state.nextGate].t).s - fromS)
+  if (toGate === 0 || toGate > moved) return null
+  return moved > CUT ? 'cut' : 'passed'
 }
 
 export function createRace() {

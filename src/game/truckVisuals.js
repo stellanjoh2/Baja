@@ -4,6 +4,8 @@ import * as THREE from 'three/webgpu'
 import { groundColorAt, onPavement } from '../track.js'
 import { CORNERS, poseWheels } from '../truck.js'
 import { clamp } from '../track/math.js'
+import { padInUse } from './input.js'
+import { previewRumbleOn, updateRumble } from './rumble.js'
 import { game } from './state.js'
 import { settings } from '../settings.js'
 
@@ -24,6 +26,8 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
   const tireContacts = CORNERS.map((corner) => ({
     x: 0, y: 0, z: 0, grounded: false, paved: false, slip: 0, front: wheels[corner].front, color: [0, 0, 0],
   }))
+
+  previewRumbleOn(padInUse)
 
   function captureState(pos, quat, vel) {
     const t = body.translation()
@@ -86,7 +90,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     camera.getWorldDirection(hearDir)
     const replayHear = game.autoRace && !game.placeMode && !document.body.classList.contains('hud-free')
       && (race.phase === 'racing' || race.phase === 'finished')
-    juice.update(game.paused ? dt : simDt, {
+    const sample = {
       paused: game.paused,
       wheels: tireContacts,
       velocity,
@@ -103,7 +107,9 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       rivals: rivals.list,
       spatial: replayHear,
       listen: { x: camera.position.x, z: camera.position.z, fx: hearDir.x, fz: hearDir.z },
-    })
+    }
+    juice.update(game.paused ? dt : simDt, sample)
+    updateRumble(dt, padInUse(), !game.paused && !game.autoRace && race.phase === 'racing', sample)
     car.landingImpact = 0
     game.hud.setNitro(nitro.amount, nitro.active)
     game.hud.setSpeed(car.kmh)

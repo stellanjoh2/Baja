@@ -50,6 +50,7 @@ dependency order: each may import only from files above it.
 | `game/trucks.js` | loads the trucks and makes `car`, the player's truck and its state | 78 |
 | `game/truckVisuals.js` | truck pose between physics steps, dust, flames, engine sound, gauges | 107 |
 | `game/contacts.js` | truck bumps, object hits, fence breaks | 101 |
+| `game/rumble.js` | controller vibration: knocks from hits and landings, a light bed from nitro and ground | 125 |
 | `game/hudMotion.js` | how driving moves the race HUD: turns, jumps, nitro, hits | 100 |
 | `game/simulate.js` | one physics step, reset, flip and stuck checks | 254 |
 | `game/raceFlow.js` | start, restart, menu, HUD buttons, race readout | 149 |
@@ -76,6 +77,8 @@ dependency order: each may import only from files above it.
 
 - `node scripts/world-hash.mjs save <file>` before a change that shouldn't alter the world, then
   `node scripts/world-hash.mjs check <file>` after. The match is exact. Shaders aren't covered.
+- `node scripts/crash.test.mjs` after a change to `crashBounce.js` (the player thrown back off solid things), and
+  `node scripts/barrier.test.mjs --player`
 - `node scripts/ai.test.mjs`, `node scripts/vehicle.test.mjs`, `node scripts/barrier.test.mjs`, `npx vite build`
 
 ## Left as they were
