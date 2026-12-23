@@ -161,6 +161,20 @@
 .hud .btn.btn-alt:hover, .pause .btn.btn-alt:hover, .settings .btn.btn-alt:hover { background: var(--gloss-cream); }
 .menu .btn { width: 100%; box-sizing: border-box; padding: 17px 24px 16px; font-size: 22px; }
 .menu .btn + .btn { margin-top: 14px; }
+/* The menu's buttons and the difficulty behind RACE share one place, so the logo stays put between them. */
+.menu-pages { display: grid; width: 100%; }
+.menu-page { grid-area: 1 / 1; min-width: 0; visibility: hidden; }
+.menu-page.on { visibility: visible; }
+.menu-label {
+  margin: 0 0 12px;
+  font-size: 17px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cream);
+  -webkit-text-stroke: 5px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 var(--ink);
+}
 .starts-label { margin: 28px 0 10px; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(246, 236, 210, 0.75); }
 .starts { display: flex; flex-wrap: wrap; gap: 8px; }
 .starts[hidden] { display: none; }
@@ -811,6 +825,7 @@
   .menu h1 img { max-height: 30vh; }
   .menu .btn { padding: 12px 20px 11px; font-size: 18px; }
   .menu .btn + .btn { margin-top: 10px; }
+  .menu-label { margin-bottom: 8px; font-size: 14px; }
   .menu p { margin-bottom: 14px; font-size: 14px; }
   .accent { margin: 10px 0 8px; }
   .starts-label { margin-top: 16px; }
@@ -899,6 +914,9 @@
 .menu.is-in > * { animation: rise-in 0.55s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 55ms + 120ms); }
 .menu.is-in > h1 { animation: logo-drop 0.75s var(--ease-back) backwards 60ms; }
 .menu.is-in > .accent { animation: wipe-in 0.4s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 55ms + 120ms); }
+/* The buttons come one by one after the logo, or at once (--after 0) when RACE and BACK swap the pages. */
+.menu.is-in > .menu-pages { animation: none; }
+.menu.is-in .menu-page.on > * { animation: rise-in 0.45s var(--ease-out) backwards; animation-delay: calc((var(--i, 0) + var(--after, 5)) * 45ms); }
 .menu .btn-go::after, .finish .btn-go::after {
   content: '';
   position: absolute;
@@ -912,7 +930,7 @@
   pointer-events: none;
 }
 /* While the screen wipe covers it, the menu waits, then plays in as it is uncovered. */
-.ui-wiping .menu.is-in, .ui-wiping .menu.is-in > *, .ui-wiping .menu.is-in > h1 { animation-play-state: paused; }
+.ui-wiping .menu.is-in, .ui-wiping .menu.is-in > *, .ui-wiping .menu.is-in > h1, .ui-wiping .menu.is-in .menu-page.on > * { animation-play-state: paused; }
 .menu.is-leaving { animation: panel-out 0.3s var(--ease-in) both; }
 .menu.is-leaving > * { animation: slide-out-left 0.26s var(--ease-in) both; animation-delay: calc(var(--i, 0) * 18ms); }
 /* A modal over the menu: the menu fades away, so only the card and the dimmed world remain.
@@ -920,7 +938,7 @@
    Entrance animations pause so they cannot hold the panel opaque while the fade is trying to run. */
 .menu { transition: opacity 0.28s var(--ease-out); }
 .menu.has-settings { opacity: 0; pointer-events: none; transition: opacity 0.25s var(--ease-out); }
-.menu.has-settings, .menu.has-settings > * { animation-play-state: paused; }
+.menu.has-settings, .menu.has-settings > *, .menu.has-settings.is-in .menu-page.on > * { animation-play-state: paused; }
 
 @keyframes panel-in { from { transform: translateX(-60px); opacity: 0; } }
 @keyframes panel-out { to { transform: translateX(-80px); opacity: 0; } }

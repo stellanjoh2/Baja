@@ -44,7 +44,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     const grid = gridPose(car.slot, car.startPoint?.s)
     begin(race, car.startPoint ? nearestOnTrack(grid.x, grid.z).s : null)
     respawn(null, grid)
-    rivals.reset(car.startPoint)
+    // Auto-race always shows the rivals at their best.
+    rivals.reset(car.startPoint, online || asAuto ? 'hard' : game.hud.difficulty())
     fences.reset()
     nitro.amount = 1
     nitro.active = false

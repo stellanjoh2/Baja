@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from './ai.js'
+import { DIFFICULTY, DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from './ai.js'
 import { gridPose, groundColorAt, onPavement } from './track.js'
 import { CORNERS, paintTruck, poseWheels, rigTruck } from './truck.js'
 import { createTruckBody, createVehicle } from './vehicle.js'
@@ -70,9 +70,10 @@ export function createRivals(world, scene, template) {
   return {
     list,
     connectLife(made) { life = made },
-    // `start` is one of START_POINTS, or null for the start line.
-    reset(start = null) {
+    // `start` is one of START_POINTS, or null for the start line. `difficulty` is a key of DIFFICULTY in ai.js.
+    reset(start = null, difficulty = 'hard') {
       for (const r of list) {
+        r.racer.level = DIFFICULTY[difficulty] ?? DIFFICULTY.hard
         startRacer(r.racer, gridPose(r.slot, start?.s), !!start)
         capture(r, r.prevPos, r.prevQuat)
         r.grounded = 4

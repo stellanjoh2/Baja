@@ -86,6 +86,11 @@ const STATES = {
     racing({ phase: 'menu' })
     hud.setMenuVisible(true)
   },
+  'Menu: difficulty': () => {
+    racing({ phase: 'menu' })
+    hud.setMenuVisible(true)
+    hud.openDifficulty()
+  },
   'Intro: keyboard': () => {
     racing({ phase: 'countdown' })
     hud.setSkip('SPACEBAR TO SKIP')
@@ -349,6 +354,7 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Escape') {
     if (hud.settingsOpen()) hud.closeSettings()
     else if (hud.lobbyOpen()) hud.closeLobby()
+    else hud.closeDifficulty()
   }
 })
 // For scripted recordings (scripts/record_ui_video.cjs): the HUD and the helpers above.

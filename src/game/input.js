@@ -111,7 +111,10 @@ window.addEventListener('keydown', (event) => {
     if (document.pointerLockElement) return
     // Some browsers still deliver the Esc that just released pointer lock.
     if (performance.now() - unlockPausedAt < 300) return
-    if (onStartMenu() && !game.paused) return
+    if (onStartMenu() && !game.paused) {
+      game.hud?.closeDifficulty()
+      return
+    }
     setPaused(!game.paused)
   }
   if (game.paused) return
@@ -173,7 +176,7 @@ function topLayer() {
 }
 // Up and down skip the tabs that aren't chosen: left and right change tab.
 function choices(layer) {
-  return [...layer.querySelectorAll('button, input[type=range]')].filter((el) => el.offsetParent !== null && !el.disabled
+  return [...layer.querySelectorAll('button, input[type=range]')].filter((el) => el.offsetParent !== null && !el.disabled && !el.closest('[inert]')
     && !el.matches('.settings-tab:not([aria-selected="true"])'))
 }
 function moveFocus(layer, step) {
@@ -275,6 +278,7 @@ function pollPad(now) {
     if (inSettings) game.hud.closeSettings()
     else if (game.hud.lobbyOpen()) game.hud.closeLobby()
     else if (game.paused || (game.online && !game.hud.lobbyOpen())) setPaused(false)
+    else if (onStartMenu()) game.hud.closeDifficulty()
   }
 }
 requestAnimationFrame(pollPad)

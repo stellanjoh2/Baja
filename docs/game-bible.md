@@ -229,9 +229,9 @@ where the road runs beside a drop. The knobs are `TEMPER` and each driver's `wil
 - **Rook**, the brawler. Defends the inside, leans on you in the corners.
 - **Moss**, the local hero. Slowest, loved by the crowd, cheered louder than anyone.
 
-**[Open] Difficulty.** Today there is one level. Options: a choice of Easy / Normal / Hard that scales the rivals'
-pace (recommended), or rubber-banding that keeps the pack close. Rubber-banding is easy to feel and players often
-dislike it, so it's not the recommendation.
+**Difficulty [Built].** RACE asks for Easy or Hard, and the last choice is kept. Hard is the rivals as described
+above. On Easy they take bends slower, have a lower top speed, use a weaker nitro less often and don't lean on other
+trucks (`DIFFICULTY` in `ai.js`). There is no rubber-banding. Auto-race is always Hard.
 
 ---
 
@@ -420,7 +420,6 @@ cameras plus crash, broadcast and photo modes, auto-race, full sound and music, 
 **Stage 1. A finished single race.** Polish what's here until one race feels complete.
 - Driving feel locked in (the baseline is protected, not changed).
 - 60 fps on the target machine.
-- Difficulty levels.
 - Gamepad covers everything (section 6).
 - On-screen calls for big moments (section 11).
 - Rival names and faces.
@@ -461,7 +460,7 @@ should use invented names. Are any of today's billboards or the promo video a re
 2. **Crowd:** keep slapstick crowd hits, make the crowd dodge, or fence it off? (§4)
 3. **Platform:** are phones and tablets a target? (§3)
 4. **Trucks:** one truck with liveries, several classes, or upgrades? (§5.4)
-5. **Difficulty:** levels, rubber-banding, or neither? (§7.3)
+5. **Difficulty:** decided, Easy and Hard (§7.3)
 6. **Rival personalities:** yes to Vega, Rook and Moss as characters? (§7.3)
 7. **Stretch names and order:** please correct §8.1 from your own laps.
 8. **More tracks:** reverse first, other routes, or a new place? (§8.4)

@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat'
-import { DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from '../src/ai.js'
+import { DIFFICULTY, DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from '../src/ai.js'
 import { TRACK_HALF, TRACK_LENGTH, addBridgeCollider, addGroundCollider, gridPose, groundGrid } from '../src/track.js'
 import { createBarrierGlide } from '../src/barrierGlide.js'
 import { hitCost } from '../src/game/damage.js'
@@ -19,6 +19,8 @@ const trace = process.argv.includes('--trace')
 const traceAll = process.argv.includes('--all')
 // --calm: the same drivers without their temper, to compare with.
 const calm = process.argv.includes('--calm')
+// --easy: the rivals as they drive on Easy. The stand-in for the player stays the same.
+const easy = process.argv.includes('--easy')
 const seed = Number(process.argv.find((a) => a.startsWith('--seed='))?.slice(7) ?? 1)
 
 function rng(s) {
@@ -41,6 +43,7 @@ const racers = specs.map((spec, i) => {
   const body = createTruckBody(world)
   const vehicle = createVehicle(world, body, CORNERS)
   const racer = createRacer(world, body, vehicle, spec, random)
+  if (easy && !spec.isPlayer) racer.level = DIFFICULTY.easy
   startRacer(racer, gridPose(solo ? 0 : [0, 1, 2, 3][i]))
   racer.stats = { laps: [], lapStart: 0, minUp: 1, maxLean: 0, offRoad: 0, nitro: 0, top: 0, reasons: [], playerHits: 0, rivalHits: 0, hurt: 0 }
   return racer

@@ -7,6 +7,7 @@ import { createTouchControls } from './touchControls.js'
 import { uiSound } from './uiSound.js'
 
 const START_KEY = 'madcup-debug-start'
+const DIFFICULTY_KEY = 'bounce-club-difficulty'
 // The outline colour of the interface (--ink in index.html).
 const INK = '#141210'
 
@@ -78,16 +79,68 @@ export function createHud(startNames = []) {
   const tagline = add('p', null, menu, 'Three laps. Three rivals. ')
   add('span', 'tag-keys', tagline, 'Shift for nitro.')
   add('span', 'tag-touch', tagline, 'Hold NITRO to boost.')
-  const playBtn = add('button', 'btn btn-go', menu, 'RACE')
+  // Two pages of buttons in one place: the menu itself, and the difficulty that RACE asks for.
+  const menuPages = add('div', 'menu-pages', menu)
+  const mainPage = add('div', 'menu-page on', menuPages)
+  const playBtn = add('button', 'btn btn-go', mainPage, 'RACE')
   playBtn.type = 'button'
-  const createBtn = add('button', 'btn btn-alt', menu, 'CREATE LOBBY')
+  const createBtn = add('button', 'btn btn-alt', mainPage, 'CREATE LOBBY')
   createBtn.type = 'button'
-  const joinMenuBtn = add('button', 'btn btn-alt', menu, 'JOIN LOBBY')
+  const joinMenuBtn = add('button', 'btn btn-alt', mainPage, 'JOIN LOBBY')
   joinMenuBtn.type = 'button'
-  const autoBtn = add('button', 'btn btn-alt', menu, 'AUTO-RACE')
+  const autoBtn = add('button', 'btn btn-alt', mainPage, 'AUTO-RACE')
   autoBtn.type = 'button'
-  const menuSettingsBtn = add('button', 'btn btn-alt', menu, 'SETTINGS')
+  const menuSettingsBtn = add('button', 'btn btn-alt', mainPage, 'SETTINGS')
   menuSettingsBtn.type = 'button'
+  const levelPage = add('div', 'menu-page', menuPages)
+  levelPage.inert = true
+  add('div', 'menu-label', levelPage, 'Difficulty')
+  const levelBtns = ['easy', 'hard'].map((level) => {
+    const btn = add('button', 'btn', levelPage, level.toUpperCase())
+    btn.type = 'button'
+    btn.dataset.level = level
+    return btn
+  })
+  const levelBackBtn = add('button', 'btn btn-alt', levelPage, 'BACK')
+  levelBackBtn.type = 'button'
+  // The last choice is kept. It is the yellow button, and what driving off the menu starts.
+  let difficulty = 'hard'
+  try { if (localStorage.getItem(DIFFICULTY_KEY) === 'easy') difficulty = 'easy' } catch {}
+  function setDifficulty(level) {
+    difficulty = level
+    for (const btn of levelBtns) {
+      btn.classList.toggle('btn-go', btn.dataset.level === level)
+      btn.classList.toggle('btn-alt', btn.dataset.level !== level)
+    }
+    try { localStorage.setItem(DIFFICULTY_KEY, level) } catch {}
+  }
+  setDifficulty(difficulty)
+  const levelsOpen = () => levelPage.classList.contains('on')
+  function showLevels(open) {
+    if (levelsOpen() === open) return
+    // Swapped by hand, the buttons don't wait for the logo as they do when the whole menu plays in.
+    menuPages.style.setProperty('--after', 0)
+    mainPage.classList.toggle('on', !open)
+    levelPage.classList.toggle('on', open)
+    mainPage.inert = open
+    levelPage.inert = !open
+  }
+  function openLevels() {
+    showLevels(true)
+    levelBtns.find((btn) => btn.dataset.level === difficulty).focus({ preventScroll: true })
+  }
+  function closeLevels() {
+    if (!levelsOpen()) return
+    showLevels(false)
+    playBtn.focus({ preventScroll: true })
+  }
+  // Space presses the button in focus here. Left to the game it would drive off on the last choice (input.js).
+  levelPage.addEventListener('keydown', (event) => {
+    if (event.code !== 'Space') return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) event.target.click()
+  })
 
   // Index into startNames, or -1 for the start line. Kept through reloads of this tab.
   // The picker is a developer tool: builds always start at the line.
@@ -110,6 +163,8 @@ export function createHud(startNames = []) {
   }
   pickStart(startIndex)
   stagger(menu)
+  stagger(mainPage)
+  stagger(levelPage)
   // The menu plays in again as the loading screen leaves (loading.js), so it isn't spent behind it.
   window.addEventListener('bounce:ready', () => {
     if (!menu.classList.contains('is-hidden')) replay(menu, 'is-in')
@@ -460,7 +515,13 @@ export function createHud(startNames = []) {
   let leaveFn = () => {}
   let menuFn = () => {}
   let flashGen = 0
-  playBtn.addEventListener('click', () => playFn())
+  playBtn.addEventListener('click', () => { if (!wiping) openLevels() })
+  for (const btn of levelBtns) btn.addEventListener('click', () => {
+    if (wiping) return
+    setDifficulty(btn.dataset.level)
+    playFn()
+  })
+  levelBackBtn.addEventListener('click', () => { if (!wiping) closeLevels() })
   // Not while a race is already on its way in under the wipe.
   createBtn.addEventListener('click', () => { if (!wiping) friendFn() })
   joinMenuBtn.addEventListener('click', () => { if (!wiping) joinFn() })
@@ -486,8 +547,8 @@ export function createHud(startNames = []) {
   document.addEventListener('click', (event) => {
     const el = event.target.closest?.(PRESSABLE)
     if (!el || !el.closest('.hud, .pause, .settings')) return
-    if (el === backBtn) uiSound.back()
-    else if (el.classList.contains('btn-go')) uiSound.confirm()
+    if (el === backBtn || el === levelBackBtn) uiSound.back()
+    else if (el.classList.contains('btn-go') || el.dataset.level) uiSound.confirm()
     else if (el.classList.contains('switch')) uiSound.toggle(el.getAttribute('aria-pressed') !== 'true')
     else if (el.classList.contains('btn')) uiSound.select()
     else if (!el.classList.contains('set-range')) uiSound.tick()
@@ -800,6 +861,17 @@ export function createHud(startNames = []) {
     startIndex() {
       return startIndex
     },
+    // 'easy' or 'hard': the last one picked under RACE.
+    difficulty() {
+      return difficulty
+    },
+    openDifficulty: openLevels,
+    // Esc and the gamepad's B go back too (input.js), with the same sound as BACK.
+    closeDifficulty() {
+      if (!levelsOpen() || wiping) return
+      uiSound.back()
+      closeLevels()
+    },
     onResume(fn) {
       resumeFn = fn
     },
@@ -1043,6 +1115,8 @@ export function createHud(startNames = []) {
       if (visible) {
         if (!menu.classList.contains('is-hidden') && !menu.classList.contains('is-leaving')) return
         menu.classList.remove('is-hidden', 'is-leaving')
+        showLevels(false)
+        menuPages.style.removeProperty('--after')
         replay(menu, 'is-in')
         return
       }

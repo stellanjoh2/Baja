@@ -366,6 +366,19 @@ export const DRIVERS = [
   { name: 'Moss', color: RED, pace: 1.28, nitroChance: 0.88, slideChance: 0.75, bias: 0.0, wild: 1.1 },
 ]
 
+// What the race's difficulty does to every rival, on top of its own spec. Hard is the drivers as they are above.
+export const DIFFICULTY = {
+  hard: {
+    pace: 1, // share of the driver's own pace through the bends
+    top: Infinity, // never tries to go faster than this, m/s
+    wild: 1, // share of its temper: wandering off the line and braking late
+    shove: true, // leans on trucks beside it
+    nitro: 1.6, // how hard its nitro pushes; the player's is 1
+    eager: 1, // share of the chances to light the nitro that it takes
+  },
+  easy: { pace: 0.66, top: 24, wild: 0.6, shove: false, nitro: 1, eager: 0.4 },
+}
+
 function createMood() {
   return { hold: 0, aim: 0, sway: 0, push: 1, victim: null, shove: 0, rest: 6 }
 }
@@ -374,6 +387,7 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
   const segs = Math.ceil(L / 10)
   const racer = {
     spec,
+    level: DIFFICULTY.hard,
     body,
     vehicle,
     world,
@@ -458,7 +472,7 @@ function lowerPace(racer, s, span, factor) {
 // Moves the driver's mood on: where it wanders, whether it brakes late, and whom it is leaning on.
 function stepMood(racer, dt, others) {
   const { me, mood, random } = racer
-  const wild = racer.spec.wild ?? 0
+  const wild = (racer.spec.wild ?? 0) * racer.level.wild
   if (!wild) return mood
   const between = ([a, b]) => a + (b - a) * random()
   mood.hold -= dt
@@ -480,7 +494,7 @@ function stepMood(racer, dt, others) {
     mood.victim = null
     mood.rest = between(TEMPER.rest) / wild
   }
-  if (!mood.victim && mood.rest <= 0 && able) {
+  if (!mood.victim && mood.rest <= 0 && able && racer.level.shove) {
     mood.victim = others.find(fits) ?? null
     mood.shove = TEMPER.shove
   }
@@ -674,7 +688,7 @@ export function driveRacer(racer, dt, others, phase) {
 
   judgeSlide(racer, dt)
   const v = Math.max(me.speed, 0)
-  const spec = racer.spec
+  const { spec, level } = racer
   const bias = spec.bias * clamp(1 - Math.abs(sample(line, me.s)) / 4, 0, 1)
 
   // Where to aim: the racing line some way ahead, bent around traffic.
@@ -730,13 +744,13 @@ export function driveRacer(racer, dt, others, phase) {
 
   // Target speed from the plan, read far enough ahead to cover reaction and pedal lag.
   const seg = Math.floor(wrapS(me.s) / 10) % racer.pace.length
-  const pace = racer.pace[seg] * spec.pace * mood.push
+  const pace = racer.pace[seg] * spec.pace * level.pace * mood.push
   // Short look-ahead: brake later and carry more speed into the corner.
   const reaction = 1.3 + v * 0.3
   let target = Math.min(sample(vmax, me.s + reaction), sample(vmax, me.s + reaction + v * 0.26)) * pace
   // Pace pushes the corners. Crests and the jump stay at the float limit so a faster run still lands.
   target = Math.min(target, minAhead(crestCap, me.s, Math.max(18, v * 0.4)))
-  target = Math.min(target, traffic.speedCap)
+  target = Math.min(target, traffic.speedCap, level.top)
   // Can the truck actually bend onto the aim point at this speed? If not, slow until it can.
   const needed = Math.abs(2 * Math.sin(alpha)) / reach
   if (needed > 1e-3) target = Math.min(target, Math.max(Math.sqrt((sliding ? SLIDE.lateral : TUNE.lateral * 1.28) / needed), 5))
@@ -820,7 +834,7 @@ export function driveRacer(racer, dt, others, phase) {
   // Nitro. A burn lifts the front wheels, so wheels off the ground must not end it, and neither
   // must a small steering correction: once lit it runs until the tank is dry or a bend is coming.
   racer.nitroLock -= dt
-  const spare = (span) => Math.min(minAhead(vmax, me.s, span) * pace, minAhead(crestCap, me.s, span)) - v
+  const spare = (span) => Math.min(minAhead(vmax, me.s, span) * pace, minAhead(crestCap, me.s, span), level.top) - v
   const clear = traffic.blockedAhead > 20 && !sliding
   if (racer.nitroOn) {
     const bend = spare(Math.max(12, v * NITRO_PLAN.bend)) < 1 || Math.abs(steer) > NITRO_PLAN.steer
@@ -828,17 +842,17 @@ export function driveRacer(racer, dt, others, phase) {
   } else if (clear && racer.tank.amount > 0.4 && Math.abs(steer) < 0.25 && me.grounded === 4 && me.up.y > 0.9 && racer.danger < 0.05
     && swingAhead(me.s, Math.max(14, v * 1.1), me.fwd) < NITRO_PLAN.turn) {
     if (spare(Math.max(NITRO_PLAN.min, v * NITRO_PLAN.long)) > NITRO_PLAN.room) {
-      // A long stretch: always go, and empty the tank.
-      racer.nitroOn = true
-      racer.nitroLock = 3.6
+      // A long stretch: always go, and empty the tank. An easier rival lets some of them pass.
+      if (level.eager === 1 || (racer.nitroLock <= 0 && racer.random() < level.eager)) racer.nitroOn = true
+      if (racer.nitroOn || racer.nitroLock <= 0) racer.nitroLock = 3.6
     } else if (racer.nitroLock <= 0 && spare(Math.max(30, v * 2.2)) > 4.5) {
       const behindPlayer = others.some((o) => o.isPlayer && racer.progress.value < o.progress)
-      racer.nitroOn = racer.random() < spec.nitroChance + (behindPlayer ? 0.22 : 0)
+      racer.nitroOn = racer.random() < (spec.nitroChance + (behindPlayer ? 0.22 : 0)) * level.eager
       racer.nitroLock = racer.nitroOn ? 3.6 : 2.25
     }
   }
-  // AI nitro hits harder and rebuilds faster than the player's, so they keep the lead on straights.
-  input.nitro = stepNitro(racer.tank, racer.nitroOn && throttle > 0.5, dt) * 1.6
+  // On Hard, AI nitro hits harder than the player's, so they keep the lead on straights.
+  input.nitro = stepNitro(racer.tank, racer.nitroOn && throttle > 0.5, dt) * level.nitro
   if (input.nitro === 0 && racer.tank.cooldown <= 0) {
     racer.tank.amount = Math.min(1, racer.tank.amount + NITRO.refill * 0.61 * dt)
   }
