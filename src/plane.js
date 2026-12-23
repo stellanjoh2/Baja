@@ -19,7 +19,8 @@ const TAIL_INSET = 1.6
 
 // One plain, level circle over the edge of the island, the way the cars race: clockwise seen from
 // above. It passes 30 m inside the lighthouse, and nothing on the ground within 13 m of it stands
-// over 20 m. He does not steer round the balloons or the helicopter.
+// over 20 m. He does not steer round the helicopter. The balloons that
+// cross his circle ride above him (SPOTS in balloons.js).
 const CENTER = { x: -45, z: -15 }
 const RADIUS = 235
 // Height, this far under the top of the lighthouse.
