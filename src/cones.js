@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
-import { pointAtS, terrainHeight, TRACK_HALF } from './track.js'
+import { groundFace, pointAtS, terrainHeight, TRACK_HALF } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { markSoft } from './softProps.js'
 import { makeStepBlend } from './stepBlend.js'
@@ -52,31 +52,64 @@ const RUNS = [
   { s0: 1207, s1: 1265, side: 1 },
   // Inside of the left-hander at the top of the climb.
   { s0: 1293, s1: 1319, side: 1 },
+  // The edge itself, where the drivable ground ends soon after the road and nothing else shows it.
+  // spacing: wider than on a corner, so a long run reads as a line without crowding the view.
+  // East S: the bank down to the water between its barriers.
+  { s0: 212, s1: 234, side: 1, spacing: 7 },
+  // Into the chicane, over the drop.
+  { s0: 276, s1: 296, side: 1, spacing: 7 },
+  // Outside of the way into the big hairpin, up to its barriers, and on from them to the farm fence.
+  { s0: 408, s1: 445, side: -1, spacing: 7 },
+  { s0: 489, s1: 498, side: -1 },
+  // Outside of the kink on the hilltop.
+  { s0: 568, s1: 594, side: -1, spacing: 7 },
+  // The waterfront: the sea starts 3 m from the road. The bank falls away right at the edge, so these stand on it.
+  { s0: 675, s1: 754, side: 1, spacing: 8.5, lateral: TRACK_HALF },
+  // Funnels onto the tall bridge and off it along the river bank.
+  { s0: 936, s1: 946, side: -1 },
+  { s0: 936, s1: 946, side: 1 },
+  { s0: 998, s1: 1028, side: -1, spacing: 7 },
+  // The same at the stone bridge.
+  { s0: 1086, s1: 1097, side: -1 },
+  { s0: 1086, s1: 1097, side: 1 },
+  { s0: 1149, s1: 1160, side: 1 },
+  // Beach loop: the sea side before and after the corner's own cones, then both sides up the hill.
+  { s0: 1184, s1: 1203, side: 1, spacing: 7 },
+  { s0: 1270, s1: 1288, side: 1, spacing: 7 },
+  { s0: 1324, s1: 1350, side: -1, spacing: 7 },
+  { s0: 1326, s1: 1350, side: 1, spacing: 7 },
 ]
 
-function poseAt(s, side) {
+// The ground is drawn and driven on as flat triangles, which stand a little off the smooth height. A cone set
+// into one was thrown out of it and lay on its side before the race began.
+function groundAt(x, z) {
+  return groundFace(x, z)?.y ?? terrainHeight(x, z)
+}
+
+function poseAt(s, { side, lateral = LATERAL }) {
   const p = pointAtS(s)
-  const lat = side * LATERAL
+  const lat = side * lateral
   const x = p.x + p.fz * lat
   const z = p.z - p.fx * lat
-  return { x, z, y: terrainHeight(x, z), yaw: p.yaw }
+  return { x, z, y: groundAt(x, z), yaw: p.yaw }
 }
 
 export function coneSpots() {
   const spots = []
   for (const run of RUNS) {
+    const spacing = run.spacing ?? SPACING
     let prev = null
-    let acc = SPACING
+    let acc = spacing
     for (let s = run.s0; s <= run.s1 + 1e-4; s += 0.05) {
-      const p = poseAt(s, run.side)
+      const p = poseAt(s, run)
       if (prev) acc += Math.hypot(p.x - prev.x, p.z - prev.z)
-      if (acc >= SPACING - 1e-4) {
-        const back = poseAt(s - RADIUS, run.side)
-        const front = poseAt(s + RADIUS, run.side)
+      if (acc >= spacing - 1e-4) {
+        const back = poseAt(s - RADIUS, run)
+        const front = poseAt(s + RADIUS, run)
         const rx = Math.cos(p.yaw)
         const rz = -Math.sin(p.yaw)
-        const yR = terrainHeight(p.x + rx * RADIUS, p.z + rz * RADIUS)
-        const yL = terrainHeight(p.x - rx * RADIUS, p.z - rz * RADIUS)
+        const yR = groundAt(p.x + rx * RADIUS, p.z + rz * RADIUS)
+        const yL = groundAt(p.x - rx * RADIUS, p.z - rz * RADIUS)
         spots.push({
           x: p.x,
           y: p.y + 0.01,

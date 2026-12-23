@@ -100,6 +100,8 @@ motion crash camera. That is a big part of the game's personality, and also its 
 - A heavy Baja truck: 2,720 kg, four-wheel suspension with a lot of travel, body roll, dive under braking and
   squat under power. The suspension sways as much as it can without a tire ever clipping the body.
 - **Steering** gets less sharp as speed rises, so the truck is twitchy in a hairpin and calm on a straight.
+  A person's truck bites harder while steering than the rivals' do, for a tighter line at speed. It has more engine
+  off the boost and more drive grip uphill too, to make up for how much more it squats and sways.
 - **Grip** changes with the ground: the dirt road, asphalt near the finish, loose sand, scrubby desert off the road
   (which costs time on purpose), grass, shallow water.
 - **Power drift:** a handbrake tap plus throttle starts a slide and holds it. Steering picks the line: full is
@@ -114,7 +116,8 @@ motion crash camera. That is a big part of the game's personality, and also its 
 - **Collisions:** trucks bump each other, smash fence planks loose and knock over cones and spectators. Walls,
   bridge parapets, boulders and buildings are solid.
 - **Recovery:** the player can reset at any time. A truck that's flipped, stuck or fallen off the world is put back
-  on the road automatically.
+  on the road automatically. Run past the edge of the drivable ground and there are 2.5 s to steer back, up to 8 m
+  out; further than that, or down a drop, it is put back at once.
 
 ### 5.2 The player's truck [Built]
 
@@ -259,7 +262,8 @@ Positions are fractions of the lap; metres are approximate.
 - The road rides a low berm. Off it, the desert is lower and scrubby enough that cutting across is slower.
 - The road is there to make driving a joy: turns, bumps and jumps are shaped so the truck can flow through them.
 - No start grid on or just before a bridge. A clear run-out after the jump. Level ground onto each bridge deck.
-- In places the road runs close to the sea with no fence on that side. That is on purpose.
+- In places the road runs close to the sea with no fence on that side. That is on purpose. Cones mark the edge there.
+- Where the drivable ground ends soon after the road, cones, water barriers or a breakable farm fence show it.
 - Track changes start from your sketches.
 
 ### 8.3 Landmarks [Built]

@@ -193,11 +193,12 @@ export function onPavement(x, y, z) {
   return bridgeAlong(q) < BRIDGE_END - DECK_SAND && Math.abs(q.lateral) < BRIDGE_INNER && y > bridgeOf(q).h - 1
 }
 
-export function isOffLimits(x, y, z) {
+// slack: meters past the reset line that still count as in. A drop or the water never gets any.
+export function isOffLimits(x, y, z, slack = 0) {
   const q = closest(x, z)
   const inPad = paddockInside(x, z) >= -2
-  if (!inPad && q.dist > reachAt(q)) return true
-  if (!inPad && Math.hypot(x, z) < 52 && q.dist > 10) return true
+  if (!inPad && q.dist > reachAt(q) + slack) return true
+  if (!inPad && Math.hypot(x, z) < 52 && q.dist > 10 + slack) return true
   if (y < heightFrom(x, z, q) - 8) return true
   if (y < WATER_LEVEL - 0.5) return true
   return false

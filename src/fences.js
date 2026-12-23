@@ -53,13 +53,15 @@ const LOOSE_GROUPS = (0x10 << 16) | 0x1
 // side +1 is the right of travel; lateral is metres from the centerline.
 // Rails face the road. Only the split-rail farm fence is used in the world.
 // The climb north is fenced both sides, the top hairpin on its inside; on the
-// run south the fence is on the lake side. The last run wraps the park.
+// run south both sides are fenced too. The long run at the beach wraps the park.
 const RUNS = [
   { s0: 338, s1: 416, side: 1, lateral: 9, seed: 1 },
   { s0: 344, s1: 404, side: -1, lateral: 8.5, seed: 2 },
   { s0: 426, s1: 488, side: 1, lateral: 9.5, seed: 3 },
   { s0: 500, s1: 564, side: -1, lateral: 9, seed: 4 },
   { s0: 1178, s1: 1291, side: -1, lateral: 8.2, seed: 5 },
+  // The other side of the run south, where the reset line is only 10 m out.
+  { s0: 498, s1: 562, side: 1, lateral: 9, seed: 6 },
 ]
 
 // Rail runs mostly alternate the two intact sections; now and then a broken or

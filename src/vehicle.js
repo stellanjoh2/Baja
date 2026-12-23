@@ -58,6 +58,15 @@ const STOP_RETURN = 0.2
 const PUSH_UPRIGHT = 0.5
 const POWER = 280000
 const MAX_AXLE = 10240
+// Extra engine for a person driving, off the boost only: it fades out as the nitro comes in, so a burn is as
+// fast as before. Their truck squats and sways more than the rivals' (input.steady), and that cost it pace on
+// every straight and climb.
+const DRIVER_POWER = 0.3
+const DRIVER_TORQUE = 0.12
+// Steep climbs are held back by the rear tires, not the engine, so uphill a person also gets this much more
+// drive grip. Full from CLIMB_FULL, the rise per meter along the slope.
+const DRIVER_CLIMB = 0.2
+const CLIMB_FULL = 0.2
 // Low gear while the truck is slow: more axle torque, and enough extra rear
 // grip to put it down. Full below LOW_FULL m/s, gone by LOW_END, so a crawl
 // up a hill or a reverse has pull without raising speed on the straights.
@@ -93,6 +102,15 @@ const CORNER_R = 8.6
 // scrubbed. Two fifths more lateral bite, given back as a slide builds.
 // The AI's corner speeds (TUNE.lateral in ai.js) are planned for this grip.
 const TURN = 0.4
+// More bite for a person driving, over TURN, so the truck turns in sooner and holds a tighter line at speed.
+// The front gets more of it, or it would only push wide less. Slides keep the grip they are tuned for.
+const DRIVER_TURN_F = 0.3
+const DRIVER_TURN_R = 0.22
+// Only while steering, full from KEEN_STEER, so straight running and the way it comes off a wall stay as they were.
+const KEEN_STEER = 0.35
+// It goes again as the truck slides sideways (rad) or gets very fast (m/s): that much grip would trip it over.
+const KEEN_SLIDE = [0.15, 0.35]
+const KEEN_FAST = [24, 32]
 const LONG_STIFF = 10.5
 const MU_LAT = 1.12
 const MU_LONG = 1.05
@@ -780,8 +798,9 @@ export function createVehicle(world, body, corners) {
     const wheelOmega = Math.max(Math.abs(rearOmega), 7)
     const roadGear = Math.max(Math.abs(along) / (wheels[2].radius || 0.56), 7)
     const gearOmega = wheelOmega + (Math.min(wheelOmega, roadGear) - wheelOmega) * low
-    const powered = (POWER * (1 + NITRO_POWER * nitro)) / gearOmega
-    const axleCap = MAX_AXLE * (1 + LOW_TORQUE * low)
+    const offBoost = input.steady ? 0 : 1 - Math.min(1, nitro)
+    const powered = (POWER * (1 + NITRO_POWER * nitro + DRIVER_POWER * offBoost)) / gearOmega
+    const axleCap = MAX_AXLE * (1 + LOW_TORQUE * low + DRIVER_TORQUE * offBoost * (1 - low))
     const urge = Math.min(axleCap, powered)
     const pedalCurve = 1 - LOW_PEDAL * low
     let driveTarget = 0
@@ -801,7 +820,11 @@ export function createVehicle(world, body, corners) {
     drive += (driveTarget - drive) * (1 - Math.exp(-dt * (DRIVE_RISE + (LOW_DRIVE_RISE - DRIVE_RISE) * low)))
     const frontDriven = fourByFour && drive < 0
     const pulling = clamp(drive / 2000, 0, 1) * clamp((speed - DRIVE_FROM) / (DRIVE_FULL - DRIVE_FROM), 0, 1)
-    const grip = 1 + (LOW_GRIP * low + DRIVE_GRIP * pulling) * (1 - drift)
+    // Off the ground under the rear wheels, not the nose, so a wheelie on the boost is not a climb.
+    const flatLen = Math.hypot(fwd.x, fwd.z) || 1
+    const uphill = -((wheels[2].nx + wheels[3].nx) * fwd.x + (wheels[2].nz + wheels[3].nz) * fwd.z) / (2 * flatLen)
+    const climbing = input.steady || drive <= 0 ? 0 : clamp(uphill / CLIMB_FULL, 0, 1)
+    const grip = 1 + (LOW_GRIP * low + DRIVE_GRIP * pulling + DRIVER_CLIMB * climbing) * (1 - drift)
     const [torqueFL, torqueFR, torqueL, torqueR] = driveAxles(drive, wheels, grip, frontDriven)
     // The pedal lights the brake lamps, the handbrake does not. Backing up on the pedal is reverse, not braking.
     brakePedal = clamp(input.brake ?? 0, 0, 1)
@@ -827,6 +850,8 @@ export function createVehicle(world, body, corners) {
     grounded = 0
     let scrub = 0
     const hold = 1 - LOOSE_GRIP * clamp(input.loose ?? 0, 0, 1)
+    const fade = (v, [from, to]) => 1 - clamp((v - from) / (to - from), 0, 1)
+    const keen = input.steady ? 0 : (1 - flow) * Math.min(1, Math.abs(steerCmd) / KEEN_STEER) * fade(beta, KEEN_SLIDE) * fade(ground, KEEN_FAST)
     for (let i = 0; i < wheels.length; i++) {
       const wheel = wheels[i]
       const driveTorque = i === 0 ? torqueFL : i === 1 ? torqueFR : i === 2 ? torqueL : i === 3 ? torqueR : 0
@@ -867,7 +892,7 @@ export function createVehicle(world, body, corners) {
       let muLat = MU_LAT * sens * hold
       let muLong = MU_LONG * sens * hold
       if (!wheel.front || frontDriven) muLong *= grip
-      const turn = 1 + TURN * (1 - drift)
+      const turn = 1 + (TURN + (wheel.front ? DRIVER_TURN_F : DRIVER_TURN_R) * keen) * (1 - drift)
       muLat *= turn
       let corner = (wheel.front ? CORNER_F : CORNER_R) * load * turn
       corner *= 1 + (wheel.front ? LOW_CORNER_F : LOW_CORNER_R) * bite * (1 - drift)

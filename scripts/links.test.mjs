@@ -136,7 +136,7 @@ if (only !== 'links') {
   const runs = {
     'smooth road': [() => 0, 6, () => ({ throttle: 0.6 })],
     'hard stop': [() => 0, 6, (t) => (t < 3 ? { throttle: 1 } : { brake: 1 })],
-    whoops: [(x, z) => (z > 15 && z < 120 ? 0.16 * Math.sin(z * 0.85) + 0.12 * Math.sin(z * 0.5 + x * 1.25) : 0), 11, (t) => (t < 6 ? { throttle: 0.8 } : { brake: 0.6 })],
+    whoops: [(x, z) => (z > 15 && z < 120 ? 0.16 * Math.sin(z * 0.85) + 0.12 * Math.sin(z * 0.5 + x * 1.25) : 0), 12, (t) => (t < 6 ? { throttle: 0.8 } : { brake: 0.6 })],
     'left and right': [() => 0, 13, (t) => (t < 4 ? { throttle: 1 } : t < 8 ? { throttle: 0.6, steer: t < 6 ? 0.8 : -0.8 } : { brake: 0.6 }), 24],
     jump: [(x, z) => (z > 40 && z < 60 ? (z - 40) * 0.15 : 0), 9, (t) => (t < 5 ? { throttle: 1 } : { brake: 0.6 })],
   }

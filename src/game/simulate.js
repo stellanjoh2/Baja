@@ -16,6 +16,11 @@ import { game } from './state.js'
 const STUCK_SECONDS = 4
 const STUCK_RADIUS = 3
 
+// The driver may run this far past the reset line (m), for this long (s), to steer back onto the road.
+// Falling off a drop or into the water still counts at once.
+const OFF_SLACK = 8
+const OFF_SECONDS = 2.5
+
 // A missed checkpoint only pulls the truck back if it has just slipped past.
 const GATE_PULLBACK = 40
 // Still beside this stretch, including the shoulder and a wide hairpin.
@@ -89,6 +94,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   let resetHeld = false
   let upsideTime = 0
   let stuckTime = 0
+  let offTime = 0
   // Where the stuck clock started. Getting STUCK_RADIUS away from it clears the clock.
   const stuckAt = { x: 0, z: 0 }
   // Set once the whole truck has been off the ground for a moment. Each axle clears its own
@@ -142,6 +148,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     car.steerAngle = 0
     upsideTime = 0
     stuckTime = 0
+    offTime = 0
     chase.settle()
     car.landingImpact = 0
     axleInAir.fill(false)
@@ -371,12 +378,16 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       }
     }
 
+    const at = body.translation()
+    const off = isOffLimits(at.x, at.y, at.z)
+    offTime = off ? offTime + dt : 0
+    const spared = off && !game.autoRace && offTime < OFF_SECONDS && !isOffLimits(at.x, at.y, at.z, OFF_SLACK)
+
     // Past the reset line it may still reach the water, and in the water it stays until that has played out.
     if (!game.autoRace && race.phase !== 'countdown') {
-      const at = body.translation()
-      const water = sinking.step(dt, isOffLimits(at.x, at.y, at.z))
+      const water = sinking.step(dt, off)
       car.wet = sinking.wet
-      if (water) {
+      if (water && !(spared && water === 'Off the track')) {
         if (water !== 'wait') resetCar(water)
         return input
       }
@@ -408,7 +419,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       return input
     }
 
-    if (isOffLimits(pos.x, pos.y, pos.z)) {
+    if (off && !spared) {
       resetCar('Off the track')
       return input
     }
