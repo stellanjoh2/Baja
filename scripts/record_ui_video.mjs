@@ -171,7 +171,7 @@ await run(() => {
   }))
 })
 await click('.menu .btn:text-is("RACE")')
-await click('.menu .btn:text-is("HARD")')
+await click('.menu .btn:text-is("PRO")')
 await page.mouse.move(W * 0.62, H * 0.55, { steps: 20 })
 await wait(1500)
 for (const red of [1, 2, 3]) {

@@ -366,7 +366,8 @@ export const DRIVERS = [
   { name: 'Moss', color: RED, pace: 1.28, nitroChance: 0.88, slideChance: 0.75, bias: 0.0, wild: 1.1 },
 ]
 
-// What the race's difficulty does to every rival, on top of its own spec. Hard is the drivers as they are above.
+// What the race's difficulty does to every rival, on top of its own spec. The menu calls easy NOOB and
+// hard PRO. Hard is the drivers as they are above.
 export const DIFFICULTY = {
   hard: {
     pace: 1, // share of the driver's own pace through the bends

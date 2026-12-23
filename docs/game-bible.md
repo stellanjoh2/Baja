@@ -229,9 +229,9 @@ where the road runs beside a drop. The knobs are `TEMPER` and each driver's `wil
 - **Rook**, the brawler. Defends the inside, leans on you in the corners.
 - **Moss**, the local hero. Slowest, loved by the crowd, cheered louder than anyone.
 
-**Difficulty [Built].** RACE asks for Easy or Hard, and the last choice is kept. Hard is the rivals as described
-above. On Easy they take bends slower, have a lower top speed, use a weaker nitro less often and don't lean on other
-trucks (`DIFFICULTY` in `ai.js`). There is no rubber-banding. Auto-race is always Hard.
+**Difficulty [Built].** RACE asks for NOOB or PRO, and the last choice is kept. PRO is the rivals as described
+above. On NOOB they take bends slower, have a lower top speed, use a weaker nitro less often and don't lean on other
+trucks (`DIFFICULTY` in `ai.js`, as `easy` and `hard`). There is no rubber-banding. Auto-race is always PRO.
 
 ---
 
@@ -460,7 +460,7 @@ should use invented names. Are any of today's billboards or the promo video a re
 2. **Crowd:** keep slapstick crowd hits, make the crowd dodge, or fence it off? (§4)
 3. **Platform:** are phones and tablets a target? (§3)
 4. **Trucks:** one truck with liveries, several classes, or upgrades? (§5.4)
-5. **Difficulty:** decided, Easy and Hard (§7.3)
+5. **Difficulty:** decided, NOOB and PRO (§7.3)
 6. **Rival personalities:** yes to Vega, Rook and Moss as characters? (§7.3)
 7. **Stretch names and order:** please correct §8.1 from your own laps.
 8. **More tracks:** reverse first, other routes, or a new place? (§8.4)

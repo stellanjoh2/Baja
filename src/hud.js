@@ -95,8 +95,9 @@ export function createHud(startNames = []) {
   const levelPage = add('div', 'menu-page', menuPages)
   levelPage.inert = true
   add('div', 'menu-label', levelPage, 'Difficulty')
-  const levelBtns = ['easy', 'hard'].map((level) => {
-    const btn = add('button', 'btn', levelPage, level.toUpperCase())
+  // What the player reads for each level of DIFFICULTY in ai.js.
+  const levelBtns = [['easy', 'NOOB'], ['hard', 'PRO']].map(([level, name]) => {
+    const btn = add('button', 'btn', levelPage, name)
     btn.type = 'button'
     btn.dataset.level = level
     return btn
@@ -861,7 +862,7 @@ export function createHud(startNames = []) {
     startIndex() {
       return startIndex
     },
-    // 'easy' or 'hard': the last one picked under RACE.
+    // 'easy' (NOOB) or 'hard' (PRO): the last one picked under RACE.
     difficulty() {
       return difficulty
     },
