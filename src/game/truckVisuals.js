@@ -105,7 +105,8 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       throttle: game.paused ? 0 : car.input.throttle,
       handbrake: game.paused ? false : car.input.handbrake,
       nitro: game.paused ? 0 : car.nitroVisual,
-      rivals: rivals.list,
+      rivals: rivals.running(),
+      dead: !!race.out,
       spatial: replayHear,
       listen: { x: camera.position.x, z: camera.position.z, fx: hearDir.x, fz: hearDir.z },
     }

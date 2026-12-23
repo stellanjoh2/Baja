@@ -15,20 +15,21 @@ const ALT_DROP = 10
 // The envelope's UVs start above this. Basket and ropes sit below it.
 const ENVELOPE_V = 0.07
 
-// Spread along the lap, pushed off to alternating sides of the road.
+// Spread along the lap, pushed off to alternating sides of the road. The first, third, sixth and ninth cross the
+// plane's circle (plane.js), so they ride high enough for him and his banner to pass under the baskets.
 const SPOTS = [
-  { at: 0.12, side: 90, alt: 0, radius: 60, speed: 0.012, phase: 0.0 },
+  { at: 0.12, side: 90, alt: 15, radius: 60, speed: 0.012, phase: 0.0 },
   // Anchored where it was before the ocean drive moved this stretch of the lap.
   { x: 15.8, z: -13.6, alt: 10, radius: 80, speed: -0.009, phase: 2.1 },
-  { at: 0.78, side: 100, alt: 5, radius: 70, speed: 0.01, phase: 4.3 },
+  { at: 0.78, side: 100, alt: 27, radius: 70, speed: 0.01, phase: 4.3 },
   { at: 0.03, side: -130, alt: 16, radius: 75, speed: -0.011, phase: 1.1 },
   { at: 0.28, side: -85, alt: 8, radius: 65, speed: 0.008, phase: 5.5 },
-  { at: 0.61, side: 145, alt: 20, radius: 85, speed: -0.007, phase: 3.2 },
+  { at: 0.61, side: 145, alt: 27, radius: 85, speed: -0.007, phase: 3.2 },
   { at: 0.91, side: -105, alt: 3, radius: 55, speed: 0.014, phase: 0.6 },
   // Wide opening shot. Orbits stay small so both remain in that frame.
   { at: 0.212, side: 104, alt: -2, radius: 12, speed: 0.009, phase: 1.4 },
   // Its lap point is inside the center chicane now, so it keeps its old anchor.
-  { x: 160.9, z: 109.4, alt: -2, radius: 12, speed: -0.008, phase: 4.2 },
+  { x: 160.9, z: 109.4, alt: 19, radius: 12, speed: -0.008, phase: 4.2 },
 ]
 
 // How far up the fabric each vertex sits, in print rows. The UVs squash the long lower bulb,

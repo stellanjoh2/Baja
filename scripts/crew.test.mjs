@@ -1,0 +1,107 @@
+// The pit crew's wheel change (src/pit/crew.js) without a picture: every truck wheel comes off once and is back on
+// before it drives, the wheel in somebody's hands meets the hub, heads stay clear of the truck, and everyone gets home.
+import assert from 'node:assert/strict'
+import * as THREE from 'three/webgpu'
+import { BAY_FWD, boxPose } from '../src/pit/bays.js'
+import { createCrew } from '../src/pit/crew.js'
+import { change, CREW_SCALE, LENGTH, PULL, SEAT } from '../src/pit/crewMoves.js'
+import { GAPS, GUNS } from '../src/pit/guns.js'
+import { WORK } from '../src/pit/pitStop.js'
+import { framePoint } from '../src/track.js'
+
+const DT = 1 / 60
+const SIZE = 1.05
+assert.ok(LENGTH + Math.max(...GAPS) < WORK, 'done before the truck goes')
+assert.ok(GUNS.every((gun) => gun.at + gun.length < WORK))
+
+const geometry = new THREE.CylinderGeometry(0.54, 0.54, 0.3).rotateZ(Math.PI / 2).translate(0.12, 0, 0)
+const released = new Set()
+const people = BAY_FWD.map((f) => [[-3.6, -25], [3.6, -25], [-2.5, -31.1], [2.5, -31.1]].map(([df, l]) => {
+  const p = framePoint(f + df, l)
+  return { x: p.x, y: 0, z: p.z, yaw: 0, face: 0 }
+}))
+const clips = new Set()
+const finite = (...values) => assert.ok(values.every(Number.isFinite), 'numbers')
+const api = {
+  bays: people,
+  hire: (person) => released.delete(person),
+  release: (person) => released.add(person),
+  act: (person, name) => clips.add(name),
+  hold: (person, name, seconds) => { clips.add(name); finite(seconds) },
+  pose: (person, x, y, z, yaw) => finite(x, y, z, yaw),
+}
+function rigAt(bay) {
+  const pose = boxPose(bay)
+  const model = new THREE.Group()
+  model.position.set(pose.x, pose.y, pose.z)
+  model.rotation.y = pose.yaw
+  const wheels = {}
+  for (const [name, x, z] of [['FL', 1, 1.45], ['FR', -1, 1.45], ['RL', 1, -1.55], ['RR', -1, -1.55]]) {
+    const wheel = new THREE.Object3D()
+    wheel.position.set(x, 0.565, z)
+    wheel.rotation.x = 0.7
+    wheel.scale.setScalar(SIZE)
+    model.add(wheel)
+    wheels[name] = { wheel }
+  }
+  return { model, wheels }
+}
+const isOn = (part) => part.wheel.scale.x === SIZE
+
+for (let bay = 0; bay < 4; bay++) {
+  // In good time, and late: the truck is there first.
+  for (const notice of [3, 0.1]) {
+    const scene = new THREE.Scene()
+    const crew = createCrew(api, scene, { geometry, material: new THREE.MeshBasicMaterial(), scale: SIZE })
+    const guns = scene.getObjectByName('PitGuns')
+    const loose = scene.getObjectByName('PitWheels')
+    const rig = rigAt(bay)
+    const toTruck = new THREE.Matrix4()
+    rig.model.updateMatrixWorld(true)
+    toTruck.copy(rig.model.matrixWorld).invert()
+    const head = new THREE.Vector3()
+    for (let t = 0; t < notice; t += DT) {
+      crew.ready(bay)
+      crew.update(DT)
+    }
+    assert.equal(guns.count, 4)
+    assert.equal(loose.count, 4)
+    crew.work(bay, rig)
+    const off = [0, 0, 0, 0]
+    let most = 0
+    for (let t = DT; t < WORK - 0.001; t += DT) {
+      crew.update(DT)
+      Object.values(rig.wheels).forEach((part, i) => {
+        if (!isOn(part)) off[i] += DT
+      })
+      most = Math.max(most, loose.count)
+      // The face is about 0.4 m ahead of a person's middle. Nobody's comes within reach of the truck's side.
+      for (const person of people[bay]) {
+        head.set(person.wx + Math.sin(person.wyaw) * 0.4, 0, person.wz + Math.cos(person.wyaw) * 0.4).applyMatrix4(toTruck)
+        assert.ok(Math.abs(head.x) > 1.3 || Math.abs(head.z) > 2.6, `bay ${bay}, notice ${notice}, ${t.toFixed(2)} s: a face ${Math.abs(head.x).toFixed(2)} m from the middle`)
+      }
+    }
+    for (const seconds of off) assert.ok(Math.abs(seconds - (SEAT - PULL)) < 0.05, `off for ${seconds.toFixed(2)} s`)
+    assert.ok(most <= 8)
+    assert.ok(Object.values(rig.wheels).every(isOn), 'all wheels on')
+    crew.done(bay)
+    for (let t = 0; t < 12; t += DT) crew.update(DT)
+    assert.ok(people[bay].every((person) => released.has(person)), 'home again')
+    assert.ok(!guns.visible && !loose.visible)
+
+    // Broken off halfway, as by a restart: the truck gets its wheels back.
+    crew.ready(bay)
+    crew.work(bay, rig)
+    for (let t = 0; t < (PULL + SEAT) / 2; t += DT) crew.update(DT)
+    assert.ok(!Object.values(rig.wheels).every(isOn))
+    crew.reset()
+    assert.ok(Object.values(rig.wheels).every(isOn))
+  }
+}
+// The wheel in their arms is where the hub is as it comes off and as it goes on.
+for (const t of [PULL, SEAT - 1e-6]) {
+  const now = change(t)
+  assert.ok(Math.abs(now.wheel[2] * CREW_SCALE - now.back) < 0.01 && Math.abs(now.wheel[0]) < 0.01)
+}
+for (const name of ['Carry', 'Hold', 'Change', 'Cheer', 'Run']) assert.ok(clips.has(name), name)
+console.log('crew ok')

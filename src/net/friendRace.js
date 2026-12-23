@@ -491,6 +491,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       rival.slot = d.slot
       if (fresh) rival.remote = d.remote = createRemoteTruck(rival)
       else rival.remote = d.remote
+      d.remote.name = d.name || 'FRIEND'
     })
     rivals.paintOnline(mySlot, keep.map((d) => d.slot))
   }
@@ -748,7 +749,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         d.finishSaid = true
         if (phase === 'racing') game.hud.callout(`${(d.name || 'FRIEND').toUpperCase()} FINISHED`, 2)
       }
-      if (race.phase === 'finished') finishTime ??= race.raceTime
+      if (race.phase === 'finished' && !race.out) finishTime ??= race.raceTime
       sendKnocks()
       // Countdown too: friends' copies need a short history by GO.
       if (mode !== 'race' || (phase !== 'countdown' && phase !== 'racing' && phase !== 'finished') || steps++ % SEND_EVERY) return

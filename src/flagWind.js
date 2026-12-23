@@ -9,6 +9,14 @@ export function advanceFlagWind(dt) {
   phase.value += dt * 5.3
 }
 
+// The waves leave the flat bounding box: pad it, and the cloth can cull.
+export function padBounds(geometry, pad) {
+  geometry.computeBoundingSphere()
+  geometry.boundingSphere.radius += pad
+  geometry.computeBoundingBox()
+  geometry.boundingBox.expandByScalar(pad)
+}
+
 function wave(p, x0, width, bend) {
   const u = p.x.sub(x0).div(width).clamp(0, 1)
   const a = float(0.19).mul(u.pow(1.15))

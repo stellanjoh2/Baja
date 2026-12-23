@@ -78,6 +78,7 @@ export const SECTIONS = [
       { key: 'hudBest', label: 'Best lap', type: 'toggle', default: true },
       { key: 'hudMinimap', label: 'Minimap', type: 'toggle', default: true },
       { key: 'hudSpeed', label: 'Speedometer', type: 'toggle', default: true },
+      { key: 'hudHealth', label: 'Health bar', type: 'toggle', default: true },
       { key: 'hudNitro', label: 'Nitro bar', type: 'toggle', default: true },
       { key: 'hudLights', label: 'Start lights', type: 'toggle', default: true },
       { key: 'hudCallouts', label: 'Callouts', type: 'toggle', default: true },

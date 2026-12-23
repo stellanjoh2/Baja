@@ -52,6 +52,9 @@ export function paintTruck(model, hex) {
       mat.name = 'M_Paint_Yellow'
       mat.userData.truckPaint = true
       mat.map = src.map
+      // How burnt it is (setSoot).
+      const soot = src.userData.soot ?? uniform(0)
+      mat.userData.soot = soot
       if (src.map) {
         const base = texture(src.map).rgb
         const shade = dot(base, vec3(0.2126, 0.7152, 0.0722)).mul(1.45)
@@ -59,10 +62,20 @@ export function paintTruck(model, hex) {
       } else {
         mat.colorNode = vec3(tint.r, tint.g, tint.b).mul(COLOR_GAIN)
       }
+      mat.colorNode = mix(mat.colorNode, vec3(0.02, 0.017, 0.015), soot)
       cache.set(src, mat)
       return mat
     }
     object.material = Array.isArray(object.material) ? object.material.map(swap) : swap(object.material)
+  })
+}
+
+// 0 is clean paint, 1 burnt black. Only the paint of this one truck changes.
+export function setSoot(model, amount) {
+  if (model.userData.soot === amount) return
+  model.userData.soot = amount
+  model.traverse((object) => {
+    for (const mat of [object.material].flat()) if (mat?.userData?.soot) mat.userData.soot.value = amount
   })
 }
 
@@ -744,4 +757,32 @@ function createFlame(model) {
   }
 
   return api
+}
+
+// One loose wheel as { geometry, material }, in the space of the truck's own wheel objects: give it a wheel's
+// matrixWorld and it lies exactly over that wheel. Cut out of the merged moving parts.
+export function wheelPart(rig) {
+  const { wheel } = rig.wheels.FL
+  const mesh = rig.chassis.children.find((o) => o.isSkinnedMesh && o.name === 'Moving_M_TruckFinish')
+  const bone = mesh.skeleton.bones.indexOf(wheel)
+  const { attributes, index } = mesh.geometry
+  const places = new Map()
+  const triangles = []
+  for (let i = 0; i < index.count; i++) {
+    const v = index.getX(i)
+    if (attributes.skinIndex.getX(v) !== bone) continue
+    if (!places.has(v)) places.set(v, places.size)
+    triangles.push(places.get(v))
+  }
+  const geometry = new THREE.BufferGeometry()
+  for (const [name, source] of Object.entries(attributes)) {
+    if (name.startsWith('skin')) continue
+    const size = source.itemSize
+    const array = new Float32Array(places.size * size)
+    for (const [from, to] of places) for (let k = 0; k < size; k++) array[to * size + k] = source.getComponent(from, k)
+    geometry.setAttribute(name, new THREE.BufferAttribute(array, size))
+  }
+  geometry.setIndex(triangles)
+  geometry.applyMatrix4(mesh.skeleton.boneInverses[bone])
+  return { geometry, material: mesh.material, scale: wheel.scale.x }
 }

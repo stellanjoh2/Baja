@@ -8,6 +8,7 @@ import { createSparks } from './sparks.js'
 import { createSplinters } from './splinters.js'
 import { createTireVoice, sliding } from './tireSound.js'
 import { createWoodThuds } from './woodSound.js'
+import { createWheelGuns } from './wheelGunSound.js'
 import { assetUrl } from './assetUrl.js'
 import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from './puffs.js'
 
@@ -123,6 +124,10 @@ const LAND_DRIVE = 4
 const LAND_DUCK = 0.4
 const LAND_DUCK_TIME = 0.22
 const BUMP_LEVEL = 1.9
+// The pit crew's wheel guns, and how high each of the four sounds.
+const GUN_LEVEL = 0.5
+const CLUNK_LEVEL = 0.75
+const GUN_PITCH = [1, 1.07, 0.94, 1.13]
 // Bumps between two rivals: full volume nearby, silent past HEAR.
 const BUMP_NEAR = 12
 const BUMP_HEAR = 70
@@ -707,7 +712,7 @@ export function createJuice(scene) {
     tires.out.connect(buses.sfx)
     const wood = createWoodThuds(context, buses.sfx)
 
-    return { master, noise, slideFilter, slideGain, buses, crank, tires, wood }
+    return { master, noise, slideFilter, slideGain, buses, crank, tires, wood, guns: createWheelGuns(ctx) }
   }
 
   async function startWind() {
@@ -1365,6 +1370,116 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  // How loud something at x, z is from here.
+  function hearAt(x, z, involvesPlayer, reach = BUMP_HEAR) {
+    if (involvesPlayer) return playerHear
+    const fade = clamp((reach - Math.hypot(x - listener.x, z - listener.z)) / (reach - BUMP_NEAR), 0, 1)
+    return fade * fade
+  }
+
+  // One falling tone: the weight under an explosion, or a wheel gun's growl.
+  function tone(type, from, to, level, attack, length, delay = 0) {
+    const now = ctx.currentTime + delay
+    const osc = ctx.createOscillator()
+    osc.type = type
+    osc.frequency.setValueAtTime(from, now)
+    osc.frequency.exponentialRampToValueAtTime(to, now + length)
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(level, now + attack)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + length)
+    osc.connect(gain)
+    gain.connect(nodes.buses.sfx)
+    osc.start(now)
+    osc.stop(now + length + 0.02)
+    osc.onended = () => {
+      try { osc.disconnect(); gain.disconnect() } catch (err) {}
+    }
+  }
+
+  // A truck blowing up: a crack, a deep boom that rolls away, and metal coming down. The engine and music dip for it.
+  function explode(x, z, involvesPlayer) {
+    if (!nodes || muted || !ctx) return
+    try {
+      const hear = hearAt(x, z, involvesPlayer, 230)
+      if (hear < 0.01) return
+      hiss('highpass', 1800, 500, 0.9 * hear, 0.002, 0.16)
+      hiss('lowpass', 3400, 90, 2.4 * hear, 0.006, 1.5)
+      hiss('lowpass', 420, 45, 2.6 * hear, 0.03, 3)
+      tone('sine', 120, 26, 1.5 * hear, 0.006, 1.1)
+      tone('triangle', 62, 24, 0.8 * hear, 0.02, 1.7, 0.05)
+      for (let i = 0; i < 7; i++) {
+        const at = rand(0.35, 1.9)
+        hiss('bandpass', rand(1400, 4200), rand(700, 1600), rand(0.12, 0.34) * hear, 0.003, rand(0.05, 0.14), at)
+      }
+      if (hear > 0.4) {
+        splashUntil = ctx.currentTime + 1.1
+        landDuck.level = SPLASH_DUCK
+        landDuck.until = splashUntil
+      }
+    } catch (err) {}
+  }
+
+  // The pits: 'stop' as the truck comes to rest, 'go' as it drives off. 'ignite': the engine catches fire.
+  function pit(kind, x, z, involvesPlayer) {
+    if (!nodes || muted || !ctx) return
+    try {
+      const hear = hearAt(x, z, involvesPlayer)
+      if (hear < 0.02) return
+      if (kind === 'stop') {
+        hiss('highpass', 2600, 5200, 0.3 * hear, 0.02, 0.35)
+      } else if (kind === 'go') {
+        hiss('bandpass', 700, 2300, 0.4 * hear, 0.05, 0.4)
+      } else if (kind === 'ignite') {
+        hiss('lowpass', 500, 2600, 0.9 * hear, 0.09, 0.7)
+        tone('sine', 85, 38, 0.6 * hear, 0.02, 0.5)
+      }
+    } catch (err) {}
+  }
+
+  // One turn of a wheel gun, or the wheel itself: 'off', 'on' or 'clunk' (wheelGunSound.js). Each of the four guns has
+  // its own voice.
+  function wheelGun(kind, wheel, x, z, involvesPlayer) {
+    if (!nodes || muted || !ctx) return
+    try {
+      const hear = hearAt(x, z, involvesPlayer)
+      const buffer = nodes.guns.pick(kind, wheel)
+      if (hear < 0.02 || !buffer) return
+      playSample(buffer, (kind === 'clunk' ? CLUNK_LEVEL : GUN_LEVEL) * hear, GUN_PITCH[wheel] * rand(0.985, 1.015))
+    } catch (err) {}
+  }
+
+  // The player's own engine burning, 0 to 1, for as long as it is told so every frame.
+  let fireVoice = null
+  let fireLevel = 0
+  function fire(level) {
+    if (!nodes || !ctx || (level === 0 && !fireVoice)) return
+    try {
+      if (!fireVoice) {
+        const source = ctx.createBufferSource()
+        source.buffer = nodes.noise
+        source.loop = true
+        source.playbackRate.value = 0.55
+        const filter = ctx.createBiquadFilter()
+        filter.type = 'lowpass'
+        filter.frequency.value = 620
+        const gain = ctx.createGain()
+        gain.gain.value = 0
+        source.connect(filter)
+        filter.connect(gain)
+        gain.connect(nodes.buses.sfx)
+        source.start()
+        fireVoice = { gain }
+      }
+      const next = muted ? 0 : level
+      if (next !== fireLevel) {
+        fireLevel = next
+        fireVoice.gain.gain.setTargetAtTime(next * 0.5 * playerHear, ctx.currentTime, 0.15)
+      }
+      if (next > 0 && Math.random() < 0.1) hiss('bandpass', rand(1500, 4000), 900, rand(0.05, 0.22) * next, 0.002, 0.03)
+    } catch (err) {}
+  }
+
   // A bubble going past: a short tone that slides up. Pitched for slow motion, which halves it.
   function gurgle() {
     if (!nodes || muted || !ctx) return
@@ -1683,7 +1798,8 @@ export function createJuice(scene) {
         nitro: boost,
         airborne: sample.airborne,
         paused: sample.paused,
-        gainScale: self.hear,
+        // A wreck's engine says nothing.
+        gainScale: sample.dead ? 0 : self.hear,
         pan: self.pan,
       }, now, dt)
       updateScrape(dt, sample.paused, now)
@@ -1818,6 +1934,10 @@ export function createJuice(scene) {
     landing,
     splash,
     gurgle,
+    explode,
+    pit,
+    wheelGun,
+    fire,
     reward,
     crackle,
     engineStart,

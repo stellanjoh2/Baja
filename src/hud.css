@@ -32,14 +32,16 @@
 .hud.is-off .race,
 .hud.is-off .callout,
 .hud.is-off .status,
-.hud.is-off .cam-note { display: none; }
+.hud.is-off .cam-note,
+.hud.is-off .skip-note { display: none; }
 /* The results card and the race HUD are never on screen together. */
 .hud.is-finished .dock,
 .hud.is-finished .race,
 .hud.is-finished .callout,
 .hud.is-finished .status,
 .hud.is-finished .cam-note,
-.hud.in-menu .cam-note { display: none; }
+.hud.in-menu .cam-note,
+.hud.in-menu .skip-note { display: none; }
 /* Auto-race from the helicopter or the drone: a clean picture. Not display: none, which would play the HUD's
    entrance again on every cut back. */
 .hud.is-aerial .hud-pane,
@@ -49,7 +51,7 @@
    them twice. */
 .hud, .pause, .settings, .chat { zoom: var(--ui, 1); }
 /* HUD size in the settings scales the race HUD on top of that (zoom multiplies), not the menus. */
-.hud .race, .hud .dock, .hud .countdown, .hud .callout, .hud .cam-note { zoom: var(--hud-size, 1); }
+.hud .race, .hud .dock, .hud .countdown, .hud .callout, .hud .cam-note, .hud .skip-note { zoom: var(--hud-size, 1); }
 /* Each HUD part can be switched off in the settings (hud.js, PARTS). */
 .hud.no-pos .pos,
 .hud.no-lap .lap,
@@ -58,6 +60,7 @@
 .hud.no-best .best,
 .hud.no-minimap .minimap,
 .hud.no-speed .speed,
+.hud.no-health .health,
 .hud.no-nitro .nitro,
 .hud.no-lights .countdown,
 .hud.no-callouts .callout,
@@ -79,7 +82,7 @@
 /* ---------- Game interface: the logo's look ----------
    Thick ink outlines, glossy yellow running to orange, cream for second place, heavy italic capitals
    with an outline and a hard shadow. Scoped to .hud and .pause so the developer panels keep theirs. */
-.menu, .countdown, .race, .dock, .finish, .pause, .callout, .cam-note, .settings { font: var(--bubble); }
+.menu, .countdown, .race, .dock, .finish, .pause, .callout, .cam-note, .skip-note, .settings { font: var(--bubble); }
 .menu {
   position: absolute;
   top: 0;
@@ -402,6 +405,9 @@
 .finish-card .accent { display: none; }
 .finish-title { margin-top: 14px; font-size: 112px; color: var(--gold); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .finish-sub { margin-top: 14px; font-size: 22px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--cream); -webkit-text-stroke: 5px var(--ink); paint-order: stroke fill; text-shadow: 0 3px 0 var(--ink); }
+/* The truck blew up: red instead of gold, and no chequered ribbon to celebrate with. */
+.finish.is-out .finish-title { font-size: 92px; color: #ff4a2e; }
+.finish.is-out .finish-ribbon, .finish.is-out .confetti { display: none; }
 .finish .btn { margin-top: 26px; min-width: 240px; pointer-events: auto; }
 
 /* The race HUD's pane: hud.js (setMotion) moves it as one with the driving. A layer of its own, so moving it
@@ -428,7 +434,7 @@
 .race-left { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .race-right { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
 .race.on { display: flex; }
-.pos, .race-time, .lap-time, .speed, .nitro-label {
+.pos, .race-time, .lap-time, .speed, .nitro-label, .health-pit {
   -webkit-text-stroke: 7px var(--ink);
   paint-order: stroke fill;
   text-shadow: 0 4px 0 var(--ink);
@@ -472,7 +478,20 @@
 .speed { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; color: var(--gold); font-variant-numeric: tabular-nums; white-space: nowrap; -webkit-text-stroke-width: 10px; text-shadow: 0 6px 0 var(--ink); }
 .speed-num { font-size: 96px; line-height: 0.85; letter-spacing: 0.01em; }
 .speed-unit { font-size: 18px; letter-spacing: 0.06em; color: var(--cream); }
-.nitro { display: flex; align-items: center; gap: 10px; }
+.nitro, .health { display: flex; align-items: center; gap: 10px; }
+/* Health: green, orange once the engine smokes, red and blinking on fire. Same track as the nitro bar under it. */
+.health { margin-bottom: -4px; }
+.health .nitro-fill { background: linear-gradient(to bottom, #b6f58a 0%, #4fc64c 45%, #1f8f3c 100%); }
+.health.is-hurt .nitro-fill { background: linear-gradient(to bottom, #ffc58a 0%, #f2711f 45%, #bf4510 100%); }
+.health.is-burning .nitro-fill { background: linear-gradient(to bottom, #ff8a78 0%, #ff3b2b 40%, #c4140c 100%); }
+.health.is-burning .nitro-track { box-shadow: 0 3px 0 var(--ink); }
+/* The red glow round a burning bar. Only its opacity blinks: a changing shadow would repaint the bar every frame. */
+.health-bar { position: relative; }
+.health.is-burning .health-bar::before { content: ''; position: absolute; inset: 0; border-radius: 999px; box-shadow: 0 0 18px rgba(255, 59, 43, 0.85); will-change: opacity; }
+.health.is-burning .nitro-label { color: #ff5a48; }
+.health-ghost { position: absolute; top: 0; bottom: 0; left: 0; width: 100%; border-radius: 999px; background: var(--cream); transition: width 0.35s ease-in; }
+.health-pit { font-size: 15px; letter-spacing: 0.08em; color: var(--cream); white-space: nowrap; font-variant-numeric: tabular-nums; -webkit-text-stroke-width: 5px; text-shadow: 0 3px 0 var(--ink); }
+.health-pit:empty { display: none; }
 .nitro-label { min-width: 3.5em; font-size: 14px; letter-spacing: 0.1em; color: var(--cream); -webkit-text-stroke-width: 5px; text-shadow: 0 3px 0 var(--ink); }
 .nitro-track {
   position: relative;
@@ -571,6 +590,24 @@
   pointer-events: none;
 }
 .cam-note.on { opacity: 1; transform: translate(-50%, 0); }
+/* How to skip the intro flight (hud.js, setSkip), in the corner the speedometer takes on GO. */
+.skip-note {
+  position: absolute;
+  right: var(--edge-x);
+  bottom: var(--edge-y);
+  z-index: 1;
+  font-size: 22px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  color: var(--cream);
+  -webkit-text-stroke: 6px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 var(--ink);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.skip-note.on { opacity: 1; }
 /* ---------- Settings ----------
    A card over everything, opened from the main menu, from pause and from the friend-race lobby: tabs along
    the top, a row per setting (name left, control right), RESET TAB and BACK at the bottom. Switches are small glossy pills,
@@ -820,6 +857,7 @@
   .lobby-status { min-height: 1.2em; font-size: 12px; }
   .lobby-note { font-size: 12px; }
   .finish-title { font-size: 56px; }
+  .finish.is-out .finish-title { font-size: 48px; }
   .lamp { width: 34px; }
   .countdown { padding-top: 18px; }
   .speed-num { font-size: 38px; }
@@ -972,6 +1010,15 @@
 @keyframes from-right { from { transform: translateX(140px); opacity: 0; } }
 .pos.bump { transform-origin: 0 60%; }
 .best.bump { transform-origin: 100% 50%; }
+/* Health: a jolt when a hit costs something, and a hard blink while it burns. */
+.health.is-hit .nitro-track { animation: health-hit 0.34s var(--ease-out); }
+@keyframes health-hit {
+  0% { transform: translateX(0) scale(1.1); filter: brightness(1.9); }
+  30% { transform: translateX(-7px) scale(1.06); }
+  60% { transform: translateX(5px); }
+}
+.health.is-burning .health-bar::before { animation: health-burn 0.5s ease-in-out infinite alternate; }
+@keyframes health-burn { to { opacity: 0.2; } }
 /* Nitro: a flash along the bar when it is full again, a slow blink when it is nearly empty. */
 .nitro.is-full .nitro-track { animation: nitro-full 0.7s var(--ease-out); }
 @keyframes nitro-full {
@@ -1175,6 +1222,8 @@ html.is-touch .dock:not(.is-hidden) .gauges { animation-name: from-below; }
 @keyframes from-below { from { transform: translate(-50%, 120px); opacity: 0; } }
 html.is-touch .status { bottom: calc(var(--edge-y) + 130px); }
 html.is-touch .cam-note { bottom: calc(var(--edge-y) + 170px); }
+/* GAS has the corner, so it takes the status line's place. */
+html.is-touch .skip-note { right: auto; left: 50%; bottom: calc(var(--edge-y) + 130px); transform: translateX(-50%); }
 html.is-touch .countdown { padding-top: 140px; }
 html.is-touch .pause-hint, html.is-touch .settings-hint, html.is-touch .nitro-key, html.is-touch .tag-keys { display: none; }
 .tag-touch { display: none; }
@@ -1184,6 +1233,8 @@ html.is-touch .wire-hud { top: 76px; }
   html.is-touch .dock-left { top: 68px; }
   html.is-touch .status { bottom: calc(var(--edge-y) + 66px); }
   html.is-touch .cam-note { bottom: calc(var(--edge-y) + 106px); }
+  .skip-note { font-size: 16px; }
+  html.is-touch .skip-note { bottom: calc(var(--edge-y) + 66px); }
   html.is-touch .countdown { padding-top: 60px; }
   html.is-touch .wire-hud { top: 60px; }
   .stick { width: 104px; height: 104px; margin: -52px 0 0 -52px; left: calc(var(--tex) + 52px); top: calc(100% - var(--tey) - 52px); }
@@ -1231,6 +1282,8 @@ html.is-touch .wire-hud { top: 76px; }
   .speed-num { font-size: 21px; line-height: 18px; }
   .speed-unit { font-size: 9px; }
   .nitro-key, .nitro-label { display: none; }
+  .health { flex-direction: row; margin-bottom: 0; }
+  .health-pit { font-size: 10px; -webkit-text-stroke-width: 3px; }
   .nitro-track { width: 84px; height: 9px; border-width: 3px; }
   /* The ring round NITRO shows it instead. */
   html.is-touch .nitro { display: none; }
@@ -1280,6 +1333,8 @@ html.is-touch .wire-hud { top: 76px; }
   .co { zoom: 0.44; }
   html.is-touch .status { bottom: 210px; }
   html.is-touch .cam-note { bottom: 250px; }
+  .skip-note { font-size: 16px; }
+  html.is-touch .skip-note { bottom: 210px; }
   html.is-touch .wire-hud { top: 180px; }
   .chat, html.is-touch .chat { left: 14px; right: auto; top: 250px; bottom: auto; width: 230px; font-size: 13px; }
 
@@ -1311,6 +1366,7 @@ html.is-touch .wire-hud { top: 76px; }
   .settings-foot { justify-content: space-between; padding: 12px 16px 14px; }
   .settings-hint, .pause-hint { display: none; }
   .finish-title { font-size: 58px; }
+  .finish.is-out .finish-title { font-size: 44px; }
   .finish-card { padding: 14px 20px 22px; }
 }
 

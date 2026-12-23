@@ -24,7 +24,7 @@ const NOSE = 2.2
 // Two trucks rubbing: how much their speed past each other counts, compared with speed along a wall.
 const TRUCK_RUB = 2
 
-export function createBumpSparks({ world, truckBodies, preStepVel, scrape }) {
+export function createBumpSparks({ world, truckBodies, preStepVel, scrape, touched }) {
   const states = new Map()
   let clock = 0
 
@@ -84,6 +84,8 @@ export function createBumpSparks({ world, truckBodies, preStepVel, scrape }) {
         const z = point.z - nz * out
         const soft = isSoft(other)
         const wood = isWood(other)
+        const into = Math.max(0, (v.x - pre.x) * nx + (v.z - pre.z) * nz)
+        touched(who, into, soft)
         report(who, dt, {
           x,
           y: pos.y + HEIGHT,
@@ -92,7 +94,7 @@ export function createBumpSparks({ world, truckBodies, preStepVel, scrape }) {
           nz,
           vx: v.x,
           vz: v.z,
-          into: Math.max(0, (v.x - pre.x) * nx + (v.z - pre.z) * nz),
+          into,
           soft,
           wood,
         })

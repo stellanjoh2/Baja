@@ -16,6 +16,9 @@ const WHEELS = { w: 1.74, l: 3.51 }
 // finish stand ends, nose back toward the line and turned a little off the road, so it looks
 // parked by hand and shows its side to oncoming cars.
 const SPOT = { fwd: 28, lat: -16, turn: THREE.MathUtils.degToRad(10) }
+// Where it stands since the pit lane came through that place: past the tents, clear of the trucks that drive off from their boxes. nearTvVan keeps
+// answering for the old place, so the scatter stays as it was.
+const PARKED = { fwd: 25.4, lat: -28.6 }
 const CLEAR = 5.6
 // The ground twists about 4 cm across the wheels here; this keeps all four in the dirt.
 const SINK = 0.06
@@ -35,7 +38,7 @@ export function nearTvVan(x, z, pad = 0) {
 
 // Nose aims at cars driving up the road, and the wheels follow the ground.
 function plant(obj) {
-  const s = poseOf()
+  const s = framePoint(PARKED.fwd, PARKED.lat)
   const ry = s.yaw + Math.PI + SPOT.turn
   const length = WHEELS.l * SCALE
   const width = WHEELS.w * SCALE

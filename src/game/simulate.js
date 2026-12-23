@@ -72,7 +72,7 @@ function landingLevel(rotation, angvel) {
   return spin < 1.35 * 1.35
 }
 
-export function createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals, sinking }) {
+export function createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals, sinking, life }) {
   const { model, truck, body, vehicle, nitro } = car
   const playerRacer = car.racer
   const playerView = car.view
@@ -177,9 +177,13 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     const risingReset = input.reset && !resetHeld
     resetHeld = input.reset
     // Going under costs its few seconds: no way out of the scene.
-    if (risingReset && !sinking.sinking) resetCar('Reset')
+    // Nor out of the pits, nor back from the dead.
+    if (risingReset && !sinking.sinking && !life.holds(0)) resetCar('Reset')
+    // The pits have the truck, or it has blown up: nothing here may drive it or put it back on the road.
+    life.step(dt)
+    const held = life.holds(0)
     if (!game.autoRace) {
-      if (race.phase === 'countdown' || race.phase === 'finished') {
+      if (race.phase === 'countdown' || race.phase === 'finished' || held) {
         input.throttle = 0
         input.brake = 0
         input.steer = 0
@@ -231,19 +235,19 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     const leftGround = car.grounded === 0
     if (game.autoRace) {
       playerRacer.progress.value = playerProgress.value
-      const others = rivals.list.map((r) => {
+      const others = rivals.list.filter((r) => !r.gone).map((r) => {
         Object.assign(r.view, r.racer.me)
         r.view.progress = r.racer.progress.value
         r.view.isPlayer = false
         return r.view
       })
-      driveRacer(playerRacer, dt, others, race.phase)
+      if (!life.drive(playerRacer, dt, others, race.phase)) driveRacer(playerRacer, dt, others, race.phase)
       input = playerRacer.input
       input.padName = 'Auto-race'
       input.reset = false
       nitro.amount = playerRacer.tank.amount
       nitro.active = input.nitro > 0
-    } else {
+    } else if (!life.player.pit.on) {
       vehicle.step(dt, input)
       stepDriftNitro(driftNitro, nitro, vehicle, Math.hypot(velocity.x, velocity.z), dt)
     }
@@ -251,8 +255,9 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     car.grounded = vehicle.grounded
 
     const fellFor = car.airTime
-    car.airTime = car.grounded === 0 ? car.airTime + dt : 0
-    if (!game.autoRace) {
+    // The pits have the truck: a bump on the way into its box is no jump.
+    car.airTime = car.grounded === 0 && !life.player.pit.on ? car.airTime + dt : 0
+    if (!game.autoRace && !held) {
       if (car.grounded === 0 && car.hasLanded && car.airTime > AIR.delay) {
         airControl(body, input.pitch, input.steer, dt)
         body.setGravityScale(AIR.gravity, true)
@@ -278,7 +283,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       // A real jump held flat is a stick: half a tank of nitro, and the camera only settles.
       // Crooked, or still rotating, keeps the full slam.
       const ang = body.angvel()
-      const stuck = fellFor > 0.4 && landingLevel(model.quaternion, ang)
+      const stuck = !held && fellFor > 0.4 && landingLevel(model.quaternion, ang)
       kickCam(intensity, rollSign, stuck ? 0.42 : 1.25)
       if (stuck) {
         rewardNitro(car, REWARD.stuckIt)
@@ -309,7 +314,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       (who, touch) => {
         if (who === 0 && touch.first && touch.into >= SLIDE_HIT) knocked = true
         noteScrape(who, touch, dt)
-        if (who === 0 && !game.autoRace && crashBounce.wall(vehicle, touch, velocity)) noteCrash(touch, dt, true)
+        if (who === 0 && !game.autoRace && !held && crashBounce.wall(vehicle, touch, velocity)) noteCrash(touch, dt, true)
       },
     )
     contacts.beforeStep()
@@ -318,13 +323,13 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       noteFenceBreak(who, ...at)
     })
     // After the fences, so one that breaks is out of the way.
-    if (!game.autoRace) {
+    if (!game.autoRace && !held) {
       const crash = crashBounce.step(vehicle, dt)
       if (crash) noteCrash(crash, dt)
     }
     world.step()
     detectBumps(dt)
-    if (!game.autoRace && (race.phase === 'racing' || race.phase === 'menu')) {
+    if (!game.autoRace && !held && (race.phase === 'racing' || race.phase === 'menu')) {
       const v = body.linvel()
       powerslide.step(dt, {
         sliding: inPowerDrift(vehicle, Math.hypot(v.x, v.z)),
@@ -337,7 +342,11 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       })
     } else powerslide.reset()
     car.slideCharge = powerslide.charge
-    crowd.hit(truckBodies).forEach((n, who) => { if (n > 0 && !sinking.wet) crashCam.noteCrowdHit(n, who, contacts.clock) })
+    crowd.hit(truckBodies).forEach((n, who) => {
+      if (n === 0) return
+      life.report.people(who, n)
+      if (!sinking.wet) crashCam.noteCrowdHit(n, who, contacts.clock)
+    })
     cones.hit(truckBodies)
     if (!game.online) {
       cones.takeKnocks()
@@ -376,6 +385,13 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
           return input
         }
       }
+    }
+
+    if (life.holds(0) || (game.autoRace && life.away(playerRacer))) {
+      upsideTime = 0
+      stuckTime = 0
+      offTime = 0
+      return input
     }
 
     const at = body.translation()

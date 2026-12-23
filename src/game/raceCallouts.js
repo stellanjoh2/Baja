@@ -87,7 +87,7 @@ export function createRaceCallouts(hud, onPass = () => {}) {
     }
   }
 
-  function watchDirection(race, view, autoRace) {
+  function watchDirection(race, view, autoRace, prompt) {
     const facing = view.fwd.x * view.tfx + view.fwd.z * view.tfz
     if (autoRace || view.dist > WRONG_DIST || facing > 0) {
       wrong = false
@@ -98,17 +98,18 @@ export function createRaceCallouts(hud, onPass = () => {}) {
         wrong = race.raceTime - wrongFrom >= WRONG_AFTER
       } else wrongFrom = null
     }
-    hud.setWarning(wrong ? 'WRONG WAY' : null)
+    hud.setWarning(wrong ? 'WRONG WAY' : prompt)
   }
 
   // Every frame. Timed on the race clock, which stands still while the game is paused.
+  // prompt: what the pits have to say (truckLife.js), shown while nothing is wrong with the way.
   // view: the player's, from observe() in ai.js. progress: meters driven since the start line.
-  return function update({ race, view, progress, rivals, autoRace }) {
+  return function update({ race, view, progress, rivals, autoRace, prompt = null }) {
     if (race.phase !== 'racing') return stop()
     if (!live) start(race)
     watchLaps(race)
     watchPasses(race, progress, rivals)
     watchFinishes(rivals)
-    watchDirection(race, view, autoRace)
+    watchDirection(race, view, autoRace, prompt)
   }
 }

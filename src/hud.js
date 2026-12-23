@@ -150,6 +150,7 @@ export function createHud(startNames = []) {
   const finishSub = add('div', 'finish-sub', finishCard)
   const againBtn = add('button', 'btn btn-go', finishCard, 'DRIVE AGAIN')
   againBtn.type = 'button'
+  let againOnline = false
 
   // Outside the HUD root so it still shows while the HUD is switched off.
   const pause = add('div', 'pause', document.body)
@@ -340,6 +341,15 @@ export function createHud(startNames = []) {
   const speed = add('div', 'speed', gauges)
   const speedNum = add('span', 'speed-num', speed, '0')
   const speedUnit = add('span', 'speed-unit', speed, 'km/h')
+  // What the truck can still take. The line under it: how far to the pits while the engine burns.
+  const health = add('div', 'health', gauges)
+  const healthPit = add('span', 'health-pit', health)
+  const healthTrack = add('div', 'nitro-track', add('div', 'health-bar', health))
+  const healthGhost = add('div', 'health-ghost', healthTrack)
+  const healthFill = add('div', 'nitro-fill', healthTrack)
+  const healthLabel = add('span', 'nitro-label', health, 'HEALTH')
+  let healthShown = 1
+  let ghostTimer = 0
   const nitro = add('div', 'nitro', gauges)
   add('span', 'nitro-key', nitro, 'SHIFT')
   const nitroTrack = add('div', 'nitro-track', nitro)
@@ -435,6 +445,7 @@ export function createHud(startNames = []) {
   const camNote = add('div', 'cam-note', root)
   camNote.setAttribute('role', 'status')
   let camNoteTimer = 0
+  const skipNote = add('div', 'skip-note', root)
   const callouts = createCallouts(add('div', 'callout', pane), calm)
   const flashEl = add('div', 'flash', root)
 
@@ -673,6 +684,7 @@ export function createHud(startNames = []) {
     hudBest: 'no-best',
     hudMinimap: 'no-minimap',
     hudSpeed: 'no-speed',
+    hudHealth: 'no-health',
     hudNitro: 'no-nitro',
     hudLights: 'no-lights',
     hudCallouts: 'no-callouts',
@@ -760,6 +772,11 @@ export function createHud(startNames = []) {
     layer(finish, true)
     if (calm()) {
       finishTitle.textContent = finishTarget
+      return
+    }
+    if (finish.classList.contains('is-out')) {
+      finishTitle.textContent = finishTarget
+      finishTimers.push(setTimeout(() => uiSound.slam(), 520))
       return
     }
     finishTitle.textContent = '0:00.00'
@@ -850,6 +867,7 @@ export function createHud(startNames = []) {
       restartBtn.hidden = on
       pauseCard.querySelector('.pause-title').textContent = on ? 'MENU' : 'PAUSED'
       menuBtn.textContent = on ? 'BACK TO LOBBY' : 'MAIN MENU'
+      againOnline = on
       againBtn.textContent = on ? 'BACK TO LOBBY' : 'DRIVE AGAIN'
     },
     // Once, before the waiting screen is first shown: its buttons.
@@ -1049,7 +1067,8 @@ export function createHud(startNames = []) {
     },
     // Called every frame while the race is finished; only the first call plays the results in.
     // headline: how the player did, on the chip.
-    setFinished(title, sub, headline = 'FINISH') {
+    // out: the truck blew up. No confetti, and the button says RESTART.
+    setFinished(title, sub, headline = 'FINISH', out = false) {
       const show = title != null
       const was = root.classList.contains('is-finished')
       root.classList.toggle('is-finished', show)
@@ -1062,6 +1081,8 @@ export function createHud(startNames = []) {
       }
       finishSub.textContent = sub ?? ''
       setText(finishKicker, headline)
+      finish.classList.toggle('is-out', out)
+      if (!againOnline) setText(againBtn, out ? 'RESTART' : 'DRIVE AGAIN')
       const changed = title !== finishTarget
       finishTarget = title
       if (!was) {
@@ -1081,6 +1102,27 @@ export function createHud(startNames = []) {
     setSpeed(kmhNumber) {
       lastKmh = kmhNumber
       showSpeed()
+    },
+    // amount: 1 is a whole truck. pit: meters to the pit lane, or null while it isn't needed.
+    setHealth(amount, burning = false, pit = null) {
+      // In steps of one percent. Never empty while the truck still runs.
+      const shown = amount <= 0 ? 0 : Math.max(0.02, Math.round(amount * 100) / 100)
+      if (shown !== healthShown) {
+        const hit = healthShown - shown
+        healthShown = shown
+        setStyle(healthFill, 'width', `${Math.round(shown * 100)}%`)
+        if (hit < 0) setStyle(healthGhost, 'width', `${Math.round(shown * 100)}%`)
+        else {
+          // What a hit took stays pale for a moment, then drains.
+          clearTimeout(ghostTimer)
+          ghostTimer = setTimeout(() => setStyle(healthGhost, 'width', `${Math.round(healthShown * 100)}%`), 380)
+          if (hit >= 0.03 && !calm()) replay(health, 'is-hit')
+        }
+      }
+      health.classList.toggle('is-hurt', !burning && amount < 0.5)
+      health.classList.toggle('is-burning', burning)
+      setText(healthLabel, burning ? 'FIRE!' : 'HEALTH')
+      setText(healthPit, pit == null ? '' : `PIT ${settings.units === 'mph' ? `${Math.round((pit * 1.0936) / 10) * 10} YD` : `${pit} M`}`)
     },
     // slide: how close a powerslide is to paying, 0 to 1.
     setNitro(amount, active, slide = 0) {
@@ -1166,6 +1208,13 @@ export function createHud(startNames = []) {
       camNote.classList.add('on')
       clearTimeout(camNoteTimer)
       camNoteTimer = setTimeout(() => camNote.classList.remove('on'), CAM_NOTE_STAYS)
+    },
+    // How to skip the intro flight. Empty hides it; the words stay while it fades.
+    setSkip(text) {
+      if (text === last.skip) return
+      last.skip = text
+      if (text) setText(skipNote, text)
+      skipNote.classList.toggle('on', !!text)
     },
     setStatus(text) {
       setText(status, text)

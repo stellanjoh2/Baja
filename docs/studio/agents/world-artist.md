@@ -45,7 +45,8 @@ Lessons, by subject:
   their note from `src/aoMarks.js`.
 - **Colors:** never tint variants with `colorNode` on a plain MeshStandardMaterial. They end up sharing one color.
 - **Aircraft:** the nose is -X, so `rotation.x` is roll. The helicopter banks smoothly and heavily. The plane flies a
-  plain level circle, with no dodging.
+  plain level circle, with no dodging. His banner (`src/planeBanner.js`) is shaped to that circle, and balloons that
+  cross it must ride above him.
 - **Tall things:** recheck the helicopter's flyby lines, the plane's circle and the power lines.
 - Match the detail to the distance. The user has called fully modeled roof tiles and a long church path overkill.
 

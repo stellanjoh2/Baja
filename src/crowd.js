@@ -10,7 +10,10 @@ import { nearTvVan } from './tvVan.js'
 import { onTerrace } from './neighbourhood.js'
 import { nearFence } from './fences.js'
 import { JUMP_S, nearBridge, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, plotHeight, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
-import { paddockCrew } from './paddock.js'
+import { paddockCrew, paddockMechanics, TEAM_COLORS } from './paddock.js'
+import { onPitLane } from './pit/bays.js'
+import { createBody } from './bodyPose.js'
+import { CREW_CLIPS, CREW_SCALE } from './pit/crewMoves.js'
 import { nearPowerLine } from './powerline.js'
 import { outputFor } from './slowmoAudio.js'
 import { createSplash } from './splash.js'
@@ -27,6 +30,10 @@ const SCALE = 1.08
 const CLIPS = [
   { name: 'Idle', weight: 0.65 },
   { name: 'Jump', weight: 0.35 },
+  // Nobody draws this one. The pit crew runs with it (pit/crew.js).
+  { name: 'Run', weight: 0 },
+  // Posed by numbers instead of recorded.
+  ...CREW_CLIPS.map((clip) => ({ ...clip, weight: 0 })),
 ]
 // Cheer fades in near a cluster; silent past HEAR_DIST.
 const HEAR_DIST = 52
@@ -78,6 +85,8 @@ const CLOTH = [
   BLUE, BLUE, BLUE_DEEP, BLUE_DEEP, BLUE_DEEP,
   ORANGE_FADED, ORANGE_FADED, RED_FADED, MAGENTA, YELLOW_FADED, CHARCOAL, CHARCOAL,
 ]
+// The pit crews wear their truck's color. Kept out of CLOTH, or the whole crowd would draw new clothes.
+const DYES = [...CLOTH, ...TEAM_COLORS]
 // Per-vertex part ids, matching the order of the two per-instance slot vec4s.
 const SKIN = 0
 const SHIRT = 1
@@ -257,13 +266,14 @@ async function bakeCharacter() {
   const clips = []
   let rows = 0
   for (const spec of CLIPS) {
-    const clip = gltf.animations.find((c) => c.name.split('|').pop().trim() === spec.name)
+    const clip = gltf.animations.find((c) => c.name.split('|').pop().trim() === (spec.over ?? (spec.pose ? 'Idle' : spec.name)))
     if (!clip) continue
-    const frames = Math.max(1, Math.round(clip.duration * FPS))
+    const frames = Math.max(1, Math.round((spec.length ?? clip.duration) * FPS))
     clips.push({ ...spec, clip, frames, row: rows })
     rows += frames
   }
 
+  const body = createBody(root)
   const posData = new Float32Array(vertexCount * rows * 4)
   const nrmData = new Float32Array(vertexCount * rows * 4)
   const blend = new THREE.Matrix4()
@@ -275,7 +285,9 @@ async function bakeCharacter() {
     mixer.stopAllAction()
     mixer.clipAction(entry.clip).reset().play()
     for (let f = 0; f < entry.frames; f++) {
-      mixer.setTime((f / entry.frames) * entry.clip.duration)
+      if (entry.pose) body.reset()
+      mixer.setTime(entry.pose && !entry.over ? 0 : (f / entry.frames) * entry.clip.duration)
+      if (entry.pose) body.set(entry.pose(f / FPS))
       root.updateMatrixWorld(true)
       let base = 0
       for (const mesh of meshes) {
@@ -330,8 +342,8 @@ async function bakeCharacter() {
 }
 
 function clothTexture() {
-  const data = new Uint8Array(CLOTH.flatMap((hex) => [hex >> 16, (hex >> 8) & 255, hex & 255, 255]))
-  const tex = new THREE.DataTexture(data, CLOTH.length, 1)
+  const data = new Uint8Array(DYES.flatMap((hex) => [hex >> 16, (hex >> 8) & 255, hex & 255, 255]))
+  const tex = new THREE.DataTexture(data, DYES.length, 1)
   tex.colorSpace = THREE.SRGBColorSpace
   tex.needsUpdate = true
   return tex
@@ -378,8 +390,8 @@ function crowdMaterial(baked, time) {
   const swapped = vec2(mod(slot, 16).add(0.5).div(16), floor(slot.div(16)).add(within).div(2))
   const painted = texture(baked.palette, varying(select(slot.lessThan(0), base, swapped))).rgb
   // Same top-to-bottom shade as the drivers' suits.
-  const cloth = texture(clothTexture(), varying(vec2(slot.add(0.5).div(CLOTH.length), 0.5))).rgb.mul(mix(float(0.82), float(1.06), varying(within)))
-  const isCloth = varying(select(slot.greaterThan(-0.5).and(slot.lessThan(CLOTH.length)), float(1), float(0)))
+  const cloth = texture(clothTexture(), varying(vec2(slot.add(0.5).div(DYES.length), 0.5))).rgb.mul(mix(float(0.82), float(1.06), varying(within)))
+  const isCloth = varying(select(slot.greaterThan(-0.5).and(slot.lessThan(DYES.length)), float(1), float(0)))
   const color = mix(painted, cloth, step(0.5, isCloth)).mul(PALETTE_BRIGHTNESS)
   material.colorNode = color
   material.emissiveNode = color.mul(0.05)
@@ -576,6 +588,9 @@ function placeSpot(spot, rand, taken) {
 
 // Share of roadside spectators left out, those standing farthest from the road first.
 const CROWD_CUT = 0.2
+
+// Half a truck and some room to swerve, either side of the pit lane's middle.
+const PIT_LANE_CLEAR = 3
 
 // The start crowd is spared; the whole cut comes from the other spots.
 function thinFarthest(people, spared) {
@@ -932,14 +947,15 @@ export async function createCrowd(scene) {
   let bodies = []
   let total = 0
   const spots = []
+  // Returns the people as they stand, in the order given.
   const addCluster = (placed) => {
-    if (placed.length === 0) return
+    if (placed.length === 0) return []
     // Flora and replay keep every stand, cut ones too, so no plant moves into a gap.
     for (const p of placed) spots.push({ x: p.x, z: p.z })
     // Cut people still draw their looks, so everyone kept keeps theirs.
     const full = fillInstances(placed, baked.clips, rand)
     const people = placed.filter((p) => !p.cut)
-    if (people.length === 0) return
+    if (people.length === 0) return []
     const data = new Float32Array(people.length * STRIDE)
     let row = 0
     placed.forEach((p, i) => {
@@ -999,6 +1015,7 @@ export async function createCrowd(scene) {
     cluster.people = members
     clusters.push(cluster)
     total += people.length
+    return members
   }
   const guests = foodTruckGuests()
   const crew = paddockCrew()
@@ -1010,11 +1027,15 @@ export async function createCrowd(scene) {
   const roadside = SPOTS.map((spot) => placeSpot(spot, rand, taken).people)
   const atStart = new Set(roadside.filter((_, i) => SPOTS[i].lip === CROWD_BEHIND).flat())
   thinFarthest(roadside.flat(), atStart)
+  // Nobody waits in the pit lane. After the thinning, so that still picks the same people.
+  for (const p of roadside.flat()) if (onPitLane(p.x, p.z, PIT_LANE_CLEAR)) p.cut = true
   for (const people of roadside) addCluster(people)
   addCluster(guests)
-  addCluster(crew)
+  const greeters = addCluster(crew)
   for (const group of boats) addCluster(group)
   addCluster(beachfrontGuests())
+  // Last, so everyone before them keeps their looks.
+  const mechanics = addCluster(paddockMechanics())
   const cheer = await createCheer(clusters)
   const flashes = createFlashes(scene)
   const splash = createSplash(scene)
@@ -1070,6 +1091,7 @@ export async function createCrowd(scene) {
   }
 
   function launch(person, t, v, truck) {
+    if (person.busy) return
     const already = flying.has(person)
     const x = already ? person.px : person.x
     const y = already ? person.py : person.y
@@ -1323,6 +1345,7 @@ export async function createCrowd(scene) {
       let looking = 0
       let moved = false
       for (const person of cluster.people) {
+        if (person.busy) continue
         if (flying.has(person)) {
           if (Math.abs(angDelta(person.face, person.yaw)) > 0.05) looking++
           continue
@@ -1349,9 +1372,69 @@ export async function createCrowd(scene) {
     }
   }
 
+  // The pit crew at work (pit/crew.js): one person moved by hand, whom no truck can hit until released.
+  // Per bay: the two at the front corners, then the two at the back of the tent.
+  const bays = Array.from({ length: greeters.length / 2 }, (_, bay) => [
+    ...greeters.slice(bay * 2, bay * 2 + 2), ...mechanics.slice(bay * 2, bay * 2 + 2),
+  ])
+  // Shirt, shorts and cap in the truck's own color, all of one size and all with a cap.
+  bays.forEach((people, bay) => {
+    const dye = CLOTH.length + bay
+    const dark = CLOTH.indexOf(CHARCOAL)
+    for (const person of people) {
+      const { data, buffer } = person.cluster
+      data.set([dye, dye, dark], person.o + SLOTS_A + 1)
+      data.set([dark, dye, dye, dark], person.o + SLOTS_B)
+      data.set([CREW_SCALE, 1], person.o + LOOK)
+      person.scale = CREW_SCALE
+      buffer.needsUpdate = true
+    }
+  })
+  // They run several meters from where they stand, so their cull boxes have to cover the boxes too.
+  for (const cluster of new Set(bays.flat().map((person) => person.cluster))) {
+    const { boundingBox, boundingSphere } = cluster.mesh.geometry
+    boundingBox.expandByVector(new THREE.Vector3(6, 0, 6)).getBoundingSphere(boundingSphere)
+  }
+  const crewApi = {
+    bays,
+    hire(person) {
+      if (flying.has(person)) land(person)
+      person.busy = true
+      const o = person.o + ANIM
+      person.own ??= person.cluster.data.slice(o, o + 4)
+    },
+    pose: write,
+    // clip: a name in CLIPS. speed: 1 as recorded.
+    act(person, name, speed) {
+      const clip = baked.clips.find((c) => c.name === name)
+      if (!clip) return
+      const { data, buffer } = person.cluster
+      const o = person.o + ANIM
+      // The frame is time * speed + phase: move the phase, or a new speed jumps to another frame.
+      const phase = (data[o + 2] + time.value * (data[o + 3] - speed)) % (clip.frames / FPS)
+      data.set([clip.row, clip.frames, phase, speed], o)
+      buffer.needsUpdate = true
+    },
+    // Holds a clip at this many seconds into it.
+    hold(person, name, seconds) {
+      const clip = baked.clips.find((c) => c.name === name)
+      const { data, buffer } = person.cluster
+      // With a speed of 0 the phase is the time.
+      data.set([clip.row, clip.frames, Math.max(0, Math.min(seconds, (clip.frames - 1.001) / FPS)), 0], person.o + ANIM)
+      buffer.needsUpdate = true
+    },
+    release(person) {
+      person.busy = false
+      person.face = person.yaw
+      person.cluster.data.set(person.own, person.o + ANIM)
+      write(person, person.x, person.y, person.z, person.yaw, 0)
+    },
+  }
+
   return {
     count: total,
     spots,
+    crew: crewApi,
     resume() {
       cheer.resume()
     },
@@ -1375,7 +1458,7 @@ export async function createCrowd(scene) {
             const cell = grid.get(`${cx + dx},${cz + dz}`)
             if (!cell) continue
             for (const person of cell) {
-              if (flying.has(person)) continue
+              if (person.busy || flying.has(person)) continue
               const half = HIP * person.scale
               local.set(person.x - truckCenter.x, person.y + half - truckCenter.y, person.z - truckCenter.z).applyQuaternion(truckInv)
               if (Math.abs(local.x) > TRUCK_HALF.x + PERSON_HALF) continue
@@ -1404,7 +1487,7 @@ export async function createCrowd(scene) {
       const v = truck.linvel()
       for (const id of ids) {
         const person = byId[id]
-        if (!person || flying.has(person)) continue
+        if (!person || person.busy || flying.has(person)) continue
         launch(person, truckCenter, v, truck)
         cheer.ouch(person.x, person.z)
         cheer.thump(person.x, person.z)
@@ -1414,6 +1497,25 @@ export async function createCrowd(scene) {
     },
     takeKnocks() {
       return knocks.splice(0, knocks.length)
+    },
+    // An explosion throws everyone near it outward. at: {x, y, z}. push: m/s right beside it.
+    blast(at, radius, push) {
+      const cells = Math.ceil(radius / HIT_CELL)
+      const cx = Math.floor(at.x / HIT_CELL)
+      const cz = Math.floor(at.z / HIT_CELL)
+      for (let dx = -cells; dx <= cells; dx++) {
+        for (let dz = -cells; dz <= cells; dz++) {
+          for (const person of grid.get(`${cx + dx},${cz + dz}`) ?? []) {
+            const ox = person.x - at.x
+            const oz = person.z - at.z
+            const far = Math.hypot(ox, oz)
+            if (far > radius || person.busy || flying.has(person)) continue
+            const speed = push * (1 - (far / radius) * 0.6)
+            launch(person, at, { x: (ox / (far || 1)) * speed, z: (oz / (far || 1)) * speed }, null)
+            cheer.ouch(person.x, person.z)
+          }
+        }
+      }
     },
     // Middle and spread of everyone one truck has sent flying, for the crash camera.
     thrownFocus(out, who) {

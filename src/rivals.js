@@ -46,6 +46,8 @@ export function createRivals(world, scene, template) {
     }
   })
   const brakeListeners = new Set()
+  // game/truckLife.js, which drives a rival itself through the pits and after it has blown up.
+  let life = null
 
   function capture(r, pos, quat) {
     const t = r.body.translation()
@@ -57,7 +59,7 @@ export function createRivals(world, scene, template) {
   function viewsFor(self, player) {
     const out = [player]
     for (const r of list) {
-      if (r === self) continue
+      if (r === self || r.gone) continue
       Object.assign(r.view, r.racer.me)
       r.view.progress = r.racer.progress.value
       out.push(r.view)
@@ -67,6 +69,7 @@ export function createRivals(world, scene, template) {
 
   return {
     list,
+    connectLife(made) { life = made },
     // `start` is one of START_POINTS, or null for the start line.
     reset(start = null) {
       for (const r of list) {
@@ -83,7 +86,8 @@ export function createRivals(world, scene, template) {
       for (const r of list) {
         const before = r.vehicle.grounded
         const vy = r.body.linvel().y
-        if (r.remote) r.remote.drive(dt, phase === 'countdown')
+        if (life?.drive(r.racer, dt, viewsFor(r, player), phase)) { /* The pits or the wreck have it. */ }
+        else if (r.remote) r.remote.drive(dt, phase === 'countdown')
         else driveRacer(r.racer, dt, viewsFor(r, player), phase)
         if (before === 0 && r.vehicle.grounded > 0 && vy < -2.5) r.impact = Math.max(r.impact, -vy)
         r.grounded = r.vehicle.grounded
@@ -101,10 +105,15 @@ export function createRivals(world, scene, template) {
       return () => brakeListeners.delete(listener)
     },
     settle(dt, phase, player, raceTime) {
-      for (const r of list) if (!r.remote) settleRacer(r.racer, dt, viewsFor(r, player), phase, raceTime)
+      for (const r of list) {
+        if (r.remote) continue
+        if (life?.away(r.racer)) life.settle(r.racer, raceTime)
+        else settleRacer(r.racer, dt, viewsFor(r, player), phase, raceTime)
+      }
     },
     sync(alpha, dt, juice) {
       for (const r of list) {
+        if (r.gone) continue
         capture(r, r.currPos, r.currQuat)
         r.model.position.lerpVectors(r.prevPos, r.currPos, alpha)
         r.model.quaternion.slerpQuaternions(r.prevQuat, r.currQuat, alpha)
@@ -156,16 +165,18 @@ export function createRivals(world, scene, template) {
     // 1-based race position of a racer at `progress` among the rivals.
     placeOf(progress) {
       let place = 1
-      for (const r of list) if (r.racer.progress.value > progress) place++
+      for (const r of list) if (!r.out && r.racer.progress.value > progress) place++
       return place
     },
+    // Rivals still in the race.
+    running: () => list.filter((r) => !r.out),
     finishedCount() {
       let n = 0
       for (const r of list) if (r.racer.progress.value >= RACE_DISTANCE) n++
       return n
     },
     markers() {
-      return list.map((r) => {
+      return list.filter((r) => !r.out).map((r) => {
         const hex = r.paint ?? r.spec.color
         return { x: r.model.position.x, z: r.model.position.z, color: `#${hex.toString(16).padStart(6, '0')}` }
       })

@@ -5,7 +5,8 @@ import { isSoft } from '../softProps.js'
 import { clamp } from '../track/math.js'
 import { rumbleHit, rumbleScrape } from './rumble.js'
 
-export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion }) {
+// report: what each truck hit and how hard (truckLife.js), for the damage.
+export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion, report }) {
   const { body } = car
   // The chase camera's thump, the HUD's rattle and the controller's, from the same knock.
   const kickCam = (intensity, side) => {
@@ -16,7 +17,7 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
   // Truck-on-truck bumps: velocities from before the step give the closing speed the contact removed.
   const BUMP_REARM = 0.25
   const preStepVel = truckBodies.map(() => ({ x: 0, y: 0, z: 0 }))
-  const bumpSparks = createBumpSparks({ world, truckBodies, preStepVel, scrape: juice.scrape })
+  const bumpSparks = createBumpSparks({ world, truckBodies, preStepVel, scrape: juice.scrape, touched: report.wall })
   const lastBump = new Map()
   const lastObjectBump = new Map()
   let touchingPairs = new Set()
@@ -46,6 +47,9 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
       lastBump.set(key, bumpClock)
       const pa = truckBodies[i].translation()
       const pb = truckBodies[j].translation()
+      // Whoever drove harder at the other did the ramming.
+      const toward = (v, sign) => sign * (v.x * (pb.x - pa.x) + v.z * (pb.z - pa.z))
+      report.truck(i, j, closing, toward(a, 1) > toward(b, -1) ? i : j)
       juice.bump(closing, (pa.x + pb.x) / 2, (pa.z + pb.z) / 2, i === 0)
       juice.crash(closing, (pa.x + pb.x) / 2, (pa.z + pb.z) / 2, i === 0)
       if (i === 0) {
@@ -68,6 +72,7 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
 
   // broke: how many planks and posts came loose, each with its own thud.
   function noteFenceBreak(who, speed, x, z, broke) {
+    report.fence(who, speed)
     juice.bump(speed * 0.6, x, z, who === 0)
     juice.woodBreak(broke, speed, x, z, who === 0)
     bumpSparks.fence(who, speed, x, z)
@@ -79,6 +84,7 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
   function noteScrape(who, touch, dt) {
     juice.scrape(dt, touch)
     if (who === 0) rumbleScrape()
+    if (touch.first) report.wall(who, touch.into)
     if (!touch.first || touch.into < 1.5) return
     juice.bump(touch.into * 0.6, touch.x, touch.z, who === 0)
     if (who !== 0) return
@@ -94,6 +100,7 @@ export function createContacts({ world, car, truckBodies, juice, chase, fpsCam, 
     const soft = !onWall && isSoft(touch.collider)
     if (!soft) juice.crash(into, x, z, true)
     if (onWall) return
+    report.wall(0, into, soft)
     juice.scrape(dt, { ...touch, soft })
     juice.bump(into * 0.6, x, z, true)
     const right = bodyRight()

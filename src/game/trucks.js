@@ -49,8 +49,10 @@ export async function createTrucks({ world, scene, sky, tuner }) {
     racers.splice(1, Infinity, ...keep.map((r) => ({ model: r.model, progress: r.racer.progress })))
     for (const r of field) {
       r.remote = null
-      r.model.visible = keep.includes(r)
-      r.body.setEnabled(keep.includes(r))
+      // One that has blown up stays gone (truckLife.js).
+      const here = keep.includes(r) && !r.gone
+      r.model.visible = here
+      r.body.setEnabled(here)
     }
   }
   // n is how many friends are racing, 1 to 3, or the rival trucks to keep. Returns those trucks.

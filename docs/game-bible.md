@@ -161,7 +161,7 @@ Today all four trucks are the same model with the same handling. Do you want:
 | Photo mode | P | (none yet) | (none) |
 | Menus | Mouse, Tab | D-pad or stick, A press, B back, bumpers change tab | Tap |
 
-Any driving key on the menu starts a race. W, A / Cross on a gamepad, or tapping GAS, skips the intro flight. Touch controls show on touch
+Any driving key on the menu starts a race. Space or W, A / Cross on a gamepad, or tapping GAS, skips the intro flight. Touch controls show on touch
 screens (or always or never, in the settings), with the HUD moved around them: see docs/ui-guide.md.
 
 **[Built] Settings** (main menu and pause): video (resolution, shadows, brightness, colour), every screen effect
@@ -195,7 +195,7 @@ Developer keys (F, F3, F4, F5, M and the tuning panel) are tools for the team, n
 
 1. **Menu** over the live world. *Play* or *Auto-race*.
 2. **Intro (13 s):** the camera follows the TV helicopter in over the villas. He flies on over the grid and away while the
-   camera brakes and settles on the trucks, and the engines start. W skips it.
+   camera brakes and settles on the trucks, and the engines start. Space skips it, or X on a PlayStation controller; a prompt in the corner says which.
 3. **Lights:** three reds a second apart, then green with "GO". Music starts on green.
 4. **Race:** three laps.
 5. **Finish:** result card. *Again* or *Menu*.
@@ -219,6 +219,9 @@ stretch. They brake a little earlier than they need to, leave room when passing,
 the bridges, and recover on their own when they go off. They powerslide
 through the long bends when the road round them is clear, and a good one fills their tank by the same rules as
 the player's. They take the hairpin before the jump without a slide, to get a straight, fast run-up.
+They are not perfect: they wander off the line, brake late now and then, and lean on a truck beside them, so they lose
+some health along the way. Rook is the wildest and Vega the cleanest. They behave on the bridges, at the jump and
+where the road runs beside a drop. The knobs are `TEMPER` and each driver's `wild` in `src/ai.js`.
 
 **[Proposed] Personalities.** Give each a face and a voice line or two on the finish card:
 
@@ -332,7 +335,7 @@ Bright for the race, faded for the world: the eye should find the race first.
 | **Top down** | Overhead. |
 | **Intro** | Follows the TV helicopter over the villas, lets him go over the grid, grid overview, start lights. |
 | **Crash** | Slow motion (one fifth speed for 3.4 s) when the truck knocks ten spectators flying in 1.2 s. The lens swings round to the front of the truck, then glides back to the live camera with no cut. Rests for 10 s afterwards, and gets harder to set off if it keeps happening. |
-| **Sinking** | Deep water costs about five seconds. The splash hits and the lens dives in after the truck, all at full speed. Only when both are under does time slow, and the picture bends like liquid. The rivals race on. Then it is back on the road. Shallow water is a splash and a quick reset. |
+| **Sinking** | Deep water costs about five seconds. The splash hits and the lens dives in after the truck, all at full speed. Only when both are under does time slow, and the picture bends like liquid. The rivals race on. Then it is back on the road. Shallow water is a splash and a quick reset. Where trucks go in most, the sea floor is dug deep (`src/track/deeps.js`) so they sink instead of landing on it. |
 | **Broadcast** (auto-race) | Cuts between chase, TV helicopter, drone and driver's view. |
 | **Photo mode** (P) | Pause and frame a shot: free fly or orbit the truck, aspect ratios from 21:9 to 9:16, framing guides, save up to 4K as PNG or JPG. |
 

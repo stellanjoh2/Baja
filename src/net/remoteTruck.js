@@ -20,6 +20,9 @@ const HISTORY = 90
 
 const HANDBRAKE = 1
 const NITRO = 2
+// The rest of that byte: how damaged the truck is, 0 for whole to 63 for blown up (game/damage.js).
+const DAMAGE_SHIFT = 2
+const DAMAGE_FULL = 63
 
 export function writeState(car, { seq, time, finishTime }) {
   const view = new DataView(new ArrayBuffer(BYTES))
@@ -40,7 +43,9 @@ export function writeState(car, { seq, time, finishTime }) {
   for (const n of [p.x, p.y, p.z, q.x, q.y, q.z, q.w, v.x, v.y, v.z, w.x, w.y, w.z]) f32(n)
   const input = car.input ?? {}
   for (const n of [input.steer, input.throttle, input.brake, input.pitch]) view.setInt8(at++, Math.round((n ?? 0) * 127))
-  view.setUint8(at++, (input.handbrake ? HANDBRAKE : 0) | (car.nitro.active ? NITRO : 0))
+  // Never full before it is over, however little is left.
+  const lost = car.health?.out ? DAMAGE_FULL : Math.min(DAMAGE_FULL - 1, Math.round((1 - (car.health?.health ?? 1)) * DAMAGE_FULL))
+  view.setUint8(at++, (input.handbrake ? HANDBRAKE : 0) | (car.nitro.active ? NITRO : 0) | (lost << DAMAGE_SHIFT))
   f32(car.progress.value)
   f32(finishTime ?? -1)
   return view.buffer
@@ -68,6 +73,7 @@ function readState(view) {
     vel: new THREE.Vector3(n[7], n[8], n[9]),
     spin: new THREE.Vector3(n[10], n[11], n[12]),
     input,
+    health: 1 - (flags >> DAMAGE_SHIFT) / DAMAGE_FULL,
     progress: f32(),
     finishTime: f32(),
   }
@@ -155,6 +161,10 @@ export function createRemoteTruck(rival) {
     },
     get finishTime() {
       return newest && newest.finishTime >= 0 ? newest.finishTime : null
+    },
+    // Undefined until the first packet of a race.
+    get health() {
+      return newest?.health
     },
     silentFor: (now) => now - heardAt,
     reset(pose) {

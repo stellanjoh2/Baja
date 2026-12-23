@@ -19,9 +19,10 @@ const MODELS = [
 ]
 // Nose (local +Z) faces back up the lap. Shoulders sit a few meters past the
 // dirt edge. A pair on the early right shoulder, a row of three on the way
-// to the finish, measured back from the line. The classic sedan is in the yellow pit stall.
+// to the finish, measured back from the line. The classic sedan stood in the yellow pit stall, and the scatter still
+// keeps clear of that place so nothing else in the world moves. It is drawn at `parked`, past the tents.
 const SPOTS = [
-  { kind: 0, pit: true, fwd: 13.8, lat: -29 },
+  { kind: 0, pit: true, fwd: 13.8, lat: -29, parked: { fwd: 25, lat: -33 } },
   { kind: 1, s: 104, side: 1, lateral: 10.2 },
   { kind: 2, s: 111.1, side: 1, lateral: 10.2 },
   { kind: 1, s: -74.65, side: 1, lateral: 9.8 },
@@ -153,7 +154,7 @@ function compact(geo) {
 }
 
 function plant(obj, spot, length, width) {
-  const s = poseOf(spot)
+  const s = spot.parked ? framePoint(spot.parked.fwd, spot.parked.lat) : poseOf(spot)
   const ry = s.yaw + Math.PI
   const halfL = length / 2
   const halfW = width / 2

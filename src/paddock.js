@@ -3,15 +3,12 @@ import { DRIVERS } from './ai.js'
 import { framePoint, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { YELLOW } from './palette.js'
+import { BAY_FWD, BAY_LAT, TENT } from './pit/bays.js'
 import { mergeProp } from './mergeProp.js'
 
 // Grid order along the pits: the three rivals, then the player's yellow.
-const TEAM_COLORS = [...DRIVERS.map((driver) => driver.color), YELLOW]
-// Four bays centered on the finish, on the lot (fwd -19..19, lat -34..-20).
-const BAY_FWD = [-13.8, -4.6, 4.6, 13.8]
-const BAY_LAT = -29
-const WIDTH = 6.4
-const DEPTH = 5.6
+export const TEAM_COLORS = [...DRIVERS.map((driver) => driver.color), YELLOW]
+const { width: WIDTH, depth: DEPTH } = TENT
 const EAVE = 3.25
 const PEAK = 5.15
 const SKIRT = 0.62
@@ -198,6 +195,19 @@ export function paddockCrew() {
         z: at.z,
         yaw: Math.atan2(tent.x - at.x, tent.z - at.z),
       })
+    }
+  }
+  return people
+}
+
+// Two mechanics waiting at the back of each tent. They run out to the box in front of it as a truck comes in.
+export function paddockMechanics() {
+  const people = []
+  for (const fwd of BAY_FWD) {
+    for (const side of [-1, 1]) {
+      const at = framePoint(fwd + side * 2.5, BAY_LAT - 2.1)
+      const road = framePoint(fwd + side * 2.5, BAY_LAT + 4)
+      people.push({ x: at.x, y: terrainHeight(at.x, at.z) - 0.04, z: at.z, yaw: Math.atan2(road.x - at.x, road.z - at.z) })
     }
   }
   return people

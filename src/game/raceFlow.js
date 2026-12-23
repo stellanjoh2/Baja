@@ -1,10 +1,10 @@
 // Starting, restarting and leaving a race, the menu buttons, and the race readout.
 import { observe, resetProgress, startRacer } from '../ai.js'
-import { begin, countdownLabel, formatTime, skipIntro, startLights } from '../race.js'
+import { begin, canSkipIntro, countdownLabel, formatTime, skipIntro, startLights } from '../race.js'
 import { PLAYER_SLOT } from '../rivals.js'
 import { CENTERLINE, gridPose, nearestOnTrack, START_POINTS } from '../track.js'
 import { settings } from '../settings.js'
-import { actions, cycleCamera } from './input.js'
+import { actions, cycleCamera, skipKey } from './input.js'
 import { REWARD, rewardNitro } from './nitroReward.js'
 import { createRaceCallouts } from './raceCallouts.js'
 import { game, replayLabel, setPaused } from './state.js'
@@ -16,7 +16,7 @@ function ordinal(n) {
   return `${n}${tail}`
 }
 
-export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim }) {
+export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam }) {
   const { model, body, vehicle, nitro, forward } = car
   const playerRacer = car.racer
   const playerView = car.view
@@ -31,6 +31,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   // slot: the player's place on the grid in a race against a friend; left out, the plain race.
   function startRace(asAuto = false, slot = null) {
     endCrash()
+    dramaCam.stop()
+    life.reset()
     game.autoRace = asAuto
     if (!game.replayPicked) game.replayCam = 0
     game.replayCamT = 0
@@ -56,7 +58,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
       playerRacer.input.padName = 'Auto-race'
     }
     intro.arm()
-    // Race intro flight off in the settings: straight to the grid, as if W had been pressed.
+    // Race intro flight off in the settings: straight to the grid, as if it had been skipped.
     if (!settings.intro) skipIntro(race)
     // Online the start is a moment both players share (net/friendRace.js), so there is no flight to wait for.
     if (online) race.intro = 0
@@ -91,6 +93,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   }))
   function returnToMenu() {
     endCrash()
+    dramaCam.stop()
+    life.reset()
     game.autoRace = false
     game.replayPicked = false
     race.phase = 'menu'
@@ -119,7 +123,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   }
   actions.skipRaceIntro = () => !game.online && skipIntro(race)
   game.hud.setMenuVisible(true)
-  // Touch buttons: pause, the next camera, and GAS skips the intro flight as W does.
+  // Touch buttons: pause, the next camera, and GAS skips the intro flight as Space does.
   game.hud.touch.on('pause', () => setPaused(true))
   game.hud.touch.on('camera', cycleCamera)
   game.hud.touch.on('gas', () => actions.skipRaceIntro?.())
@@ -128,6 +132,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   function updateReadout({ hudFree, aerial = false }) {
     // Only messages meant for the player, such as a reset.
     if (!hudFree) game.hud.setStatus(performance.now() < car.resetNoteUntil ? car.resetNote : game.online?.note(performance.now()) ?? '')
+    game.hud.setSkip(!game.online && canSkipIntro(race) ? `${skipKey()} TO SKIP` : '')
     const startLabel = countdownLabel(race)
     if (startLabel !== lastStartLabel) {
       // Two local windows share one pair of speakers; skip the start-light tones there.
@@ -138,9 +143,9 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
       }
       lastStartLabel = startLabel
     }
-    updateCallouts({ race, view: playerView, progress: playerProgress.value, rivals: rivals.list, autoRace: game.autoRace })
+    updateCallouts({ race, view: playerView, progress: playerProgress.value, rivals: rivals.running(), autoRace: game.autoRace, prompt: life.prompt() })
     // The friend's finish time can arrive after this player's own.
-    if (game.online && race.phase === 'finished') car.finishPlace = game.online.place()
+    if (game.online && race.phase === 'finished' && !race.out) car.finishPlace = game.online.place()
     game.hud.setRace({
       phase: race.phase,
       countdownLabel: startLabel,
@@ -151,10 +156,14 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
       bestText: formatTime(race.bestLap),
       camera: game.autoRace ? replayLabel() : '',
       aerial,
-      position: `${ordinal(race.phase === 'finished' ? car.finishPlace : rivals.placeOf(playerProgress.value))} / ${rivals.list.length + 1}`,
+      position: `${ordinal(race.phase === 'finished' && !race.out ? car.finishPlace : rivals.placeOf(playerProgress.value))} / ${rivals.running().length + 1}`,
     })
     game.hud.setMinimap(MAP_LINE, model.position.x, model.position.z, Math.atan2(forward.x, forward.z), rivals.markers(), car.paint)
-    if (race.phase === 'finished') {
+    if (race.out) {
+      if (dramaCam.cardReady()) {
+        game.hud.setFinished('ELIMINATED', `Lap ${race.lap} / 3 · ${formatTime(race.raceTime)}`, life.nameOf(life.player).toUpperCase(), true)
+      }
+    } else if (race.phase === 'finished') {
       game.hud.setFinished(
         formatTime(race.raceTime),
         race.improved ? 'New best lap' : `Best lap ${formatTime(race.bestLap)}`,

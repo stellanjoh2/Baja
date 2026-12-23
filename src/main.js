@@ -20,6 +20,7 @@ import { game, PLAY_CAMS, REPLAY_CAMS, setPaused } from './game/state.js'
 import { clamp } from './track/math.js'
 import { createChase } from './cameras/chase.js'
 import { createCrashCam } from './cameras/crash.js'
+import { createDramaCam } from './cameras/drama.js'
 import { createFpsCam } from './cameras/fps.js'
 import { createIntro } from './cameras/intro.js'
 import { createMenuCam } from './cameras/menu.js'
@@ -29,12 +30,14 @@ import { createFreeCam, createTopCam } from './cameras/views.js'
 import { connectSettings } from './game/applySettings.js'
 import { createContacts } from './game/contacts.js'
 import { createDebugView } from './game/debugView.js'
+import { createFire } from './fire/index.js'
 import { createHudMotion } from './game/hudMotion.js'
 import { hideLoading, showCompiled, showLoadError, showLoading, showProgress } from './game/loading.js'
 import { buildProps } from './game/props.js'
 import { createRaceFlow } from './game/raceFlow.js'
 import { createRenderer, fallBackToWebGL } from './game/renderer.js'
 import { createFriendRace, friendRaceWanted } from './net/friendRace.js'
+import { createTruckLife } from './game/truckLife.js'
 import { createSimulation } from './game/simulate.js'
 import { createSinking, floorAt, seaAt } from './game/sinking.js'
 import { createSky } from './game/sky.js'
@@ -109,11 +112,21 @@ async function main() {
     },
   })
   const hudMotion = createHudMotion({ car, landCam: chase.landCam })
-  const contacts = createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion })
+  const dramaCam = createDramaCam({ car, camera, heli: props.heli })
+  const life = createTruckLife({
+    scene, race, car, rivals, truckBodies, crowd: props.crowd, juice, chase,
+    fire: createFire(scene),
+    onCinema(name, truck) {
+      crashCam.endCrash()
+      dramaCam.start(name, truck)
+    },
+  })
+  rivals.connectLife(life)
+  const contacts = createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion, report: life.report })
   const visuals = createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props })
-  const sim = createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals, sinking })
-  if (import.meta.env.DEV) Object.assign(globalThis.__baja, { car, sinking, sinkCam, fish })
-  const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim })
+  const sim = createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals, sinking, life })
+  if (import.meta.env.DEV) Object.assign(globalThis.__baja, { car, rivals, sinking, sinkCam, fish, life, dramaCam })
+  const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam })
 
   const placer = import.meta.env.DEV
     ? createPlacer(scene, camera, renderer.domElement, (on) => {
@@ -178,12 +191,13 @@ async function main() {
     const photoStep = game.photo.takeStep(keys)
     if (photoStep) game.paused = false
     game.online?.tick(now)
-    const timeScale = game.paused ? 0 : Math.min(crashCam.crashScale(), sinkCam.scale())
+    const timeScale = game.paused ? 0 : Math.min(crashCam.crashScale(), sinkCam.scale(), dramaCam.scale())
     // World time. Cameras and the HUD stay on the real clock.
     const simDt = photoStep ? 1 / 60 + 1e-6 : dt * timeScale
     if (!game.paused) {
       crashCam.advance(dt, simDt, timeScale)
       sinkCam.advance(dt, sinking)
+      dramaCam.advance(dt)
     }
     // Slow motion steps physics less often than frames: blend flying props between steps then.
     const slowMo = !photoStep && timeScale > 0 && timeScale < 1
@@ -223,6 +237,7 @@ async function main() {
     const sceneryLive = game.paused && hudFree && !game.photo.on && !game.placeMode
     const ambientDt = sceneryLive ? dt : simDt
     visuals.update(dt, simDt, ambientDt, stepAlpha)
+    life.update(dt, game.paused ? 0 : simDt)
 
     const shots = intro.read(simDt)
     const { counting, introBlend, cineShot } = shots
@@ -262,8 +277,9 @@ async function main() {
     else if (replayMode === 'crowd') replay.fromCrowd(dt)
     else if (replayMode === 'fps' || playView === 'fps') fpsCam.update(dt, replayMode)
     else if (playView === 'top') topCam.update(dt)
-    const crashView = crashCam.update(dt, hudFree, sinkCam.filming(hudFree))
+    const crashView = crashCam.update(dt, hudFree, sinkCam.filming(hudFree) || dramaCam.hidesHud(hudFree))
     const sinkView = sinkCam.update(dt, simDt, sinking, hudFree)
+    const dramaView = dramaCam.update(dt, hudFree)
     if (playView !== 'top') topCam.leave()
     plane.root.visible = !game.photo.on || game.photo.show.aircraft
     if (game.photo.on) {
@@ -288,7 +304,7 @@ async function main() {
     props.lensFlare.update(dt)
     if (sinkCam.under) props.lensFlare.root.visible = false
     // Radial blur and the cool tint are the driving lens. Broadcast cuts, freecam, and the start shots stay clean.
-    const playerCam = !game.placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2 && !crashView && !sinkView && !menuView
+    const playerCam = !game.placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2 && !crashView && !sinkView && !dramaView && !menuView
     grade.portal.update(game.paused ? 0 : dt, playerCam && !game.paused)
     grade.setNitro(game.paused || !playerCam || !settings.nitroBlur ? 0 : car.nitroVisual)
     // Field of view in the settings: added to the driving cameras for this render only, as each sets its own every frame.

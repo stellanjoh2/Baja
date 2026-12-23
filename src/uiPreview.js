@@ -29,6 +29,7 @@ function racing(extra = {}) {
   })
   hud.setMotion()
   hud.setSpeed(87)
+  hud.setHealth(1)
   hud.setNitro(0.64, false)
   hud.setMinimap(lap, 150, 90, 0.8, rivals)
 }
@@ -85,6 +86,14 @@ const STATES = {
     racing({ phase: 'menu' })
     hud.setMenuVisible(true)
   },
+  'Intro: keyboard': () => {
+    racing({ phase: 'countdown' })
+    hud.setSkip('SPACEBAR TO SKIP')
+  },
+  'Intro: controller': () => {
+    racing({ phase: 'countdown' })
+    hud.setSkip('X TO SKIP')
+  },
   'Red 1': () => racing({ phase: 'countdown', lights: { red: 1, go: false } }),
   'Red 3': () => racing({ phase: 'countdown', lights: { red: 3, go: false } }),
   Go: () => racing({ lights: { red: 0, go: true } }),
@@ -103,6 +112,21 @@ const STATES = {
   'Nitro low': () => {
     racing()
     hud.setNitro(0.12, false)
+  },
+  // Health, over the nitro bar: smoking, on fire with the way to the pits, and what a hit takes.
+  'Health: hurt': () => {
+    racing()
+    hud.setHealth(0.38)
+  },
+  'Health: on fire': () => {
+    racing()
+    hud.setHealth(0.07, true, 640)
+    hud.setWarning('PIT LANE RIGHT')
+  },
+  'Health: hit': () => {
+    racing()
+    hud.setHealth(0.9)
+    setTimeout(() => hud.setHealth(0.62), 600)
   },
   // The powerslide's part of the nitro bar: growing, full (would pay now), on a full tank, paid and lost.
   'Slide: growing': () => {
@@ -199,6 +223,11 @@ const STATES = {
     racing({ phase: 'finished', position: '2nd / 4' })
     hud.setFinished('3:07.42', 'Best lap 1:01.77', 'YOU CAME 2ND')
   },
+  Eliminated: () => {
+    racing({ phase: 'finished', position: '3rd / 4' })
+    hud.setHealth(0)
+    hud.setFinished('ELIMINATED', 'Lap 2 / 3 · 1:42.18', 'ROSA', true)
+  },
   // The waiting screen of a race against a friend.
   'Lobby: name': () => lobby({ asking: true, name: '' }),
   'Lobby: create': () => lobby({ asking: true, name: '', host: true, pickingSlots: true, slots: 2 }),
@@ -264,6 +293,11 @@ const STATES = {
     racing({ camera: 'BROADCAST · CHASE' })
     forceTouch(true)
   },
+  'Touch: intro': () => {
+    racing({ phase: 'countdown' })
+    hud.setSkip('GAS TO SKIP')
+    forceTouch(true)
+  },
   'Touch: lights': () => {
     racing({ phase: 'countdown', lights: { red: 2, go: false } })
     forceTouch(true)
@@ -298,6 +332,7 @@ function show(name) {
   hud.setLobby(null)
   hud.setNametags(null)
   hud.clearCallouts()
+  hud.setSkip('')
   forceTouch(false)
   hud.setOff(false)
   STATES[name]()

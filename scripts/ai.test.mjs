@@ -2,7 +2,8 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from '../src/ai.js'
 import { TRACK_HALF, TRACK_LENGTH, addBridgeCollider, addGroundCollider, gridPose, groundGrid } from '../src/track.js'
 import { createBarrierGlide } from '../src/barrierGlide.js'
-import { createTruckBody, createVehicle } from '../src/vehicle.js'
+import { hitCost } from '../src/game/damage.js'
+import { createTruckBody, createVehicle, forEachShellContact } from '../src/vehicle.js'
 
 // Headless race: the three AI drivers plus a stand-in for the player, driven by the
 // same AI but slower and flagged as the player so the others have to respect it.
@@ -16,6 +17,8 @@ const CORNERS = [
 const solo = process.argv.includes('--solo')
 const trace = process.argv.includes('--trace')
 const traceAll = process.argv.includes('--all')
+// --calm: the same drivers without their temper, to compare with.
+const calm = process.argv.includes('--calm')
 const seed = Number(process.argv.find((a) => a.startsWith('--seed='))?.slice(7) ?? 1)
 
 function rng(s) {
@@ -33,13 +36,13 @@ addGroundCollider(world, RAPIER, positions, indices)
 addBridgeCollider(world, RAPIER)
 
 const random = rng(seed)
-const specs = solo ? [DRIVERS[0]] : [...DRIVERS, { name: 'Player', pace: 0.9, nitroChance: 0.5, bias: 0, isPlayer: true }]
+const specs = solo ? [DRIVERS[0]] : [...DRIVERS, { name: 'Player', pace: 0.9, nitroChance: 0.5, bias: 0, isPlayer: true }].map((d) => (calm ? { ...d, wild: 0 } : d))
 const racers = specs.map((spec, i) => {
   const body = createTruckBody(world)
   const vehicle = createVehicle(world, body, CORNERS)
   const racer = createRacer(world, body, vehicle, spec, random)
   startRacer(racer, gridPose(solo ? 0 : [0, 1, 2, 3][i]))
-  racer.stats = { laps: [], lapStart: 0, minUp: 1, maxLean: 0, offRoad: 0, nitro: 0, top: 0, reasons: [], playerHits: 0, rivalHits: 0 }
+  racer.stats = { laps: [], lapStart: 0, minUp: 1, maxLean: 0, offRoad: 0, nitro: 0, top: 0, reasons: [], playerHits: 0, rivalHits: 0, hurt: 0 }
   return racer
 })
 world.propagateModifiedBodyPositionsToColliders()
@@ -47,7 +50,8 @@ world.propagateModifiedBodyPositionsToColliders()
 const barrierGlide = createBarrierGlide()
 const bodies = racers.map((r) => r.body)
 let scrapes = 0
-const snapshot = (r) => ({ ...r.me, isPlayer: !!r.spec.isPlayer, progress: r.progress.value })
+// One object per truck for the whole race, as in the game: a driver remembers whom it is leaning on.
+const snapshot = (r) => Object.assign(r.view ??= {}, r.me, { isPlayer: !!r.spec.isPlayer, progress: r.progress.value })
 function touching(a, b) {
   for (let i = 0; i < a.numColliders(); i++) {
     for (let j = 0; j < b.numColliders(); j++) {
@@ -66,6 +70,8 @@ const GO = MENU + 3
 const slots = solo ? [0] : [0, 1, 2, 3]
 let t = 0
 let hitCooldown = new Map()
+let touchingPairs = new Set()
+const lastBump = new Map()
 let regridded = false
 let startChecked = false
 let badStart = false
@@ -90,8 +96,29 @@ while (t < GO + 300) {
   const raceTime = Math.max(0, t - GO)
   const views = racers.map(snapshot)
   racers.forEach((r, i) => driveRacer(r, DT, views.filter((_, j) => j !== i), phase))
-  barrierGlide.step(bodies, DT, (i) => racers[i].input.throttle > 0.1 && !(racers[i].input.brake > 0.1), (i, touch) => { if (touch.first) scrapes++ })
+  barrierGlide.step(bodies, DT, (i) => racers[i].input.throttle > 0.1 && !(racers[i].input.brake > 0.1), (i, touch) => {
+    if (!touch.first) return
+    scrapes++
+    if (phase === 'racing' && !racers[i].finished) racers[i].stats.hurt += hitCost('wall', touch.into)
+  })
+  const pre = bodies.map((b) => b.linvel())
   world.step()
+  // What truck contacts cost, by the rules of contacts.js and truckLife.js. Nobody pits or burns here.
+  const touchingNow = new Set()
+  forEachShellContact(world, bodies, (i, j) => {
+    const key = `${i}-${j}`
+    touchingNow.add(key)
+    if (phase !== 'racing' || touchingPairs.has(key) || t - (lastBump.get(key) ?? -1) < 0.25) return
+    const a = pre[i], b = pre[j]
+    const closing = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+    if (closing < 1) return
+    lastBump.set(key, t)
+    const pa = bodies[i].translation(), pb = bodies[j].translation()
+    const toward = (v, sign) => sign * (v.x * (pb.x - pa.x) + v.z * (pb.z - pa.z))
+    const striker = toward(a, 1) > toward(b, -1) ? i : j
+    for (const k of [i, j]) if (!racers[k].finished) racers[k].stats.hurt += hitCost('truck', closing) * (k === striker ? 0.6 : 1.2)
+  })
+  touchingPairs = touchingNow
   racers.forEach((r, i) => {
     const before = Math.floor(r.progress.value / TRACK_LENGTH)
     const reason = settleRacer(r, DT, views.filter((_, j) => j !== i), phase, raceTime)
@@ -136,7 +163,7 @@ for (const r of order) {
   console.log(
     `${r.spec.name.padEnd(7)} finish ${r.finishTime?.toFixed(1) ?? 'DNF'}  laps ${laps}  top ${s.top.toFixed(0)} km/h  `
     + `minUp ${s.minUp.toFixed(2)}  maxLean ${s.maxLean.toFixed(2)}  offRoad ${s.offRoad.toFixed(1)}s  nitro ${s.nitro.toFixed(1)}s  slides ${r.slides}  `
-    + `respawns ${r.respawns}${s.reasons.length ? ` (${s.reasons.join(', ')})` : ''}${r.spec.isPlayer ? '' : `  playerHits ${s.playerHits}  rivalHits ${s.rivalHits}`}`,
+    + `health lost ${(s.hurt * 100).toFixed(0)}%  respawns ${r.respawns}${s.reasons.length ? ` (${s.reasons.join(', ')})` : ''}${r.spec.isPlayer ? '' : `  playerHits ${s.playerHits}  rivalHits ${s.rivalHits}`}`,
   )
   if (!r.finished) failed = true
 }

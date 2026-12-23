@@ -116,7 +116,7 @@ window.addEventListener('keydown', (event) => {
   }
   if (game.paused) return
   // Before the menu check below, so the press that starts a race doesn't also skip its intro.
-  if (event.code === 'KeyW' && !event.repeat && !game.placeMode) actions.skipRaceIntro?.()
+  if ((event.code === 'Space' || event.code === 'KeyW') && !event.repeat && !game.placeMode) actions.skipRaceIntro?.()
   if (game.hud && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(event.code)) {
     // The race start hides the menu, under the screen wipe.
     actions.startFromMenu?.()
@@ -147,6 +147,16 @@ let padLast = false
 let padDown = false
 export function padInUse() {
   return padLast ? connected : null
+}
+// What skips the intro flight, as printed on whatever is plugged in. On a pad it is always the bottom face button.
+export function skipKey() {
+  if (connected) {
+    const id = connected.id
+    if (/054c|playstation|dualsense|dualshock|^wireless controller/i.test(id)) return 'X'
+    if (/057e|nintendo|joy-con|^pro controller/i.test(id)) return 'B'
+    return 'A'
+  }
+  return document.documentElement.classList.contains('is-touch') ? 'GAS' : 'SPACEBAR'
 }
 function padTouched(pad) {
   return pad.buttons.some((b) => b.pressed || b.value > 0.1)
@@ -247,7 +257,7 @@ function pollPad(now) {
   }
   if (!layer) {
     if (y) cycleCamera()
-    // As W does. The press that starts the race is spent on the menu, so it takes a new one.
+    // As Space does. The press that starts the race is spent on the menu, so it takes a new one.
     if (a) actions.skipRaceIntro?.()
     return
   }

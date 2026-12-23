@@ -88,6 +88,8 @@ export function createRace() {
     improved: false,
     gateLock: 0,
     shortLap: false,
+    // The player's truck blew up: the phase is 'finished', without a finish.
+    out: false,
   }
 }
 
@@ -95,6 +97,7 @@ export function createRace() {
 export function begin(state, fromS = null) {
   if (state.phase !== 'menu' && state.phase !== 'finished') return
   state.phase = 'countdown'
+  state.out = false
   // Villa flight, then an overview of the grid, then the usual 3-2-1 lights.
   state.intro = MAP_INTRO
   state.countdown = 5
@@ -117,9 +120,12 @@ export function begin(state, fromS = null) {
   state.lastGate = (state.nextGate || GATES.length) - 1
 }
 
+export function canSkipIntro(state) {
+  return state.phase === 'countdown' && (state.intro > 0 || state.countdown > 3)
+}
 // Cuts the flight and the grid overview, landing on the first red light.
 export function skipIntro(state) {
-  if (state.phase !== 'countdown' || (state.intro <= 0 && state.countdown <= 3)) return false
+  if (!canSkipIntro(state)) return false
   state.intro = 0
   state.countdown = 3
   return true

@@ -50,6 +50,8 @@ const limit = new Float64Array(N)
 const line = new Float64Array(N)
 const vmax = new Float64Array(N)
 const crestCap = new Float64Array(N)
+// 0 where running wide ends in the sea or the gorge, 1 elsewhere.
+const forgiving = new Float64Array(N)
 
 // lateral: what the truck can hold in a bend, less a little steering to correct with. It goes
 // with TURN in vehicle.js. brake: planned gentler than the truck can stop, so the drivers
@@ -91,6 +93,25 @@ const SLIDE = {
   run: 24, // ...or this many meters past it
   jump: 70, // no slide that ends this close before the jump, m: it needs a straight, fast run-up
   wide: 1.2, // give up this far outside the usable road, m
+}
+// Temper: what keeps the rivals from driving like a calculator. Scaled by `wild` in DRIVERS. A driver without
+// it, such as the player's own truck on auto, drives clean.
+const TEMPER = {
+  sway: 1.2, // wanders this far off the racing line, m
+  hold: [0.9, 2.4], // and changes its mind this often, s
+  ease: 1.6, // how quickly it drifts there, 1/s
+  late: 0.35, // chance that it also brakes late meanwhile...
+  push: 0.09, // ...carrying this much more speed into the bend...
+  fast: 19, // ...but not from faster than this: there it ends far off the road, m/s
+  shove: 1.1, // leans on a truck beside it for this long, s
+  rest: [4, 10], // and leaves everyone alone for this long after, s
+  beside: 4.5, // only one at most this far ahead or behind, so nobody is punted from the back, m...
+  near: 5.5, // ...and this far to the side, m
+  into: 1.6, // aims this far past the other truck's middle, m
+  speed: 10, // and only at this speed or more, m/s
+  drop: 16, // no tricks where the ground is off limits this close to the middle of the road, m...
+  ahead: 60, // ...from this far before it, m
+  room: 4, // and where the road leaves this much to each side: never on the bridges or the jump, m
 }
 const slideZones = []
 
@@ -220,8 +241,23 @@ function buildPlan() {
   }
 }
 
+// Every fourth sample is enough: the drivers look much further ahead than that, and each look costs loading time.
+function findDrops() {
+  forgiving.fill(1)
+  for (let i = 0; i < N; i += 4) {
+    for (const at of [-TEMPER.drop, TEMPER.drop, -TEMPER.drop + 3, TEMPER.drop - 3]) {
+      const x = cx[i] + tz[i] * at
+      const z = cz[i] - tx[i] * at
+      if (!isOffLimits(x, terrainHeight(x, z) + 0.5, z)) continue
+      for (let k = i; k < Math.min(i + 4, N); k++) forgiving[k] = 0
+      break
+    }
+  }
+}
+
 buildPlan()
 findSlideZones()
+findDrops()
 
 function sample(arr, s) {
   const f = wrapS(s) / STEP
@@ -325,10 +361,14 @@ export function advanceProgress(tracker, s) {
 export const RACE_DISTANCE = LAP_COUNT * L
 
 export const DRIVERS = [
-  { name: 'Vega', color: BLUE, pace: 1.36, nitroChance: 1.0, slideChance: 0.95, bias: 0.4 },
-  { name: 'Rook', color: GREEN, pace: 1.32, nitroChance: 1.0, slideChance: 0.85, bias: -0.5 },
-  { name: 'Moss', color: RED, pace: 1.28, nitroChance: 0.88, slideChance: 0.75, bias: 0.0 },
+  { name: 'Vega', color: BLUE, pace: 1.36, nitroChance: 1.0, slideChance: 0.95, bias: 0.4, wild: 0.8 },
+  { name: 'Rook', color: GREEN, pace: 1.32, nitroChance: 1.0, slideChance: 0.85, bias: -0.5, wild: 1.3 },
+  { name: 'Moss', color: RED, pace: 1.28, nitroChance: 0.88, slideChance: 0.75, bias: 0.0, wild: 1.1 },
 ]
+
+function createMood() {
+  return { hold: 0, aim: 0, sway: 0, push: 1, victim: null, shove: 0, rest: 6 }
+}
 
 export function createRacer(world, body, vehicle, spec, random = Math.random) {
   const segs = Math.ceil(L / 10)
@@ -365,6 +405,7 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
     slideTap: 0,
     slideOut: false,
     slides: 0,
+    mood: createMood(),
     judge: null,
     lastV: null,
     random,
@@ -391,6 +432,7 @@ export function placeRacer(racer, pose) {
   racer.slideSeen = null
   racer.input.drift = false
   racer.judge.reset()
+  racer.mood = createMood()
   racer.lastV = null
   observe(racer.body, racer.vehicle, racer.me)
 }
@@ -411,6 +453,38 @@ function lowerPace(racer, s, span, factor) {
     const k = Math.floor(wrapS(s - d) / 10) % n
     racer.pace[k] = Math.max(0.72, racer.pace[k] * factor)
   }
+}
+
+// Moves the driver's mood on: where it wanders, whether it brakes late, and whom it is leaning on.
+function stepMood(racer, dt, others) {
+  const { me, mood, random } = racer
+  const wild = racer.spec.wild ?? 0
+  if (!wild) return mood
+  const between = ([a, b]) => a + (b - a) * random()
+  mood.hold -= dt
+  if (mood.hold <= 0) {
+    mood.hold = between(TEMPER.hold)
+    mood.aim = (random() * 2 - 1) * TEMPER.sway * wild
+    mood.push = random() < TEMPER.late * wild ? 1 + TEMPER.push * wild : 1
+  }
+  const free = minAhead(forgiving, me.s, TEMPER.ahead) > 0
+  if (!free || me.speed > TEMPER.fast) mood.push = 1
+  mood.sway += ((free ? mood.aim : 0) - mood.sway) * Math.min(1, TEMPER.ease * dt)
+
+  const fits = (o) => Math.abs(gapS(me.s, o.s)) < TEMPER.beside && Math.abs(o.lat - me.lat) < TEMPER.near
+  const able = free && me.speed > TEMPER.speed && me.grounded === 4 && racer.danger < 0.2 && !racer.slide
+    && minAhead(limit, me.s, 40) > TEMPER.room && minAhead(crestCap, me.s - 4, 34) >= 15
+  mood.rest -= dt
+  mood.shove -= dt
+  if (mood.victim && (mood.shove <= 0 || !able || !fits(mood.victim))) {
+    mood.victim = null
+    mood.rest = between(TEMPER.rest) / wild
+  }
+  if (!mood.victim && mood.rest <= 0 && able) {
+    mood.victim = others.find(fits) ?? null
+    mood.shove = TEMPER.shove
+  }
+  return mood
 }
 
 // Decide how to get past whatever is ahead: a lateral target, how much to trust it,
@@ -605,8 +679,10 @@ export function driveRacer(racer, dt, others, phase) {
 
   // Where to aim: the racing line some way ahead, bent around traffic.
   const look = clamp(6.05 + v * 0.46, 7.7, 26)
-  const lineLat = sample(line, me.s + look) + bias
-  const traffic = planTraffic(racer, others, lineLat)
+  const mood = stepMood(racer, dt, others)
+  const lineLat = sample(line, me.s + look) + bias + mood.sway
+  const victim = mood.victim
+  const traffic = planTraffic(racer, victim ? others.filter((o) => o !== victim) : others, lineLat)
   const rise = traffic.w > racer.avoidW ? 5.5 : 1.5
   racer.avoidW += clamp(traffic.w - racer.avoidW, -rise * dt, rise * dt)
   const latRate = 7.7 * dt
@@ -614,6 +690,11 @@ export function driveRacer(racer, dt, others, phase) {
   const room = sample(limit, me.s + look)
   let aimLat = clamp(lineLat + (racer.avoidLat - lineLat) * racer.avoidW, -room - 0.8, room + 0.8)
   aimLat = clamp(aimLat, Math.max(traffic.lo, -TRACK_HALF - 4), Math.min(traffic.hi, TRACK_HALF + 4))
+  // Leaning on a truck alongside. Others still count as walls, and so does the edge of the road.
+  if (victim) {
+    const past = victim.lat + Math.sign(victim.lat - me.lat) * TEMPER.into
+    aimLat = clamp(clamp(past, -room, room), Math.max(traffic.lo, -TRACK_HALF), Math.min(traffic.hi, TRACK_HALF))
+  }
   const aim = trackPoint(me.s + look, aimLat)
 
   // Pure pursuit to the aim point, then into wheel lock at this speed.
@@ -649,7 +730,7 @@ export function driveRacer(racer, dt, others, phase) {
 
   // Target speed from the plan, read far enough ahead to cover reaction and pedal lag.
   const seg = Math.floor(wrapS(me.s) / 10) % racer.pace.length
-  const pace = racer.pace[seg] * spec.pace
+  const pace = racer.pace[seg] * spec.pace * mood.push
   // Short look-ahead: brake later and carry more speed into the corner.
   const reaction = 1.3 + v * 0.3
   let target = Math.min(sample(vmax, me.s + reaction), sample(vmax, me.s + reaction + v * 0.26)) * pace
@@ -798,18 +879,23 @@ export function driveRacer(racer, dt, others, phase) {
   return input
 }
 
+// Where the racer is and how far it has come. All that is left to do for one that the pits have (truckLife.js).
+export function trackRacer(racer, raceTime) {
+  observe(racer.body, racer.vehicle, racer.me)
+  advanceProgress(racer.progress, racer.me.s)
+  if (racer.finished || racer.progress.value < RACE_DISTANCE) return
+  racer.finished = true
+  racer.finishTime = raceTime
+}
+
 // Bookkeeping after world.step(): laps, and getting back on track when things go wrong.
 export function settleRacer(racer, dt, others, phase, raceTime) {
-  const me = observe(racer.body, racer.vehicle, racer.me)
+  const me = racer.me
   if (phase === 'countdown') {
     racer.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
     racer.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
   }
-  advanceProgress(racer.progress, me.s)
-  if (!racer.finished && racer.progress.value >= RACE_DISTANCE) {
-    racer.finished = true
-    racer.finishTime = raceTime
-  }
+  trackRacer(racer, raceTime)
   if (phase !== 'racing') return null
 
   racer.upsideTime = me.up.y < 0.35 ? racer.upsideTime + dt : 0

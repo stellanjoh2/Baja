@@ -27,7 +27,8 @@ dependency order: each may import only from files above it.
 | `terrain.js` | `terrainHeight`, `onPavement`, `isOffLimits`, `WATER_LEVEL` | 247 |
 | `racingLine.js` | turn curvature and wear | 71 |
 | `surface.js` | ground tint, beach cover, layer weights | 174 |
-| `groundMesh.js` | ground grid and collider | 298 |
+| `groundMesh.js` | ground grid and collider | 300 |
+| `deeps.js` | deeper sea floor where trucks go in | 76 |
 | `asphalt.js` | asphalt shader helpers | 56 |
 | `groundCover.js` | grass, gravel, forest patches, `groundColorAt` | 255 |
 | `groundTextures.js` | the ground textures | 24 |
@@ -55,6 +56,8 @@ dependency order: each may import only from files above it.
 | `game/hudMotion.js` | how driving moves the race HUD: turns, jumps, nitro, hits | 100 |
 | `game/simulate.js` | one physics step, reset, flip and stuck checks | 254 |
 | `game/sinking.js` | the truck in water: getting there past the reset line, how water holds it, splash or sink | 210 |
+| `game/damage.js` | the damage rules: what hits cost, smoke, fire, out. No physics or drawing | 110 |
+| `game/truckLife.js` | health, fire, pit stops and elimination for every truck: the one place that joins the rules, the pits, the crew, the fire and the camera | 401 |
 | `game/raceFlow.js` | start, restart, menu, HUD buttons, race readout | 149 |
 | `cameras/spring.js` | `damp`, `dampFollow`, `smooth01` | 22 |
 | `cameras/intro.js` | grid overview, countdown shots, hands the flight to `introFlight.js` | 212 |
@@ -64,10 +67,34 @@ dependency order: each may import only from files above it.
 | `cameras/chase.js` | high and close cameras, landing thump, mouse look | 290 |
 | `cameras/crash.js` | slow-motion crash shot and what sets it off | 266 |
 | `cameras/sink.js` | the sinking scene: slow motion, the lens going under, splash, water on the glass | 270 |
+| `cameras/drama.js` | the pit stop shots, and the slow orbit round the exploded truck | 173 |
 | `curiousFish.js` | the fish that gather round the truck in the sinking scene; models from `scripts/fish_blender.py` | 311 |
 | `cameras/fps.js` | driver view, head bob, gaze on the truck ahead | 178 |
 | `cameras/replay.js` | auto-race cuts, helicopter, drone and crowd shots | 190 |
 | `cameras/views.js` | free camera and top-down | 110 |
+
+## `src/pit/` and `src/fire/`
+
+Damage, pit stops and explosions. `simulate.js` and `contacts.js` only report hits to `game/truckLife.js` and ask it
+who holds a truck. Nothing else decides about health. Tests: `scripts/damage.test.mjs`, `scripts/pit.test.mjs`, `scripts/crew.test.mjs`.
+
+| File | What | Lines |
+| --- | --- | --- |
+| `pit/bays.js` | where the four tents and the boxes in front of them are, and the lanes in and out | 86 |
+| `pit/pitStop.js` | takes one truck through a stop on its own wheels: into its box, held there, driven off | 122 |
+| `pit/laneDriver.js` | drives a rival from the road to its box and back | 99 |
+| `pit/crew.js` | the four mechanics of a bay: out with the new wheels, one wheel change each, and home. Hides the truck's own wheel while it is off | 319 |
+| `pit/crewMoves.js` | how they move: the poses and times of the wheel change, waiting and cheering | 166 |
+| `pit/kit.js` | draws the wheel guns and loose wheels | 57 |
+| `bodyPose.js` | poses a crowd character by hands, feet and hips; `crowd.js` bakes the result as clips | 101 |
+| `pit/guns.js` | when each wheel gun runs, for the sound, sparks and crew | 22 |
+| `wheelGunSound.js` | the procedural wheel guns | 138 |
+| `pit/marker.js` | the arrows in team color that show the player the way in, once it turns in or burns | 132 |
+| `fire/index.js` | what the game asks for: engine smoke and fire, extinguisher, wheel guns, explosion | 168 |
+| `fire/flight.js` | particles the graphics card flies by itself | 95 |
+| `fire/blobs.js` | the cartoon flames and fireball | 73 |
+| `fire/puffs.js` | smoke, glow and sparks | 105 |
+| `fire/groundBurst.js` | the burning star, the shock wave, the swirl ring and the light on the ground | 157 |
 
 ## Keep in mind when editing
 

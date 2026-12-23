@@ -28,8 +28,8 @@ built in this style, and everything else follows it.
 
 ### The preview page
 
-Run `npx vite`, then open **http://localhost:5173/ui.html**. Buttons along the bottom switch screens: menu,
-each start light, racing, nitro on and low, the powerslide on the nitro bar (growing, ready, full tank, won, lost), every callout, paused, each settings tab, finished, the screen wipe,
+Run `npx vite`, then open **http://localhost:5173/ui.html**. Buttons along the bottom switch screens: menu, the intro's skip prompt,
+each start light, racing, nitro on and low, the powerslide on the nitro bar (growing, ready, full tank, won, lost), health (hurt, on fire, hit), eliminated, every callout, paused, each settings tab, finished, the screen wipe,
 HUD off, and the friend-race lobby (create with the slot picker, waiting, 3 drivers, 4 drivers, 4 ready). The
 settings screens change the real saved settings, the same ones the game reads.
 **B** hides the buttons for a clean screenshot. The screen's name goes in the address (`ui.html#Paused`), so a
@@ -143,6 +143,9 @@ other racing games have taught them to.
 - **Bottom right, the speedometer and nitro bar.**
 - **Bottom middle:** the small status line, only for messages to the player (a reset), in dev builds too. The menu's debug start points are dev only too.
   Above it, a dark chip names the camera for 1.6 s each time the player switches (`CHASE`, `DRIVER`), over the helicopter and drone shots too.
+- **Bottom right during the intro flight, the skip prompt:** `SPACEBAR TO SKIP`, or the bottom face button of the plugged-in
+  gamepad (`X` on PlayStation, `A` on Xbox and others, `B` on Nintendo). `GAS TO SKIP` on touch, in the status line's spot.
+  Gone once the first red light is due, and never in a friend race.
 - **Nametag:** in a race against friends, each other driver's name over their truck, smaller with distance. Your own truck has none on your screen.
 
 Edge gaps are `--edge-x` and `--edge-y` (40 and 28 px at the baseline). The race HUD rests at 95% of that layout,
@@ -203,6 +206,7 @@ Desktop at 16:9 is the main platform; **upright (9:16) is the main way to play o
   PAUSE (32 px, with a larger tap area) between the columns. No lap clock and no best lap.
 - **Bottom:** the stick (88 px) on the left; GAS (72 px), BRAKE, NITRO and DRIFT (46–52 px) in an arc round the right thumb,
   about 10 px apart, each with 7 px of extra tap area round it.
+- **Health** keeps its bar here, smaller and without its label.
 - **Nitro** has no bar: its charge is the ring round the NITRO button, red when nearly empty.
 - **CAM** is only there in auto-race, where the driving controls go away (on every touch screen) as there is nothing to steer.
 
@@ -212,12 +216,12 @@ Check every change at 390×700 and on a small phone, 360×560.
 
 `src/touchControls.js`, built by `hud.js` inside the HUD, styled in the **Touch** section of `hud.css`. They show
 while racing when `html` has `.is-touch`: **Touch controls** in the settings is On, or Auto on a touch screen
-(`pointer: coarse`). The preview page has *Touch: racing*, *Touch: watching* and *Touch: lights*.
+(`pointer: coarse`). The preview page has *Touch: racing*, *Touch: watching*, *Touch: intro* and *Touch: lights*.
 
 | Part | Where | Does |
 |---|---|---|
 | Stick | Left 42% of the screen, below the top quarter; rests bottom left | Centres where the thumb lands, steers by the sideways slide (56 px to full lock, 41 upright, small dead zone) |
-| GAS | Bottom right, 108 px, gloss yellow | Throttle; also skips the intro flight, as W does |
+| GAS | Bottom right, 108 px, gloss yellow | Throttle; also skips the intro flight, as Space does |
 | BRAKE | Left of GAS, 80 px, dark | Brake and reverse |
 | NITRO | Above GAS, 80 px, orange | Nitro, and drives too (one thumb can't hold both) |
 | DRIFT | Between, 70 px, dark | Handbrake |
@@ -231,7 +235,7 @@ centre, the status line above them, the start lights lower. Dragging the picture
 
 `game/input.js` (`pollPad`): on the menu, a card or the settings, the d-pad or left stick moves between buttons
 (up and down skip the tabs that aren't chosen; left and right change tab or nudge a slider), A presses, B goes
-back, the bumpers change settings tab. Start pauses and resumes, Y (Triangle) changes camera, View (Create) resets the truck, A skips the intro flight. A pad sends no browser events, so each
+back, the bumpers change settings tab. Start pauses and resumes, Y (Triangle) changes camera, View (Create) resets the truck, A (Cross) skips the intro flight. A pad sends no browser events, so each
 fresh press fires `padpress` on the window: anything that waits for the first click or key (sound does) must listen
 for it too. The chosen control gets a
 cream ring (`html.pad-nav`), gone again when the mouse moves.
@@ -248,12 +252,14 @@ the HUD's elements.
 | `setMenuDip(0 to 1)` | `cameras/menu.js`, each frame on the menu | Darkens the world behind the menu while its camera cuts |
 | `setMenuVisible(bool)` | `raceFlow.js` | Shows the menu and hides the gauges, or the reverse |
 | `setRace({ phase, lights, lap, raceTime, lapTime, bestText, position, camera, aerial })` | `raceFlow.js`, each frame | Race readout and start lights. `position` is `"2nd / 4"`, split into its two sizes here. `camera` is the auto-race camera's name; empty hides its chip. `aerial` hides the race HUD for the helicopter and drone shots |
+| `setHealth(amount, burning, pit)` | `game/truckLife.js`, each frame | Health bar over the nitro bar: green, orange under 50%, red and blinking on fire, with the meters to the pits |
 | `setSpeed(kmh)`, `setNitro(amount, active, slide)` | `truckVisuals.js`, each frame | Speedometer, nitro, and how close a powerslide is to paying (0 to 1) |
 | `endSlide(won)` | `simulate.js`, once a slide | The powerslide on the bar was paid or lost (section 6d) |
 | `setMinimap(points, x, z, yaw, others)` | `raceFlow.js`, each frame | Redraws the minimap canvas |
 | `setMotion({ x, y, roll, yaw, pitch, boost })` | `game/hudMotion.js`, each frame | Moves the race HUD's pane with the driving (section 6b) |
 | `callout(text, priority = 1)` | `raceCallouts.js`, `simulate.js`, `friendRace.js` | Shows a big message, or puts it in line (section 6c) |
 | `showCamera(name)` | `input.js` (`cycleCamera`) | Names the camera just switched to, bottom middle, for 1.6 s |
+| `setSkip(text)` | `raceFlow.js`, each frame | The skip prompt over the intro flight; empty hides it. `skipKey()` in `input.js` names the button |
 | `setWarning(text)`, `clearCallouts()` | `raceCallouts.js` | A message that stays until set to null; everything gone at once |
 | `setPaused(bool)`, `setFinished(title, sub, headline)` | `state.js`, `raceFlow.js` | Cards |
 | `toggle()` | `input.js` (H) | Flips the Show HUD setting, which is saved |
@@ -282,7 +288,7 @@ the file that uses it (the cameras read camera shake, reduced camera motion and 
 | Video | Render resolution 50–100%, shadows, shadow detail (1024, 2048 or 2560 px map), brightness, colour, show FPS (also `?fps` in the address) | `renderer.js`, `applySettings.js` |
 | Effects | Bloom, ambient occlusion, sun flare, lens dirt, tilt-shift, vignette, chromatic aberration, nitro blur, nitro reward burst, distance haze, swaying plants | `playerLook()` puts them over the tuner's look; `main.js` for nitro blur, `game/nitroReward.js` for the burst |
 | Sound | Sound, master, music on and volume, engines, effects, world (crowd, wind, helicopter, seagulls), voice (friend's microphone), menu sounds | `juice.js` buses, `slowmoAudio.js` `setVolume`, and `net/voice.js` |
-| HUD | Show HUD (H flips it), interface animations, touch controls (Auto, On, Off), controller vibration (`game/rumble.js`), HUD size 70–150%, km/h or mph, and each part on its own: position, lap, times, best lap, minimap, speedometer, nitro, start lights, callouts, status line | `hud.js`: `no-<part>` classes, `--hud-size` |
+| HUD | Show HUD (H flips it), interface animations, touch controls (Auto, On, Off), controller vibration (`game/rumble.js`), HUD size 70–150%, km/h or mph, and each part on its own: position, lap, times, best lap, minimap, speedometer, health, nitro, start lights, callouts, status line | `hud.js`: `no-<part>` classes, `--hud-size` |
 | Camera | Starting camera, field of view −10° to +20°, reduced camera motion (halves sway, bank, zoom and shake of the driving cameras, `motionShare()` in `spring.js`), camera shake, slow-motion crash shots, race intro flight | `raceFlow.js`, `main.js`, `chase.js`, `fps.js`, `crash.js` |
 
 Switching shadows on or off rebuilds the lit shaders once, so that change can hitch for a moment.
@@ -365,6 +371,10 @@ and a negative one is always red (`bad` in `callout`).
 | POWERSLIDE! | 1 | A good power drift and 0.45 s of clean driving out of it, no crash, spin or running off: 2 s or more sideways, about 15° on average, round 50° of bend, on the road, no hits, out with speed (`game/powerslide.js`). Gives 100% nitro and the black hole |
 | POWERSLIDE FAILED | 1 | A slide that was meant (1 s or more, round 20° of bend) ruined by a crash, a spin or running off, during it or on the way out. Red, no nitro. One that just ends early says nothing |
 | OVERTAKE | 1 | A rival goes from 4 m ahead to 4 m behind. Not in the first 3 s, at most every 2.5 s. Gives 10% nitro and a softer small wave |
+| ENGINE ON FIRE, GET TO THE PIT | 2 | Health under 10%. Red |
+| PIT LANE RIGHT | warning | On fire and close to the pit entry, unless WRONG WAY has something to say |
+| GOOD AS NEW | 2 | Out of the pits, health full |
+| (NAME) ELIMINATED | 2 | A truck blew up. For the player the results card follows: ELIMINATED in red, no confetti, RESTART |
 | TWO LAPS REMAINING, ONE LAP REMAINING | 2 | Starting lap 2 and lap 3 |
 | NEW BEST LAP | 2 | A lap beats the saved best, after the laps line. Not on the last lap (the results card says it) |
 | NAME FINISHED | 2 | A friend or an AI rival finishes while you still drive |

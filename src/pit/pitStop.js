@@ -1,0 +1,122 @@
+// One truck's pit stop, from rolling in to driving off: it stops in its box in front of the tent, facing the way the
+// race goes. It is steered along a curve and then held in place, but it stays on its own wheels and springs all the
+// time, so it always stands on the ground as it does when it drives. The same for the player and the rivals.
+// Tested by scripts/pit.test.mjs.
+import { framePoint } from '../track.js'
+import { clamp } from '../track/math.js'
+import { BOX_LAT, boxPose, toFrame } from './bays.js'
+
+// Seconds the crew has, from the truck standing still to driving off.
+export const WORK = 5
+// How it leaves (m/s).
+const LAUNCH = 7.5
+// Waits no longer than this (s) for a truck in the box ahead.
+const PATIENCE = 5.5
+// On the way in it never goes further toward the tents than this past its box (m).
+const OVER = 0.5
+// The most it is pulled back into line (m/s).
+const PULL = 24
+const ROLLING = { steer: 0, throttle: 0, brake: 0, pitch: 0, handbrake: false, nitro: 0, steady: true }
+const STANDING = { ...ROLLING, handbrake: true }
+
+const smooth = (t) => {
+  const u = clamp(t, 0, 1)
+  return u * u * (3 - 2 * u)
+}
+const turnTo = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from))
+const yawOf = (q) => Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
+
+// on: start, work (the truck stands), done (driving again), and free(): whether the way ahead is. All optional.
+export function createPitStop(body, vehicle, on = {}) {
+  // null, 'in' or 'work'.
+  let stage = null
+  let time = 0
+  let rollIn = 1
+  let box = null
+  let index = 0
+  const from = { x: 0, z: 0, vx: 0, vz: 0, yaw: 0, l: 0 }
+
+  function start(bay) {
+    index = bay
+    box = boxPose(bay)
+    const p = body.translation()
+    const v = body.linvel()
+    from.x = p.x
+    from.z = p.z
+    from.l = toFrame(p.x, p.z).l
+    from.yaw = yawOf(body.rotation())
+    const far = Math.hypot(box.x - p.x, box.z - p.z)
+    const speed = Math.hypot(v.x, v.z)
+    rollIn = clamp((far * 1.7) / Math.max(speed, 7), 0.7, 1.5)
+    // A fast truck would swing wide of its box before it came back.
+    const calm = Math.min(rollIn, (far * 1.6) / Math.max(speed, 0.1))
+    from.vx = v.x * calm
+    from.vz = v.z * calm
+    stage = 'in'
+    time = 0
+    on.start?.(index)
+  }
+
+  // Sends the truck to (x, z) and yaw by the end of this step. Up and down, dive and sway stay with the springs.
+  function hold(dt, x, z, yaw) {
+    const p = body.translation()
+    const v = body.linvel()
+    const w = body.angvel()
+    let vx = (x - p.x) / dt
+    let vz = (z - p.z) / dt
+    const cut = Math.min(1, PULL / Math.max(Math.hypot(vx, vz), 1e-6))
+    vx *= cut
+    vz *= cut
+    body.setLinvel({ x: vx, y: v.y, z: vz }, true)
+    body.setAngvel({ x: w.x, y: clamp(turnTo(yawOf(body.rotation()), yaw) / dt, -5, 5), z: w.z }, true)
+  }
+
+  // Curves in from where it was, the way it was going, and ends in the box along the road.
+  function stepIn(dt) {
+    const u = clamp(time / rollIn, 0, 1)
+    const uu = u * u
+    const h1 = 2 * uu * u - 3 * uu + 1
+    const h2 = uu * u - 2 * uu + u
+    const h3 = 1 - h1
+    const h4 = uu * u - uu
+    const push = 4
+    let x = from.x * h1 + from.vx * h2 + box.x * h3 + Math.sin(box.yaw) * push * h4
+    let z = from.z * h1 + from.vz * h2 + box.z * h3 + Math.cos(box.yaw) * push * h4
+    const at = toFrame(x, z)
+    const most = Math.min(BOX_LAT - OVER, from.l)
+    if (at.l < most) ({ x, z } = framePoint(at.f, most))
+    hold(dt, x, z, from.yaw + turnTo(from.yaw, box.yaw) * smooth(u * 1.15))
+    if (u < 1) return
+    stage = 'work'
+    time = 0
+    on.work?.(index)
+  }
+
+  function stepWork(dt) {
+    hold(dt, box.x, box.z, box.yaw)
+    if (time < WORK || (time < WORK + PATIENCE && on.free && !on.free())) return
+    stage = null
+    body.setLinvel({ x: Math.sin(box.yaw) * LAUNCH, y: body.linvel().y, z: Math.cos(box.yaw) * LAUNCH }, true)
+    on.done?.(index)
+  }
+
+  return {
+    start,
+    // Before world.step(). Nothing to do unless a stop is on.
+    step(dt) {
+      if (!stage) return
+      time += dt
+      vehicle.step(dt, stage === 'in' ? ROLLING : STANDING)
+      if (stage === 'in') stepIn(dt)
+      else stepWork(dt)
+    },
+    // Broken off: a new race, or the truck put back on the road.
+    cancel() { stage = null },
+    get on() { return stage !== null },
+    get stage() { return stage },
+    get bay() { return index },
+    // Seconds into the stage, and the work done from 0 to 1.
+    get time() { return time },
+    get done() { return stage === 'work' ? clamp(time / WORK, 0, 1) : 0 },
+  }
+}
