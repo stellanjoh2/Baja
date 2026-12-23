@@ -9,7 +9,8 @@ const RUMBLE_LOW = 300
 const RUMBLE_HIGH = 700
 // How much higher gravel sounds in a full drift: 0.25 is about four semitones.
 const DRIFT_PITCH = 0.25
-const RUMBLE_GAIN = 1
+// Kept well under the stones: on its own the rumble is just deep noise.
+const RUMBLE_GAIN = 0.5
 const CRUNCH_GAIN = 0.75
 const CRUNCH_TOP = 1800
 // Stones per second in the baked loop. Its playback rate follows the speed.
@@ -30,7 +31,7 @@ const REAR_SLIP = 4.5
 const FRONT_SPAN = 6
 const REAR_SPAN = 8
 
-// Into the sfx bus. Full gravel is about 1 dB over the engine on full gas. Its peaks reach the limiter, so go no higher.
+// Into the sfx bus. Full gravel is about 3 dB under the engine on full gas, so the engine leads.
 // A full screech cuts through the engine around its own pitch.
 const GRAVEL_LEVEL = 2.3 * 10 ** (10 / 20)
 const SKID_LEVEL = 1.8 * 10 ** (10 / 20)
@@ -147,8 +148,8 @@ export function createTireVoice(ctx) {
   // Gravel.
   const rumble = loop(ctx, rumbleBuffer(ctx))
   const rumbleLow = filter(ctx, 'lowpass', RUMBLE_LOW, 0.7)
-  // Below this it only eats headroom.
-  const rumbleHigh = filter(ctx, 'highpass', 110, 0.7)
+  // Below this it only booms and eats headroom.
+  const rumbleHigh = filter(ctx, 'highpass', 150, 0.7)
   const rumbleGain = gain(ctx, RUMBLE_GAIN)
   const crunch = loop(ctx, crunchBuffer(ctx))
   const crunchGain = gain(ctx, CRUNCH_GAIN)

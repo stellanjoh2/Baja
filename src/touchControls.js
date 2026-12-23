@@ -126,6 +126,16 @@ export function createTouchControls(parent) {
       nitroBtn.classList.toggle('is-on', on)
       nitroBtn.classList.toggle('is-low', low)
     },
+    // The powerslide's part of the ring, from and to in shares of it. 0, 0 takes it away.
+    setSlide(from, to) {
+      nitroBtn.style.setProperty('--slide-from', `${Math.round(from * 72) * 5}deg`)
+      nitroBtn.style.setProperty('--slide-to', `${Math.round(to * 72) * 5}deg`)
+      if (to === 0) nitroBtn.classList.remove('is-won', 'is-lost')
+    },
+    // how: 'won' or 'lost', until the next setSlide(0, 0).
+    setSlideEnd(how) {
+      nitroBtn.classList.add(`is-${how}`)
+    },
     // name: 'pause', 'camera' or 'gas' (pressed, for skipping the intro flight).
     on(name, fn) {
       handlers[name] = fn

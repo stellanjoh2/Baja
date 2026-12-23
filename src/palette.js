@@ -7,7 +7,7 @@
 // index.html repeats YELLOW and MAGENTA as CSS variables.
 export const YELLOW = 0xf2ba16 // also painted into start_arch.glb
 export const ORANGE = 0xf26522 // also in road_cone.glb
-export const RED = 0xff392c // also in low_poly_helicopter.glb
+export const RED = 0xff392c // scripts/helicopter_blender.py reads it from here
 export const MAGENTA = 0xe21678 // also painted into start_arch.glb
 export const TEAL = 0x1c9aab
 export const BLUE = 0x3f8fe0

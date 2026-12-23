@@ -162,7 +162,7 @@ function forestGrassMask(x, z, soil) {
 // How much lawn covers the ground at a point, 0..1.
 export function grassCover(x, z) {
   const q = closest(x, z)
-  const w = groundLayers(x, z, q, heightFrom(x, z, q))
+  const w = groundLayers(x, z, q, heightFrom(x, z, q, false))
   return forestGrassMask(x, z, w[0] + w[1])
 }
 
@@ -210,7 +210,8 @@ function macroVariation(x, z) {
 // Average linear albedo of the ground at a point, without texture detail.
 export function groundColorAt(x, z, out = [0, 0, 0]) {
   const q = closest(x, z)
-  const h = heightFrom(x, z, q)
+  // Painted from the ground before its curves were banked, like the mesh (groundMesh.js).
+  const h = heightFrom(x, z, q, false)
   const w = groundLayers(x, z, q, h)
   const tint = groundTint(x, z, h)
   const variation = macroVariation(x, z)
@@ -239,7 +240,7 @@ export function groundColorAt(x, z, out = [0, 0, 0]) {
 // yards, and nothing on the paved road. 1 is solid lawn.
 export function grassCoverAt(x, z) {
   const q = closest(x, z)
-  const w = groundLayers(x, z, q, heightFrom(x, z, q))
+  const w = groundLayers(x, z, q, heightFrom(x, z, q, false))
   const [end, edge] = paveInside(q)
   const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
   return forestGrassMask(x, z, w[0] + w[1]) * (1 - paved)
@@ -249,7 +250,7 @@ export function grassCoverAt(x, z) {
 // pavement. Sand stays bare outside yards. For placing plants before the patches exist.
 export function grassGroundAt(x, z) {
   const q = closest(x, z)
-  const w = groundLayers(x, z, q, heightFrom(x, z, q))
+  const w = groundLayers(x, z, q, heightFrom(x, z, q, false))
   const [end, edge] = paveInside(q)
   const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
   return (w[0] + w[1]) * (1 - paved)

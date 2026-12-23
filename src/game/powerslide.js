@@ -32,7 +32,7 @@ const EXIT_MEANT = 0.9
 const EXIT_ANGLE = 0.35
 
 function fresh() {
-  return { time: 0, straight: 0, turned: 0, angle: 0, off: 0, entry: 0, hit: false, failed: false, course: null }
+  return { time: 0, straight: 0, turned: 0, angle: 0, off: 0, entry: 0, hit: false, failed: false, lost: false, course: null }
 }
 
 export function isGoodSlide(slide, speed) {
@@ -41,21 +41,40 @@ export function isGoodSlide(slide, speed) {
     && speed >= Math.max(GOOD_SLIDE.speed, slide.entry * GOOD_SLIDE.keep)
 }
 
+// How close a slide is to paying, 0 to 1, for the meter: the time and the bend, whichever is behind, held back
+// while it is too shallow or too slow. 1 means it would pay if it ended cleanly now.
+function slideCharge(slide, speed) {
+  if (slide.time === 0 || slide.failed) return 0
+  const done = Math.min(slide.time / GOOD_SLIDE.time, slide.turned / GOOD_SLIDE.turned, 1)
+  const angle = Math.min(slide.angle / slide.time / GOOD_SLIDE.angle, 1)
+  const pace = Math.min(speed / Math.max(GOOD_SLIDE.speed, slide.entry * GOOD_SLIDE.keep), 1)
+  return Math.max(0, done) * angle * pace
+}
+
 function isMeant(slide) {
   return slide.time >= MEANT.time && slide.turned >= MEANT.turned
 }
 
 // onEnd(good, slide, speed) runs once for every slide, after its way out if it was good or meant.
 // onFail() runs at once when a slide that was meant is ruined: a crash, a spin or off the road.
-export function createPowerslide(onEnd, onFail = () => {}) {
+// onLost() runs once when a slide that was meant can't pay any more: with onFail, or when it ends too early.
+export function createPowerslide(onEnd, onFail = () => {}, onLost = () => {}) {
   let slide = fresh()
+  let pace = 0
   // A slide on its way out, and whether it was good. The next slide may already have started.
   let leaving = null
+
+  function lose(slide) {
+    if (slide.lost) return
+    slide.lost = true
+    onLost()
+  }
 
   function fail(slide) {
     if (slide.failed) return
     slide.failed = true
     onFail()
+    lose(slide)
   }
 
   function watchExit(dt, sliding, angle, offRoad, hit, speed) {
@@ -71,10 +90,15 @@ export function createPowerslide(onEnd, onFail = () => {}) {
   }
 
   return {
+    // For the meter: 0 to 1, and it stays full while a good one is on its way out.
+    get charge() {
+      return leaving?.good ? 1 : slideCharge(slide, pace)
+    },
     // Every physics step. sliding: in a power drift now. dir: 1 for a right-hand drift, -1 for a left.
     // angle: rad between nose and path. vx, vz: m/s. offRoad and hit: during this step.
     step(dt, { sliding, dir, angle, vx, vz, offRoad, hit }) {
       const speed = Math.hypot(vx, vz)
+      pace = speed
       if (leaving) watchExit(dt, sliding, angle, offRoad, hit, speed)
       if (!sliding && slide.time === 0) return
       const course = Math.atan2(vx, vz)
@@ -98,6 +122,7 @@ export function createPowerslide(onEnd, onFail = () => {}) {
       const done = slide
       slide = fresh()
       const good = isGoodSlide(done, speed)
+      if (!good && isMeant(done)) lose(done)
       if (good || (isMeant(done) && !done.failed)) leaving = { slide: done, good, left: good ? EXIT : EXIT_MEANT }
       else onEnd(false, done, speed)
     },

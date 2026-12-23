@@ -3,145 +3,166 @@ import { LOOK } from './look.js'
 
 const STORAGE_KEY = 'mad-cup-look-v4'
 
+// Each tab is a list of groups: [headline, [[section, [fields]]]]. An empty section name shows no subtitle.
 // What happens to the finished picture.
 const POST = [
-  ['Exposure', [
-    ['exposure', 'Exposure', 0.2, 3, 0.01],
-    ['toneMapping', 'Tone mapping', Object.keys(TONE_MAPPINGS)],
+  ['Color', [
+    ['Exposure', [
+      ['exposure', 'Exposure', 0.2, 3, 0.01],
+      ['toneMapping', 'Tone mapping', Object.keys(TONE_MAPPINGS)],
+      ['highlightRolloff', 'Highlight rolloff', 0, 0.6, 0.01],
+    ]],
+    ['Grade', [
+      ['contrast', 'Contrast', 0.5, 2, 0.01],
+      ['saturation', 'Saturation', 0, 2.5, 0.01],
+      ['tintR', 'Tint red', 0.5, 1.5, 0.01],
+      ['tintG', 'Tint green', 0.5, 1.5, 0.01],
+      ['tintB', 'Tint blue', 0.5, 1.5, 0.01],
+    ]],
   ]],
-  ['Bloom', [
-    ['bloomStrength', 'Intensity', 0, 3, 0.01],
-    ['bloomRadius', 'Radius', 0, 1, 0.01],
-    ['bloomThreshold', 'Threshold', 0, 2, 0.01],
-    ['bloomTint', 'Tint'],
-  ]],
-  // Drawn by the sky light, not a pass (seaLight.js).
-  ['Fresnel', [
-    ['fresnelStrength', 'Intensity (0 is off)', 0, 3, 0.01],
-    ['fresnelRadius', 'Radius', 0.05, 1, 0.01],
-    ['fresnelColor', 'Color'],
-    ['fresnelGround', 'On flat ground', 0, 1, 0.01],
-    ['fresnelLeaves', 'On leaves', 0, 1, 0.01],
-  ]],
-  ['Ambient occlusion', [
-    ['aoStrength', 'Strength (0 is off)', 0, 4, 0.05],
-    ['aoRadius', 'Radius (m)', 0.1, 4, 0.05],
-    ['aoSunlit', 'In sunlight', 0, 1, 0.01],
-  ]],
-  ['Grade', [
-    ['contrast', 'Contrast', 0.5, 2, 0.01],
-    ['saturation', 'Saturation', 0, 2.5, 0.01],
-    ['tintR', 'Tint red', 0.5, 1.5, 0.01],
-    ['tintG', 'Tint green', 0.5, 1.5, 0.01],
-    ['tintB', 'Tint blue', 0.5, 1.5, 0.01],
-    ['highlightRolloff', 'Highlight rolloff', 0, 0.6, 0.01],
+  ['Glow and shade', [
+    ['Bloom', [
+      ['bloomStrength', 'Intensity', 0, 3, 0.01],
+      ['bloomRadius', 'Radius', 0, 1, 0.01],
+      ['bloomThreshold', 'Threshold', 0, 2, 0.01],
+      ['bloomTint', 'Tint'],
+    ]],
+    // Drawn by the sky light, not a pass (seaLight.js).
+    ['Fresnel', [
+      ['fresnelStrength', 'Intensity (0 is off)', 0, 3, 0.01],
+      ['fresnelRadius', 'Radius', 0.05, 1, 0.01],
+      ['fresnelColor', 'Color'],
+      ['fresnelGround', 'On flat ground', 0, 1, 0.01],
+      ['fresnelLeaves', 'On leaves', 0, 1, 0.01],
+    ]],
+    ['Ambient occlusion', [
+      ['aoStrength', 'Strength (0 is off)', 0, 4, 0.05],
+      ['aoRadius', 'Radius (m)', 0.1, 4, 0.05],
+      ['aoSunlit', 'In sunlight', 0, 1, 0.01],
+    ]],
   ]],
   ['Lens', [
-    ['vignette', 'Vignette', 0, 1, 0.01],
-    ['vignetteInner', 'Vignette inner', 0, 1, 0.01],
-    ['vignetteOuter', 'Vignette outer', 0.05, 1.2, 0.01],
-    ['aberration', 'Chromatic aberration', 0, 1, 0.01],
-    ['aberrationScale', 'Aberration scale', 0, 2, 0.01],
-    ['lensDirt', 'Dirt strength', 0, 4, 0.01],
-    ['lensDirtTint', 'Dirt tint'],
-    ['lensDirtThreshold', 'Dirt threshold', 0.1, 12, 0.1],
-  ]],
-  ['Sun flare', [
-    ['flareIntensity', 'Sun intensity', 0, 3, 0.01],
-    ['flareGhostIntensity', 'Ghost intensity', 0, 8, 0.01],
-    ['flareScale', 'Scale', 0, 3, 0.01],
-    // On the HDRI, so a match holds when the sky turns. The sunlight has its own pair.
-    ['flareSkyElevation', 'Elevation', -5, 89, 0.1],
-    ['flareSkyAzimuth', 'Azimuth', -180, 180, 0.1],
-  ]],
-  // Focus height runs from 0 at the bottom of the screen to 1 at the top.
-  ['Tilt shift', [
-    ['tiltStrength', 'Blur (0 is off)', 0, 2, 0.01],
-    ['tiltFocus', 'Focus height', 0, 1, 0.01],
-    ['tiltBand', 'Sharp band', 0, 0.5, 0.01],
-    ['tiltFalloff', 'Falloff', 0.02, 1, 0.01],
+    ['Sun flare', [
+      ['flareIntensity', 'Sun intensity', 0, 3, 0.01],
+      ['flareGhostIntensity', 'Ghost intensity', 0, 8, 0.01],
+      ['flareScale', 'Scale', 0, 3, 0.01],
+      // On the HDRI, so a match holds when the sky turns. The sunlight has its own pair.
+      ['flareSkyElevation', 'Elevation', -5, 89, 0.1],
+      ['flareSkyAzimuth', 'Azimuth', -180, 180, 0.1],
+    ]],
+    ['Lens dirt', [
+      ['lensDirt', 'Strength', 0, 4, 0.01],
+      ['lensDirtThreshold', 'Threshold', 0.1, 12, 0.1],
+      ['lensDirtTint', 'Tint'],
+    ]],
+    ['Vignette', [
+      ['vignette', 'Strength', 0, 1, 0.01],
+      ['vignetteInner', 'Inner edge', 0, 1, 0.01],
+      ['vignetteOuter', 'Outer edge', 0.05, 1.2, 0.01],
+    ]],
+    ['Chromatic aberration', [
+      ['aberration', 'Strength', 0, 1, 0.01],
+      ['aberrationScale', 'Scale', 0, 2, 0.01],
+    ]],
+    // Focus height runs from 0 at the bottom of the screen to 1 at the top.
+    ['Tilt shift', [
+      ['tiltStrength', 'Blur (0 is off)', 0, 2, 0.01],
+      ['tiltFocus', 'Focus height', 0, 1, 0.01],
+      ['tiltBand', 'Sharp band', 0, 0.5, 0.01],
+      ['tiltFalloff', 'Falloff', 0.02, 1, 0.01],
+    ]],
   ]],
 ]
 
 // The world and its light.
 const ENV = [
-  ['HDRI', [
-    ['hdriBrightness', 'Brightness', 0, 8, 0.01],
-    ['hdriRotation', 'Rotation', -180, 180, 1],
+  ['Light', [
+    ['Sun', [
+      ['sunColor', 'Color'],
+      ['sunIntensity', 'Intensity', 0, 8, 0.05],
+      ['sunElevation', 'Elevation', 5, 89, 0.5],
+      ['sunAzimuth', 'Azimuth', -180, 180, 1],
+      ['sunShadowOpacity', 'Shadow opacity', 0, 1, 0.01],
+    ]],
+    ['Ambient', [
+      ['hemiIntensity', 'Intensity', 0, 4, 0.05],
+      ['skyColor', 'Sky color'],
+      ['groundColor', 'Ground color'],
+      ['seaGroundColor', 'Ground color at sea'],
+    ]],
   ]],
-  ['Mountain vista', [
-    ['vistaRotation', 'Rotation', -180, 180, 1],
-  ]],
-  ['Sun', [
-    ['sunColor', 'Color'],
-    ['sunIntensity', 'Intensity', 0, 8, 0.05],
-    ['sunElevation', 'Elevation', 5, 89, 0.5],
-    ['sunAzimuth', 'Azimuth', -180, 180, 1],
-    ['sunShadowOpacity', 'Shadow opacity', 0, 1, 0.01],
-  ]],
-  ['Ambient', [
-    ['skyColor', 'Sky color'],
-    ['groundColor', 'Ground color'],
-    ['seaGroundColor', 'Ground color at sea'],
-    ['hemiIntensity', 'Intensity', 0, 4, 0.05],
-  ]],
-  ['Atmosphere', [
-    ['background', 'Sky'],
-    ['fogColor', 'Fog color'],
-    ['fogOpacity', 'Opacity', 0, 1, 0.01],
-    ['fogNear', 'Fog start', 0, 400, 1],
-    ['fogFar', 'Fog end', 10, 600, 1],
-    ['seaHorizonHaze', 'Sea horizon haze', 0, 1, 0.01],
-  ]],
-  ['Jungle dust', [
-    ['dustMotes', 'Motes (0 is off)', 0, 3, 0.05],
-    ['dustClouds', 'Clouds (0 is off)', 0, 3, 0.05],
+  ['Sky and air', [
+    ['Sky', [
+      ['hdriBrightness', 'HDRI brightness', 0, 8, 0.01],
+      ['hdriRotation', 'HDRI rotation', -180, 180, 1],
+      ['background', 'Background color'],
+      ['vistaRotation', 'Mountain rotation', -180, 180, 1],
+    ]],
+    ['Fog', [
+      ['fogColor', 'Color'],
+      ['fogOpacity', 'Opacity', 0, 1, 0.01],
+      ['fogNear', 'Start', 0, 400, 1],
+      ['fogFar', 'End', 10, 600, 1],
+      ['seaHorizonHaze', 'Sea horizon haze', 0, 1, 0.01],
+    ]],
+    ['Jungle dust', [
+      ['dustMotes', 'Motes (0 is off)', 0, 3, 0.05],
+      ['dustClouds', 'Clouds (0 is off)', 0, 3, 0.05],
+    ]],
   ]],
   // From the beach outward.
-  ['Ocean color', [
-    ['waterFoam', 'Foam'],
-    ['waterShallow', 'Shallows'],
-    ['waterLagoon', 'Lagoon'],
-    ['waterReef', 'Reef patches'],
-    ['waterColor', 'Open water'],
-    ['waterDeep', 'Deep water'],
-    ['waterReflection', 'Reflection'],
-    ['waterDeepReflection', 'Deep reflection'],
-    ['waterReefAmount', 'Reef strength', 0, 1, 0.01],
-    ['waterSandCover', 'Shallows opacity', 0, 1, 0.01],
-    ['waterGlitter', 'Sun glitter', 0, 3, 0.01],
+  ['Ocean', [
+    ['Foam', [
+      ['waterFoam', 'Color'],
+      ['waterFoamAmount', 'Strength', 0, 1, 0.01],
+      ['waterFoamWidth', 'Width', 0.1, 3, 0.05, ' m'],
+    ]],
+    ['Shallows and lagoon', [
+      ['waterShallow', 'Shallows color'],
+      ['waterShallowWidth', 'Shallows width', 2, 100, 1, ' m'],
+      ['waterSandCover', 'Shallows opacity', 0, 1, 0.01],
+      ['waterLagoon', 'Lagoon color'],
+      ['waterLagoonWidth', 'Lagoon width', 2, 130, 1, ' m'],
+      ['waterReef', 'Reef color'],
+      ['waterReefAmount', 'Reef strength', 0, 1, 0.01],
+    ]],
+    ['Open and deep water', [
+      ['waterColor', 'Open water color'],
+      ['waterDeep', 'Deep water color'],
+      ['waterDeepStart', 'Deep starts at', 0, 100, 1, ' m'],
+      ['waterDeepFade', 'Deep fade', 2, 100, 1, ' m'],
+    ]],
+    ['Reflections', [
+      ['waterReflection', 'Reflection'],
+      ['waterDeepReflection', 'Deep reflection'],
+      ['waterGlitter', 'Sun glitter', 0, 3, 0.01],
+    ]],
+    ['Waves', [
+      // Past about 2 the parked boats show their undersides.
+      ['waterWaveHeight', 'Height', 0, 3, 0.05],
+      ['waterWaveContrast', 'Contrast', 0, 3, 0.05],
+    ]],
   ]],
-  ['Ocean shape', [
-    ['waterShallowWidth', 'Shallows width', 2, 100, 1, ' m'],
-    ['waterLagoonWidth', 'Lagoon width', 2, 130, 1, ' m'],
-    ['waterDeepStart', 'Deep starts at', 0, 100, 1, ' m'],
-    ['waterDeepFade', 'Deep fade', 2, 100, 1, ' m'],
-    ['waterFoamWidth', 'Foam width', 0.1, 3, 0.05, ' m'],
-    ['waterFoamAmount', 'Foam strength', 0, 1, 0.01],
-    // Past about 2 the parked boats show their undersides.
-    ['waterWaveHeight', 'Wave height', 0, 3, 0.05],
-    ['waterWaveContrast', 'Wave contrast', 0, 3, 0.05],
+  ['Plants', [
+    ['Foliage', [
+      ['palmBrightness', 'Brightness', 0.25, 2.5, 0.01],
+      ['foliageHue', 'Hue', -180, 180, 1],
+      ['foliageGloss', 'Glossiness', 0, 1, 0.01],
+      ['foliageMetallic', 'Metallic', 0, 1, 0.01],
+      ['wind', 'Wind sway', 0, 3, 0.05],
+    ]],
+    ['Grass', [
+      ['grassBrightness', 'Brightness', 0.25, 2.5, 0.01],
+      ['grassHue', 'Hue', -180, 180, 1],
+    ]],
   ]],
-  ['Foliage', [
-    ['palmBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
-    ['foliageHue', 'Hue', -180, 180, 1],
-    ['foliageGloss', 'Glossiness', 0, 1, 0.01],
-    ['foliageMetallic', 'Metallic', 0, 1, 0.01],
-    ['wind', 'Wind sway', 0, 3, 0.05],
-  ]],
-  ['Grass', [
-    ['grassBrightness', 'Brightness', 0.25, 2.5, 0.01],
-    ['grassHue', 'Hue', -180, 180, 1],
-  ]],
-  ['Wood', [
-    ['woodBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
-    ['woodSaturation', 'Saturation', 0, 2.5, 0.01],
-  ]],
-  ['Cars', [
-    ['carBrightness', 'Colormap brightness', 0.25, 2.5, 0.01],
-  ]],
-  ['Cruise ship', [
-    ['cruiseShipBrightness', 'Brightness', 0, 3, 0.01],
+  ['Objects', [
+    ['', [
+      ['carBrightness', 'Car brightness', 0.25, 2.5, 0.01],
+      ['cruiseShipBrightness', 'Cruise ship brightness', 0, 3, 0.01],
+      ['woodBrightness', 'Wood brightness', 0.25, 2.5, 0.01],
+      ['woodSaturation', 'Wood saturation', 0, 2.5, 0.01],
+    ]],
   ]],
 ]
 
@@ -217,6 +238,22 @@ export function makeRow(settings, key, label, range, changed) {
   return { row, sync }
 }
 
+// A folding group under a yellow headline. addRow(key, label, range) makes and returns one row element.
+export function makeGroup([title, sections], addRow) {
+  const group = document.createElement('details')
+  group.className = 'tuner-group'
+  group.open = true
+  group.innerHTML = `<summary>${title}</summary>`
+  for (const [name, fields] of sections) {
+    const section = document.createElement('div')
+    section.className = 'tuner-section'
+    if (name) section.innerHTML = `<div class="tuner-sub">${name}</div>`
+    for (const [key, label, ...range] of fields) section.append(addRow(key, label, range))
+    group.append(section)
+  }
+  return group
+}
+
 // Hidden look-dev panel on P. Tweaks persist in localStorage until reset.
 // onClose runs when the panel closes. While keepOpen() is true, P only stows it: out of sight, nothing
 // reset. onStow(stowed) reports that.
@@ -227,7 +264,7 @@ export function createTuner(onChange, { onClose, keepOpen, onStow } = {}) {
   const root = document.createElement('div')
   root.className = 'tuner'
   root.hidden = true
-  root.innerHTML = '<div class="tuner-head"><div class="tuner-tabs"></div><span class="tuner-key">P to close</span></div>'
+  root.innerHTML = '<div class="tuner-head"><span>DEV MODE</span><span class="tuner-key">P to close</span></div><div class="tuner-tabs"></div>'
   const changed = () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
     onChange(settings)
@@ -260,21 +297,17 @@ export function createTuner(onChange, { onClose, keepOpen, onStow } = {}) {
     return actions
   }
 
-  function makePage(sections) {
+  function makePage(groups) {
     const page = document.createElement('div')
     page.className = 'tuner-page'
     const body = document.createElement('div')
     body.className = 'tuner-body'
-    for (const [title, fields] of sections) {
-      const section = document.createElement('details')
-      section.open = true
-      section.innerHTML = `<summary>${title}</summary>`
-      for (const [key, label, ...range] of fields) {
+    for (const group of groups) {
+      body.append(makeGroup(group, (key, label, range) => {
         const made = makeRow(settings, key, label, range, changed)
-        section.append(made.row)
         syncs.push(made.sync)
-      }
-      body.append(section)
+        return made.row
+      }))
     }
     page.append(body, makeActions())
     // A focused slider would also eat the arrow keys used for steering.

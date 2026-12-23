@@ -42,6 +42,15 @@ const START_URL = '/sounds/v8-engine-start.opus'
 const MUSIC_URL = '/sounds/soundtrack.opus'
 // Trimmed so the hit is at the very start of the file.
 const LAND_URL = '/sounds/wheel-landing.wav'
+// The truck hitting water. A slap first, the big hit 0.1 s later, then the drops coming down.
+const SPLASH_URL = '/sounds/water-splash.opus'
+const SPLASH_LEVEL = 2.96
+// Soft clipping rounds off its sharpest spikes, so it is louder without a higher peak.
+const SPLASH_DRIVE = 2.2
+// The engine and the song drop to these shares under it, for this long (s), to leave it room.
+const SPLASH_DUCK = 0.4
+const SPLASH_DUCK_MUSIC = 0.55
+const SPLASH_DUCK_TIME = 0.9
 const BUMP_URLS = ['/sounds/car-bump-1.opus', '/sounds/car-bump-2.opus']
 // A 1.9 s loop with SCRAPE_PAD seconds of itself again at each end, so the seam never meets the file's edge.
 const SCRAPE_URL = '/sounds/wall-scrape.opus'
@@ -233,10 +242,14 @@ export function createJuice(scene) {
   const listener = { x: 0, z: 0, fx: 0, fz: 1 }
   // One-shot samples: { raw, buffer, decoding } per file.
   const landSample = { raw: null, buffer: null, decoding: null }
-  const landCurve = new Float32Array(1025).map((_, i) => Math.tanh(LAND_DRIVE * (i / 512 - 1)) / Math.tanh(LAND_DRIVE))
+  const softClip = (drive) => new Float32Array(1025).map((_, i) => Math.tanh(drive * (i / 512 - 1)) / Math.tanh(drive))
+  const landCurve = softClip(LAND_DRIVE)
+  const splashCurve = softClip(SPLASH_DRIVE)
+  let splashUntil = 0
   const landDuck = { until: 0, level: 1 }
   // How well the live camera hears the player's truck, 0..1.
   let playerHear = 1
+  const splashSample = { raw: null, buffer: null, decoding: null }
   const bumpSamples = BUMP_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
   const engineSample = { raw: null, buffer: null, decoding: null }
   const gravelSample = { raw: null, buffer: null, decoding: null }
@@ -250,6 +263,7 @@ export function createJuice(scene) {
   const rivalEngines = []
   ;[
     [LAND_URL, landSample],
+    [SPLASH_URL, splashSample],
     ...BUMP_URLS.map((url, i) => [url, bumpSamples[i]]),
     [ENGINE_URL, engineSample],
     [GRAVEL_URL, gravelSample],
@@ -338,7 +352,7 @@ export function createJuice(scene) {
 
   // Soot needs its own sprites. Dust stays partly see-through, so a black puff
   // there just disappears into the sand. These have a solid dark core.
-  const SMOKE_N = 64
+  const SMOKE_N = 128
   const smokeOff = new Float32Array(SMOKE_N * 3)
   const smokeSize = new Float32Array(SMOKE_N)
   const smokeAlpha = new Float32Array(SMOKE_N)
@@ -371,7 +385,7 @@ export function createJuice(scene) {
   const smokeRadial = float(1).sub(smoothstep(float(0), float(0.5), smokeDist))
   const smokeLumps = mx_noise_float(vec3(smokeUv.mul(3.2), smokeShadeN.mul(23))).mul(0.5).add(0.5)
   const smokeCore = float(1).sub(smoothstep(float(0.06), float(0.42), smokeDist))
-  smokeMat.colorNode = vec3(0.12, 0.11, 0.1)
+  smokeMat.colorNode = vec3(0.05, 0.048, 0.046)
   smokeMat.opacityNode = smokeRadial.mul(mix(float(0.45), float(0.8), smokeLumps)).add(smokeCore.mul(0.9)).mul(instancedDynamicBufferAttribute(smokeAlphaAttr)).clamp(0, 1)
   const smokeSprite = new THREE.Sprite(smokeMat)
   smokeSprite.count = SMOKE_N
@@ -1263,6 +1277,7 @@ export function createJuice(scene) {
       decodeMusic()
       if (startWanted) engineStart()
       decodeSample(landSample)
+      decodeSample(splashSample)
       bumpSamples.forEach(decodeSample)
       decodeSample(engineSample)
       decodeSample(gravelSample)
@@ -1300,6 +1315,78 @@ export function createJuice(scene) {
       const index = bursts.indexOf(gain)
       if (index >= 0) bursts.splice(index, 1)
     }
+  }
+
+  // One burst of noise through a filter that slides from one pitch to another.
+  function hiss(type, from, to, level, attack, length, delay = 0) {
+    const now = ctx.currentTime + delay
+    const source = ctx.createBufferSource()
+    source.buffer = nodes.noise
+    source.loop = true
+    const filter = ctx.createBiquadFilter()
+    filter.type = type
+    filter.Q.value = 0.7
+    filter.frequency.setValueAtTime(from, now)
+    filter.frequency.exponentialRampToValueAtTime(to, now + length)
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(level, now + attack)
+    gain.gain.setTargetAtTime(0, now + attack, length / 3.5)
+    source.connect(filter)
+    filter.connect(gain)
+    gain.connect(nodes.buses.sfx)
+    source.start(now, Math.random() * 0.8)
+    source.stop(now + attack + length * 1.4)
+    bursts.push(gain)
+    source.onended = () => {
+      try { source.disconnect(); filter.disconnect(); gain.disconnect() } catch (err) {}
+      const index = bursts.indexOf(gain)
+      if (index >= 0) bursts.splice(index, 1)
+    }
+  }
+
+  // The player's truck hitting water, with a thump for its weight. speed in m/s: faster is louder and deeper.
+  // Until the recording is in, noise stands in for it.
+  function splash(speed) {
+    if (!nodes || muted || !ctx) return
+    try {
+      const hard = clamp(speed / 22, 0.35, 1)
+      thump(8 + 10 * hard)
+      if (splashSample.buffer) {
+        playSample(splashSample.buffer, SPLASH_LEVEL * hard, rand(0.97, 1.03) - 0.1 * hard, splashCurve)
+        splashUntil = ctx.currentTime + SPLASH_DUCK_TIME
+        landDuck.level = SPLASH_DUCK
+        landDuck.until = splashUntil
+        return
+      }
+      hiss('lowpass', 2600, 260, 0.85 * hard, 0.015, 0.8)
+      hiss('bandpass', 1500, 3400, 0.5 * hard, 0.12, 0.9, 0.05)
+      hiss('highpass', 3200, 5200, 0.16 * hard, 0.4, 1.3, 0.3)
+    } catch (err) {}
+  }
+
+  // A bubble going past: a short tone that slides up. Pitched for slow motion, which halves it.
+  function gurgle() {
+    if (!nodes || muted || !ctx) return
+    try {
+      const now = ctx.currentTime
+      const length = rand(0.07, 0.2)
+      const pitch = rand(240, 620)
+      const osc = ctx.createOscillator()
+      osc.frequency.setValueAtTime(pitch, now)
+      osc.frequency.exponentialRampToValueAtTime(pitch * rand(1.4, 2.1), now + length)
+      const gain = ctx.createGain()
+      gain.gain.setValueAtTime(0, now)
+      gain.gain.linearRampToValueAtTime(rand(0.12, 0.34), now + length * 0.25)
+      gain.gain.linearRampToValueAtTime(0, now + length)
+      osc.connect(gain)
+      gain.connect(nodes.buses.sfx)
+      osc.start(now)
+      osc.stop(now + length + 0.02)
+      osc.onended = () => {
+        try { osc.disconnect(); gain.disconnect() } catch (err) {}
+      }
+    } catch (err) {}
   }
 
   // Start light tone: short and low for each red, long and high for green.
@@ -1647,6 +1734,7 @@ export function createJuice(scene) {
       if (!startCrowdBuffer && startCrowdRaw) decodeStartCrowd()
       if (!musicBuffer && musicRaw) decodeMusic()
       decodeSample(landSample)
+      decodeSample(splashSample)
       decodeSample(popSample)
       decodeSample(rewardSample)
       bumpSamples.forEach(decodeSample)
@@ -1658,8 +1746,8 @@ export function createJuice(scene) {
       }
       updateStartCrowd(sample, now)
       if (musicGain) {
-        const music = muted || !musicOn ? 0 : MUSIC_LEVEL * (sample.paused ? 0.55 : 1)
-        musicGain.gain.setTargetAtTime(music, now, 0.25)
+        const music = muted || !musicOn ? 0 : MUSIC_LEVEL * (sample.paused ? 0.55 : 1) * (now < splashUntil ? SPLASH_DUCK_MUSIC : 1)
+        musicGain.gain.setTargetAtTime(music, now, now < splashUntil ? 0.04 : 0.25)
       }
       nodes.master.gain.setTargetAtTime(muted ? 0 : 0.2, now, 0.02)
     } catch (err) {}
@@ -1728,6 +1816,8 @@ export function createJuice(scene) {
     woodBreak,
     scrape,
     landing,
+    splash,
+    gurgle,
     reward,
     crackle,
     engineStart,
@@ -1808,9 +1898,9 @@ export function createJuice(scene) {
             velocity.x - hx * kick + hz * side,
             velocity.y - hy * kick + rand(1.4, 2.4),
             velocity.z - hz * kick - hx * side,
-            rand(0.7, 1.05),
+            rand(0.9, 1.35),
             rand(0.42, 0.68),
-            rand(1.13, 1.8),
+            rand(1.3, 2.1),
           )
         }
       }

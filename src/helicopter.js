@@ -5,32 +5,45 @@ import { PALM_TOPS } from './flora.js'
 import { poleTops } from './powerline.js'
 import { villaTops } from './villas.js'
 import { MISSION_TOPS } from './missionSite.js'
+import { createHeliCamera } from './heliCamera.js'
 import { createHeliAudio } from './heliSound.js'
+import { mergeProp } from './mergeProp.js'
 import { nearStartArch, onPavement, pointAtS, roadDistance, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
 
-const MODEL_URL = '/models/low_poly_helicopter.glb'
+// Built by scripts/helicopter_blender.py: in meters, nose -X, painted in flat colors from palette.js.
+const MODEL_URL = '/models/helicopter.glb'
 const MAIN_ROTOR_DISC_URL = '/textures/vfx/Spinning%20Helicopter%20Rotor%20Disc.png'
 const TAIL_ROTOR_DISC_URL = '/textures/vfx/Snurrande%20rotor%20med%20metallnav.png'
-// Raw mesh is ~5 km in FBX units; this lands near a 20 m news ship.
-const SCALE = 0.0038
-// Propeller_2 spans ~4170 units across before SCALE (~15.9 m in world), then +5%.
-const MAIN_ROTOR_SPAN = 4379
-// Tail blades tip-to-tip ~372 units, then +5%, still inside the fenestron rim.
-const TAIL_ROTOR_SPAN = 382
+// Meters across. The tail one fits inside its ring in the fin.
+const MAIN_ROTOR_SPAN = 16.64
+const TAIL_ROTOR_SPAN = 1.45
 // 1 revolution per second. The disc textures already read as a blur.
 const MAIN_ROTOR_SPIN = Math.PI * 2
 const TAIL_ROTOR_SPIN = Math.PI * 2
 // High coverage vs low chase — he mostly hangs above, then drops in on you.
-const HIGH_ALT = 36
+const HIGH_ALT = 32
 const LOW_ALT = 12
-const HIGH_LEAD = 28
-const LOW_LEAD = 11
 const HIGH_SIDE = 24
 const LOW_SIDE = 10
 const CIRCUIT_SPEED = 28
-const LOW_CYCLE = 26
-const LOW_START = 15
-const LOW_END = 21
+// A low pass once a minute at most, long enough to glide down, hold and climb away.
+const LOW_CYCLE = 60
+const LOW_START = 32
+const LOW_END = 50
+// How he flies on station. He keeps to a rounded-off version of the road, the average of this stretch around the
+// truck, so hairpins and swerves become one wide arc. He is never pushed harder than his lean can show (m/s²),
+// and a push takes about a second to build. That is what makes him heavy.
+const COURSE_BACK = 45
+const COURSE_AHEAD = 105
+const STATION_ACCEL = 5
+const REJOIN_ACCEL = 5.5
+const STATION_OMEGA = 0.65
+const PUSH_BUILD = 1.7
+// Fastest he closes on his place, on top of the truck's own speed, in m/s.
+const STATION_CLOSE = 16
+const CLIMB_RATE = 6
+const SINK_RATE = 5
+const CLIMB_ACCEL = 2.6
 // Skids hang 3.66 m under the root. This leaves them about 3.9 m off the dirt:
 // clear of heads, barriers and flag poles, close enough to throw rotor wash.
 const SKIM_ALT = 7.6
@@ -38,6 +51,8 @@ const SKIM_ALT = 7.6
 // his view of the truck, by at most SIGHT_MAX over the truck.
 const GROUND_CLEAR = 6
 const SIGHT_CLEAR = 2
+// His view is the camera's, which hangs this far under the root.
+const LENS_DROP = 2.1
 const SIGHT_MAX = 55
 // Root height that keeps the skids about 1.2 m above the arch crown.
 const ARCH_CLEAR = 14
@@ -59,13 +74,15 @@ const VEL_SMOOTH = 5
 const ACCEL_SMOOTH = 2.6
 const ROLL_OMEGA = 1.9
 const PITCH_OMEGA = 1.4
-const YAW_OMEGA = 1.5
+const YAW_OMEGA = 1.1
 const ROLL_RATE = 24 * DEG
 const PITCH_RATE = 16 * DEG
-const YAW_RATE = 45 * DEG
+const YAW_RATE = 28 * DEG
 // The station he holds swings round with the truck's heading, not with every flick of it.
-const COURSE_OMEGA = 2
-const COURSE_RATE = 70 * DEG
+const COURSE_OMEGA = 0.6
+const COURSE_RATE = 20 * DEG
+// How far off he sounds, in meters, while the menu films him up close.
+const STAGE_HEAR = 50
 // Faster than this in one step is a cut, not flying.
 const TELEPORT_SPEED = 150
 
@@ -76,15 +93,28 @@ const TELEPORT_SPEED = 150
 // truck, `speed` the fastest he can take its bend, `turn` the side he wheels off to.
 const FLYBYS = [
   { from: 490, to: 640, meet: 70, speed: 46, turn: -1 }, // over the crest and out to sea
-  { from: 872, to: 980, meet: 45, speed: 44, turn: -1 }, // off the jump and over the tall bridge
   { from: 1044, to: 1154, meet: 60, speed: 36, turn: -1 }, // across the stone bridge
 ]
+// Every lap besides, along the ocean drive: he drops off the hill onto the sea and keeps pace low over the water,
+// ahead of the truck and above the jetski that races it (oceanRun.js). Meters round the lap where the truck is when
+// he sets off and when he pulls up, and his place from the truck: ahead along the road, out to sea, and over the water.
+// From wherever he is when the truck reaches `from`, he flies one long curve that puts him on SHORE_LINE at `join`.
+const SHORE = { from: 440, latest: 600, join: 716, to: 813 }
+// Where he is (x, y, z) for each place of the truck, some 20 m ahead of it and out past the jetski.
+const SHORE_LINE = [
+  [716, -13, 7.4, 188.5], [730, -28, 7.3, 188], [744, -44, 7.3, 186.5], [760, -61, 8, 182], [777, -79, 10.5, 175.5],
+  [795, -96, 17, 167], [813, -108, 25, 153], [831, -113, 33, 136],
+]
+// How fast his pace along it may change, in m/s².
+const SHORE_ACCEL = 3
 // Straight run-in before the stretch, and run-out after it.
 const RUN_IN = 130
 const RUN_OUT = 160
 const LINE_STEP = 5
 // He leaves this long before the truck gets there.
 const FLYBY_NOTICE = 23
+// The least he can make it in. After the ocean drive he has little more than this for the stone bridge.
+const FLYBY_LEAST = 14
 // A truck slower than this is crashed or stuck: leave the flyby for the next spot.
 const FLYBY_MIN_SPEED = 6
 // What a truck averages around the lap, to guess when it gets somewhere.
@@ -101,9 +131,9 @@ const BREAK_SPEED = 17
 const BREAK_ALT = 25
 // Hardest he pulls while flying free of the truck, m/s². Matches the bank he shows.
 const FREE_ACCEL = 7.5
+const GATHER_ACCEL = 4.5
 const FREE_BANK = 38 * DEG
 const FREE_NOSE_UP = 16 * DEG
-const REJOIN_SPEED = 18
 // Away from the road there are palms, rocks and masts, so he flies this much higher there.
 const OFF_ROAD_LIFT = 8
 // Billboards, power poles and palms stand taller than that. He hops over any within reach of his path.
@@ -129,105 +159,47 @@ function smooth01(t) {
   return u * u * (3 - 2 * u)
 }
 
-// One high pass for the whole open, keyed on seconds since the intro started
-// so the countdown hero shot doesn't rewind him onto the roofs.
-export function cineHeliPose(shot, u, pack, yaw, time = 0) {
-  const fx = Math.sin(yaw)
-  const fz = Math.cos(yaw)
-  const rx = fz
-  const rz = -fx
-  const t = time
-  const side = -14 + t * 1.15
-  const back = 14 - t * 0.7
-  const alt = 18 + Math.sin(t * 0.5) * 1.1 + (shot === 3 ? (u || 0) * 2 : 0)
-  const vSide = 1.15
-  const vBack = -0.7
-  const hx = fx * vBack + rx * vSide
-  const hz = fz * vBack + rz * vSide
-  const h = Math.hypot(hx, hz) || 1
-  return {
-    x: pack.x + fx * back + rx * side,
-    y: pack.y + alt,
-    z: pack.z + fz * back + rz * side,
-    fx: hx / h,
-    fz: hz / h,
-    rx,
-    rz,
-  }
-}
-
 export async function createHelicopter(scene) {
-  const gltf = await new GLTFLoader().loadAsync(MODEL_URL)
-  const visual = gltf.scene
-  const clip = gltf.animations.find((a) => a.name === 'Main') || gltf.animations[0]
-  // Bake the clip's first hover pose onto the body, then only animate rotors.
-  const heliNode = visual.getObjectByName('Helicopter')
-  if (clip && heliNode) {
-    for (const track of clip.tracks) {
-      if (track.name === 'Helicopter.quaternion' && track.values.length >= 4) {
-        heliNode.quaternion.set(track.values[0], track.values[1], track.values[2], track.values[3])
-      }
-      if (track.name === 'Helicopter.position' && track.values.length >= 3) {
-        heliNode.position.set(track.values[0], track.values[1], track.values[2])
-      }
-    }
-  }
-  visual.scale.setScalar(SCALE)
-  visual.updateMatrixWorld(true)
-  const box = new THREE.Box3().setFromObject(visual)
-  const center = box.getCenter(new THREE.Vector3())
-  visual.position.sub(center)
-  visual.traverse((object) => {
-    if (!object.isMesh) return
-    object.castShadow = true
-    object.receiveShadow = true
-    const mats = Array.isArray(object.material) ? object.material : [object.material]
-    for (const mat of mats) {
-      if (!mat) continue
-      mat.side = THREE.FrontSide
-      mat.metalness = Math.min(mat.metalness ?? 0.2, 0.35)
-      mat.roughness = Math.max(mat.roughness ?? 0.55, 0.45)
-    }
+  const visual = (await new GLTFLoader().loadAsync(MODEL_URL)).scene
+  const part = (name) => visual.getObjectByName(name)
+  const body = part('Body')
+  const mainRotor = part('MainRotor')
+  const tailRotor = part('TailRotor')
+  const pan = part('GimbalPan')
+  const tilt = part('GimbalTilt')
+  body.traverse((object) => {
+    if (object.isMesh) object.castShadow = object.receiveShadow = true
   })
+  // Three draws for the whole ship: the body, and the two parts of the camera that move.
+  mergeProp(body)
+  mergeProp(tilt)
+  const ball = new Set()
+  tilt.traverse((object) => ball.add(object))
+  mergeProp(pan, { keep: (mesh) => ball.has(mesh) })
 
   const root = new THREE.Group()
   root.name = 'RaceHelicopter'
   root.add(visual)
   scene.add(root)
+  const gimbal = createHeliCamera(root, pan, tilt, part('GimbalLens'))
 
-  // Disc textures replace both prop clips; we spin the hubs ourselves.
-  const mainRotor = visual.getObjectByName('Propeller_2')
-  const tailRotor = visual.getObjectByName('Propeller')
+  // Spinning discs stand in for the blades.
   const loader = new THREE.TextureLoader()
-  function loadDiscMap(url) {
+  function addRotorDisc(hub, name, span, url, layFlat) {
     const map = loader.load(url)
     map.colorSpace = THREE.SRGBColorSpace
     map.anisotropy = 8
-    return map
-  }
-  function addRotorDisc(hub, name, span, map, layFlat, offset) {
-    if (!hub) return
-    hub.traverse((object) => {
-      if (object.isMesh) object.visible = false
-    })
     const disc = new THREE.Mesh(
       new THREE.PlaneGeometry(span, span),
-      new THREE.MeshBasicMaterial({
-        map,
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      }),
+      new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
     )
     disc.name = name
     if (layFlat) disc.rotation.x = -Math.PI / 2
-    if (offset) disc.position.copy(offset)
     disc.renderOrder = 2
     hub.add(disc)
   }
-  addRotorDisc(mainRotor, 'MainRotorDisc', MAIN_ROTOR_SPAN, loadDiscMap(MAIN_ROTOR_DISC_URL), true)
-  // Propeller blades sit in local XY (parent already yaws 90° into the fin). Center on the tip AABB.
-  addRotorDisc(tailRotor, 'TailRotorDisc', TAIL_ROTOR_SPAN, loadDiscMap(TAIL_ROTOR_DISC_URL), false, new THREE.Vector3(-0.2, 4.61, 4.35))
+  addRotorDisc(mainRotor, 'MainRotorDisc', MAIN_ROTOR_SPAN, MAIN_ROTOR_DISC_URL, true)
+  addRotorDisc(tailRotor, 'TailRotorDisc', TAIL_ROTOR_SPAN, TAIL_ROTOR_DISC_URL, false)
 
   const audio = createHeliAudio()
   const tallSigns = BILLBOARD_SPOTS.map((b) => ({ x: b.x, z: b.z, top: terrainHeight(b.x, b.z) + BILLBOARD_TOP }))
@@ -255,17 +227,24 @@ export async function createHelicopter(scene) {
   let flyby = null
   let flybyLap = -1
   let stayHigh = false
-  let flybyOrder = [0, 1, 2]
+  let flybyOrder = [0, 1]
+  let shoreLap = -1
+  // The curve he takes down to the water, from where he was.
+  let shoreIn = null
   let passClock = 0
   // 0 on station, 1 in a flyby: how hard he may lean.
   let free = 0
-  let leash = 60
+  const place = { x: 0, z: 0, vx: 0, vz: 0, ready: false }
+  let eyeY = 0
   let carSpeed = 0
   let aimX = 0
   let aimZ = 0
   const motion = { ready: false, x: 0, z: 0, vx: 0, vz: 0, ax: 0, az: 0, fresh: false }
+  // Posed by the start menu's camera instead of flying.
+  let staged = false
   let armedCine = false
-  let cineInit = false
+  // The heading he flew in to the grid on, or null if there was no run in.
+  let approachYaw = null
   let px = 0
   let py = HIGH_ALT
   let pz = 0
@@ -355,9 +334,9 @@ export async function createHelicopter(scene) {
   }
 
   function spinRotors(dt) {
-    if (mainRotor) mainRotor.rotateY(dt * MAIN_ROTOR_SPIN)
+    mainRotor.rotateY(dt * MAIN_ROTOR_SPIN)
     // Disc sits in local XY; spin around Z so it stays flush with the fenestron.
-    if (tailRotor) tailRotor.rotateZ(dt * TAIL_ROTOR_SPIN)
+    tailRotor.rotateZ(dt * TAIL_ROTOR_SPIN)
   }
 
   function lowPassAmount(t) {
@@ -442,13 +421,159 @@ export async function createHelicopter(scene) {
       const eta = truckEta(meet - at)
       // No low pass just before: he leaves from up high.
       if (eta > FLYBY_NOTICE && eta < FLYBY_NOTICE + 14) stayHigh = true
-      if (eta > FLYBY_NOTICE || eta < FLYBY_NOTICE - 5) continue
+      if (eta > FLYBY_NOTICE || eta < FLYBY_LEAST) continue
       // The replay is filming from him: he leaves when the shot is over.
       if (sample.filming) continue
       flybyLap = lap
       return { part: 'gather', t: 0, spot, line: passLine(spot), meet, u: 0, speed: 0, x: 0, z: 0 }
     }
     return null
+  }
+
+  // Once a lap, as the truck nears the ocean drive. A pass over the crest runs straight on into it.
+  function wantShore(sample) {
+    const at = sample.progress
+    if (!sample.racing || !Number.isFinite(at) || at < 0 || sample.filming) return false
+    const lap = Math.floor(at / TRACK_LENGTH)
+    const round = at - lap * TRACK_LENGTH
+    // No low pass of his own just before it.
+    if (round > SHORE.from - 160 && round < SHORE.from) stayHigh = true
+    if (lap <= shoreLap || carSpeed < FLYBY_MIN_SPEED || round > SHORE.to - 60) return false
+    if (flyby?.part === 'run' && flyby.spot.from < SHORE.from) {
+      // Past the trucks: from there he eases back to them instead of racing off.
+      const ahead = (px - sample.carX) * hfx + (pz - sample.carZ) * hfz
+      if (ahead < 12 && round < SHORE.latest) return false
+    } else if (flyby?.part === 'gather' && flyby.spot.from < SHORE.latest) {
+      // On his way to the pass over the crest. That one brings him here by itself.
+      if (round < SHORE.latest) return false
+    } else if (round < SHORE.from) return false
+    shoreLap = lap
+    // Never much slower than he is flying: that would stretch the start of the curve into a loop.
+    const pace = Math.max(carSpeed, 14, Math.hypot(pvx, pvz) / 1.2)
+    shoreIn = { pace, from: Math.min(round, SHORE.join - 40), x: px, y: py, z: pz, vx: pvx / pace, vy: pvy / pace, vz: pvz / pace }
+    return true
+  }
+
+  function flyShore(sample, dt) {
+    const at = sample.progress
+    const round = ((at % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH
+    settleLow(dt)
+    // He is right on the curve, at the place that goes with the truck's. That place runs on a smooth clock of its own,
+    // so he glides through the truck's bumps, bursts and crashes.
+    const f = flyby
+    f.rate += clamp((carSpeed + (round - f.at) * 0.7 - f.rate) * 1.2, -SHORE_ACCEL, SHORE_ACCEL) * dt
+    f.rate = Math.max(0, f.rate)
+    f.at += f.rate * dt
+    const want = shoreAt(f.at, here)
+    pvx = (want.x - px) / dt
+    pvz = (want.z - pz) / dt
+    px = want.x
+    pz = want.z
+    const next = shoreAt(f.at + 2, there)
+    let ty = Math.max(want.y, groundAhead(GROUND_CLEAR, 1.2))
+    for (const t of [0, 0.7, 1.4, 2.1]) {
+      const ax = px + pvx * t
+      const az = pz + pvz * t
+      for (const p of tallPoles) ty = Math.max(ty, hop(ax, az, p, POLE_REACH, 10))
+      for (const p of PALM_TOPS) ty = Math.max(ty, hop(ax, az, p, PALM_REACH + 2, 6) + 2)
+    }
+    flyHeight(ty, 9, 11, 7, dt)
+    // Done, or the truck is stuck or was put back somewhere else: up and back to his usual place.
+    if (f.at > SHORE.to || round < SHORE.from - 40 || carSpeed < FLYBY_MIN_SPEED / 2) {
+      flyby.part = 'rejoin'
+      flyby.t = 0
+      aimX = aimZ = 0
+    }
+    root.position.set(px, py, pz)
+    flyAttitude(Math.atan2(next.x - want.x, next.z - want.z), dt)
+    if (Number.isFinite(sample.s)) s = sample.s
+  }
+
+  // Between a and b with the given slopes at each end.
+  function bend(a, ma, b, mb, u) {
+    const u2 = u * u
+    const u3 = u2 * u
+    return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * ma + (3 * u2 - 2 * u3) * b + (u3 - u2) * mb
+  }
+
+  const here = {}
+  const there = {}
+  function shoreAt(round, out) {
+    if (shoreIn && round < SHORE.join) {
+      const e = shoreIn
+      const span = SHORE.join - e.from
+      const u = clamp((round - e.from) / span, 0, 1)
+      const [p, q] = SHORE_LINE
+      const step = q[0] - p[0]
+      out.x = bend(e.x, e.vx * span, p[1], ((q[1] - p[1]) / step) * span, u)
+      out.z = bend(e.z, e.vz * span, p[3], ((q[3] - p[3]) / step) * span, u)
+      // Over the hill first, then down.
+      const down = smooth01((u - 0.38) / 0.5)
+      out.y = Math.max(e.y, 30) * (1 - down) + p[2] * down
+      return out
+    }
+    let i = 0
+    while (i < SHORE_LINE.length - 2 && SHORE_LINE[i + 1][0] <= round) i++
+    const [p, q] = [SHORE_LINE[i], SHORE_LINE[i + 1]]
+    const o = SHORE_LINE[Math.max(0, i - 1)]
+    const r = SHORE_LINE[Math.min(SHORE_LINE.length - 1, i + 2)]
+    const span = q[0] - p[0]
+    const u = clamp((round - p[0]) / span, 0, 1)
+    ;['x', 'y', 'z'].forEach((axis, n) => {
+      const k = n + 1
+      const m0 = ((q[k] - o[k]) / (q[0] - o[0])) * span
+      const m1 = ((r[k] - p[k]) / (r[0] - p[0])) * span
+      out[axis] = bend(p[k], m0, q[k], m1, u)
+    })
+    return out
+  }
+
+  // Off a low pass, for as long as something else has him.
+  function settleLow(dt) {
+    lowBlend += (0 - lowBlend) * (1 - Math.exp(-1.05 * dt))
+    skim += (0 - skim) * (1 - Math.exp(-1.6 * dt))
+  }
+
+  // Fly to a place that moves at (vx, vz). He gathers speed, carries it, and starts slowing in time to stop there,
+  // with a push no harder than `limit` that takes a moment to build.
+  function pursue(x, z, vx, vz, omega, limit, dt) {
+    const ex = x - px
+    const ez = z - pz
+    const far = Math.hypot(ex, ez)
+    const close = Math.min(far * omega * 0.6, Math.sqrt(limit * 0.9 * far), STATION_CLOSE) / (far || 1)
+    const ax = (vx + ex * close - pvx) * omega * 2
+    const az = (vz + ez * close - pvz) * omega * 2
+    const pull = Math.min(1, limit / (Math.hypot(ax, az) || 1))
+    const k = 1 - Math.exp(-PUSH_BUILD * (limit / STATION_ACCEL) * dt)
+    aimX += (ax * pull - aimX) * k
+    aimZ += (az * pull - aimZ) * k
+    pvx += aimX * dt
+    pvz += aimZ * dt
+    px += pvx * dt
+    pz += pvz * dt
+  }
+
+  // The same for his height: a steady climb or sink, with soft ends.
+  function flyHeight(y, climb, sink, accel, dt) {
+    const gap = y - py
+    const want = clamp(Math.sign(gap) * Math.min(Math.abs(gap) * 0.7, Math.sqrt(accel * 0.9 * Math.abs(gap))), -sink, climb)
+    pvy += clamp((want - pvy) * 2, -accel, accel) * dt
+    py += pvy * dt
+    const floorY = Math.max(terrainHeight(px, pz), WATER_LEVEL) + GROUND_CLEAR
+    if (py < floorY) {
+      py = floorY
+      if (pvy < 0) pvy = 0
+    }
+  }
+
+  // Height that clears the ground he is about to cross by `clear`.
+  function groundAhead(clear, seconds = 3.5) {
+    let top = -Infinity
+    for (let i = 0; i <= 5; i++) {
+      const t = (seconds * i) / 5
+      top = Math.max(top, terrainHeight(px + pvx * t, pz + pvz * t), WATER_LEVEL)
+    }
+    return top + clear
   }
 
   // The low line over a stretch of road: its bends ironed out, with straight ends to come in and
@@ -529,7 +654,7 @@ export async function createHelicopter(scene) {
   }
 
   // Height to hold: `alt` over the highest ground or road he is about to reach.
-  function climbTo(alt, roadY, dt) {
+  function climbTo(alt, roadY, dt, offRoad = OFF_ROAD_LIFT) {
     let top = roadY
     for (const t of [0, 0.3, 0.6, 0.9, 1.2, 1.5]) {
       const x = px + pvx * t
@@ -541,7 +666,7 @@ export async function createHelicopter(scene) {
       for (const p of tallHouses) top = Math.max(top, hop(x, z, p, VILLA_REACH, 8) - alt)
       // Plain ground only matters close by; further out he would start climbing too soon.
       if (t > 1) continue
-      const lift = OFF_ROAD_LIFT * smooth01((roadDistance(x, z) - 10) / 12)
+      const lift = offRoad * smooth01((roadDistance(x, z) - 10) / 12)
       top = Math.max(top, Math.max(terrainHeight(x, z), WATER_LEVEL) + lift)
     }
     const speed = Math.hypot(pvx, pvz) || 1
@@ -558,12 +683,7 @@ export async function createHelicopter(scene) {
   function flyFlyby(sample, dt) {
     const f = flyby
     f.t += dt
-    const yaw = sample.yaw || 0
-    swing(course, yaw, COURSE_OMEGA, COURSE_RATE, dt)
-    const cfx = Math.sin(course.a)
-    const cfz = Math.cos(course.a)
-    lowBlend += (0 - lowBlend) * (1 - Math.exp(-1.05 * dt))
-    skim += (0 - skim) * (1 - Math.exp(-1.6 * dt))
+    settleLow(dt)
     const at = sample.progress
     let front = 0
     for (const other of sample.racers || []) {
@@ -574,8 +694,8 @@ export async function createHelicopter(scene) {
       f.part = part
       f.t = 0
     }
-    const eta = truckEta(f.meet - at)
-    const lane = FLYBY_LANE * f.spot.turn
+    const eta = truckEta((f.meet ?? at) - at)
+    const lane = FLYBY_LANE * (f.spot?.turn ?? 0)
 
     if (f.part === 'gather') {
       // Out to the far end of the run-in, then ease along it until it is time to go.
@@ -583,8 +703,9 @@ export async function createHelicopter(scene) {
       const ex = hold.x - px
       const ez = hold.z - pz
       const far = Math.hypot(ex, ez)
-      const pull = Math.min(0.6, 34 / (far || 1))
-      steer(ex * pull + hold.fx * 4, ez * pull + hold.fz * 4, FREE_ACCEL, dt)
+      // Brisk while he has the way to go, then he brakes early and settles instead of sawing into place.
+      const pull = Math.min(0.35, Math.sqrt(GATHER_ACCEL * far) / (far || 1), 30 / (far || 1))
+      steer(ex * pull + hold.fx * 4, ez * pull + hold.fz * 4, GATHER_ACCEL * 1.25, dt)
       climbTo(GATHER_ALT, -Infinity, dt)
       // Where he is along the line now, and how long the run from there takes.
       const u = -RUN_IN + 10 - (ex * hold.fx + ez * hold.fz)
@@ -628,24 +749,19 @@ export async function createHelicopter(scene) {
       const speed = Math.hypot(pvx, pvz) || 1
       if ((pvx * f.x + pvz * f.z) / speed < -0.85 || f.t > 12) next('rejoin')
     } else {
-      // Back to the truck from whichever side he is on, matching its speed as he closes in.
-      const ex = sample.carX - px
-      const ez = sample.carZ - pz
-      const far = Math.hypot(ex, ez) || 1
-      const vx = cfx * carSpeed
-      const vz = cfz * carSpeed
-      const close = clamp((far - 18) * 0.5, -6, REJOIN_SPEED) / far
-      steer(vx + ex * close, vz + ez * close, FREE_ACCEL, dt)
-      climbTo(Math.min(HIGH_ALT, BREAK_ALT + f.t * 1.5), sample.carY, dt)
-      if (far < 34 && Math.hypot(pvx - vx, pvz - vz) < 14) {
+      // Back to his usual place, flown as if he were there. Nearly there is there.
+      followCar(sample, dt)
+      if (Math.hypot(place.x - px, place.z - pz) < 45) {
         flyby = null
-        leash = FREE_ACCEL
         // A full spell up high before his next low pass.
         passClock = 0
       }
+      return
     }
     root.position.set(px, py, pz)
-    flyAttitude(yaw, dt)
+    // Too slow for the wind to turn him, he faces the way he is about to go.
+    const way = onLine(f.line, clamp(f.u, 0, f.line.end), 0)
+    flyAttitude(f.part === 'break' ? heading.a : Math.atan2(way.fx, way.fz), dt)
     if (Number.isFinite(sample.s)) s = sample.s
   }
 
@@ -658,94 +774,103 @@ export async function createHelicopter(scene) {
       const ground = terrainHeight(carX + (x - carX) * k, carZ + (z - carZ) * k)
       need = Math.max(need, eye + (ground + SIGHT_CLEAR - eye) / k)
     }
-    return Math.min(need, carY + SIGHT_MAX)
+    return Math.min(need + LENS_DROP, carY + SIGHT_MAX)
+  }
+
+  // Middle of the road around `at`, meters round the lap, with its bends averaged away.
+  function roundedRoad(at, out) {
+    let x = 0
+    let z = 0
+    let n = 0
+    for (let d = -COURSE_BACK; d <= COURSE_AHEAD; d += 15) {
+      const p = pointAtS((((at + d) % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH)
+      // Less from the ends, so a bend slides in and out of it.
+      const w = 0.15 + Math.sin((Math.PI * (d + COURSE_BACK)) / (COURSE_BACK + COURSE_AHEAD))
+      x += p.x * w
+      z += p.z * w
+      n += w
+    }
+    out.x = x / n
+    out.z = z / n
+    return out
   }
 
   function followCar(sample, dt) {
-    const yaw = sample.yaw || 0
-    const fx = Math.sin(yaw)
-    const fz = Math.cos(yaw)
+    const at = Number.isFinite(sample.s) ? sample.s : s
+    const mid = roundedRoad(at, here)
+    const on = roundedRoad(at + 20, there)
+    const roadYaw = Math.atan2(on.x - mid.x, on.z - mid.z)
     if (!courseReady) {
-      course.a = yaw
+      course.a = roadYaw
       course.v = 0
+      eyeY = sample.carY
       courseReady = true
     }
-    swing(course, yaw, COURSE_OMEGA, COURSE_RATE, dt)
-    const cfx = Math.sin(course.a)
-    const cfz = Math.cos(course.a)
-    const rx = cfz
-    const rz = -cfx
+    swing(course, roadYaw, COURSE_OMEGA, COURSE_RATE, dt)
+    const rx = Math.cos(course.a)
+    const rz = -Math.sin(course.a)
     passClock += dt
-    const wantLow = stayHigh ? 0 : lowPassAmount(passClock)
-    // Dive in slower than the climb back out, so the drop has some mass behind it.
-    const lowRate = wantLow > lowBlend ? 1.3 : 1.05
-    lowBlend += (wantLow - lowBlend) * (1 - Math.exp(-lowRate * dt))
+    const wantLow = stayHigh || flyby ? 0 : lowPassAmount(passClock)
+    lowBlend += (wantLow - lowBlend) * (1 - Math.exp(-0.9 * dt))
     const low = lowBlend
     // Flip flanks when a low pass ends so the next dive comes from the other side.
     if (wasLow && wantLow < 0.05) sideSign = -sideSign
     wasLow = wantLow > 0.2
-    sideBlend += (sideSign - sideBlend) * (1 - Math.exp(-0.38 * dt))
+    // Round a long bend he takes the inside. On the outside he would have to race to keep up.
+    const from = pointAtS((at - 20 + TRACK_LENGTH) % TRACK_LENGTH)
+    const to = pointAtS((at + 110) % TRACK_LENGTH)
+    const bendBy = wrapAngle(Math.atan2(to.fx, to.fz) - Math.atan2(from.fx, from.fz))
+    if (Math.abs(bendBy) > 0.6) sideSign = Math.sign(bendBy)
+    sideBlend += (sideSign - sideBlend) * (1 - Math.exp(-0.25 * dt))
+    const weave = Math.sin(clock * 0.09) * (1 - low * 0.75)
+    const side = (HIGH_SIDE + (LOW_SIDE - HIGH_SIDE) * low) * sideBlend + weave * 8
+    const alt = HIGH_ALT + (LOW_ALT - HIGH_ALT) * low + Math.sin(clock * 0.08) * 3 * (1 - low)
 
-    const weave = Math.sin(clock * 0.19) * (1 - low * 0.75)
-    const lead = HIGH_LEAD + (LOW_LEAD - HIGH_LEAD) * low + Math.sin(clock * 0.13) * 4 * (1 - low)
-    const side = (HIGH_SIDE + (LOW_SIDE - HIGH_SIDE) * low) * sideBlend + weave * 10
-    const alt = HIGH_ALT + (LOW_ALT - HIGH_ALT) * low + Math.sin(clock * 0.11) * 3 * (1 - low)
+    // Where he wants to be, and how fast that place is moving.
+    const x = mid.x + rx * side
+    const z = mid.z + rz * side
+    const jump = Math.hypot(x - place.x, z - place.z)
+    if (!place.ready || jump > 60 * dt + 0.5) {
+      if (!place.ready) place.vx = place.vz = 0
+    } else {
+      const k = 1 - Math.exp(-1.5 * dt)
+      place.vx += ((x - place.x) / dt - place.vx) * k
+      place.vz += ((z - place.z) / dt - place.vz) * k
+    }
+    place.x = x
+    place.z = z
+    place.ready = true
+    pursue(x, z, place.vx, place.vz, STATION_OMEGA, flyby ? REJOIN_ACCEL : STATION_ACCEL, dt)
 
-    const carX = sample.carX
-    const carY = sample.carY
-    const carZ = sample.carZ
-    const tx = carX + cfx * lead + rx * side
-    const tz = carZ + cfz * lead + rz * side
-    const surface = terrainHeight(tx, tz)
-    const arch = archAhead(tx, tz, fx, fz) || nearStartArch(px, pz)
-    let wantSkim = stayHigh ? 0 : skimAmount(passClock) * low
+    // Jumps and dips of the truck are not his to follow.
+    eyeY += (sample.carY - eyeY) * (1 - Math.exp(-0.7 * dt))
+    const speed = Math.hypot(pvx, pvz) || 1
+    const arch = archAhead(px, pz, pvx / speed, pvz / speed)
+    let wantSkim = stayHigh || flyby ? 0 : skimAmount(passClock) * low
     // Asphalt throws nothing, same as the tires, so don't dive there either.
-    if (wantSkim > 0 && (arch || onPavement(tx, surface + 0.4, tz))) wantSkim = 0
-    const skimRate = wantSkim > skim ? 1.35 : 1.6
-    skim += (wantSkim - skim) * (1 - Math.exp(-skimRate * dt))
-    const normalY = Math.max(carY + alt, surface + 6.4)
+    if (wantSkim > 0 && (arch || onPavement(px, terrainHeight(px, pz) + 0.4, pz))) wantSkim = 0
+    skim += (wantSkim - skim) * (1 - Math.exp(-0.9 * dt))
+    const normalY = Math.max(eyeY + alt, groundAhead(12))
     // Never under the truck, and never through the ground beside a drop.
-    const skimY = Math.max(surface + SKIM_ALT, carY + 6)
+    const skimY = Math.max(groundAhead(SKIM_ALT, 2), eyeY + 6)
     let ty = normalY + (Math.min(skimY, normalY) - normalY) * skim
-    if (arch) ty = Math.max(ty, surface + ARCH_CLEAR)
-    ty = Math.max(ty, sightHeight(px, pz, carX, carY, carZ))
-    // The church stands inside a hairpin, so cutting the corner low would take him into its tower.
-    for (const p of MISSION_TOPS) ty = Math.max(ty, hop(px, pz, p, VILLA_REACH, 12), hop(tx, tz, p, VILLA_REACH, 12))
-
-    // Stay with the truck sideways. On the way down, cap the sink so a drop
-    // builds and flares instead of getting reeled onto the target.
-    const omega = 1.6 + low * 2.2
-    const zeta = 0.9
-    const descending = ty < py - 0.35
-    const yOmega = descending ? omega * 0.72 : omega * 1.45
-    const yZeta = descending ? 1.05 : 0.9
-    // Fresh back from a flyby he picks the truck up gently, then tightens to his usual hold.
-    leash = Math.min(60, leash + 5 * dt)
-    const ax = omega * omega * (tx - px) - 2 * zeta * omega * pvx
-    const az = omega * omega * (tz - pz) - 2 * zeta * omega * pvz
-    const pull = Math.min(1, leash / (Math.hypot(ax, az) || 1))
-    pvx += ax * pull * dt
-    pvz += az * pull * dt
-    px += pvx * dt
-    pz += pvz * dt
-    ;[py, pvy] = damp(py, pvy, ty, yOmega, yZeta, dt, -8, descending ? 9 : 16)
-    // He lags his target, so the ground under him can be higher than the ground he aims for.
-    const floorY = terrainHeight(px, pz) + GROUND_CLEAR
-    if (py < floorY) {
-      py = floorY
-      if (pvy < 0) pvy = 0
+    if (arch) ty = Math.max(ty, terrainHeight(px, pz) + ARCH_CLEAR)
+    for (const t of [0, 1.5, 3, 4.5]) {
+      const ax = px + pvx * t
+      const az = pz + pvz * t
+      ty = Math.max(ty, sightHeight(ax, az, sample.carX, eyeY, sample.carZ))
+      // The church stands inside a hairpin, so cutting the corner low would take him into its tower.
+      for (const p of MISSION_TOPS) ty = Math.max(ty, hop(ax, az, p, VILLA_REACH, 12))
+      for (const p of tallPoles) ty = Math.max(ty, hop(ax, az, p, POLE_REACH, 10))
+      for (const p of PALM_TOPS) ty = Math.max(ty, hop(ax, az, p, PALM_REACH + 2, 8) + 1.5)
+      for (const p of tallSigns) ty = Math.max(ty, hop(ax, az, p, BILLBOARD_REACH, 10))
     }
+    flyHeight(ty, CLIMB_RATE, SINK_RATE, CLIMB_ACCEL, dt)
     // Safety net if a fast arrival still has him low inside the arch.
-    if (nearStartArch(px, pz)) {
-      const safe = Math.max(terrainHeight(px, pz) + ARCH_CLEAR, carY + LOW_ALT)
-      if (py < safe) {
-        py = safe
-        pvy = 0
-      }
-    }
+    if (nearStartArch(px, pz)) py = Math.max(py, terrainHeight(px, pz) + ARCH_CLEAR)
     root.position.set(px, py, pz)
 
-    flyAttitude(yaw, dt)
+    flyAttitude(course.a, dt)
     if (Number.isFinite(sample.s)) s = sample.s
   }
 
@@ -758,6 +883,8 @@ export async function createHelicopter(scene) {
       audio.resume()
     },
     reset(along = 40) {
+      staged = false
+      gimbal.cut()
       s = along
       clock = 0
       lowBlend = 0
@@ -769,14 +896,16 @@ export async function createHelicopter(scene) {
       sideBlend = 1
       wasLow = false
       armedCine = true
-      cineInit = false
+      approachYaw = null
       flyby = null
       flybyLap = -1
       stayHigh = false
       // A different running order every race.
-      flybyOrder = [0, 1, 2].map((i) => [Math.random(), i]).sort((a, b) => a[0] - b[0]).map((e) => e[1])
+      shoreLap = -1
+      flybyOrder = [0, 1].map((i) => [Math.random(), i]).sort((a, b) => a[0] - b[0]).map((e) => e[1])
       passClock = 0
-      leash = 60
+      place.ready = false
+      aimX = aimZ = 0
       carSpeed = 0
       courseReady = false
       motion.ready = false
@@ -789,37 +918,34 @@ export async function createHelicopter(scene) {
       const step = sample.paused ? 0 : clamp(dt, 0, 0.05)
       clock += step
 
-      const cineShot = sample.cineShot || 0
-
       spinRotors(step)
 
       // Frozen (pause, photo mode): hang where he is, mid-lean, instead of coasting on.
-      // Shots 5-3: high moving pass, then peel onto the player follow.
-      if (step === 0) {
+      if (step === 0 || staged) {
         // Held.
-      } else if (cineShot >= 3 && cineShot <= 5 && armedCine && sample.pack) {
-        const u = sample.cineU ?? 0
-        const yaw = sample.yaw || 0
-        const pose = cineHeliPose(cineShot, u, sample.pack, yaw, sample.cineTime || 0)
-        if (!cineInit) {
-          px = pose.x
-          py = pose.y
-          pz = pose.z
-          pvx = pvy = pvz = 0
-          cineInit = true
-          root.position.set(px, py, pz)
-          snapAttitude(Math.atan2(pose.fx, pose.fz))
+      } else if (sample.approach && armedCine) {
+        // The opening, to the green light: in to the grid, over it and on up the road, on a line of his own.
+        const a = sample.approach
+        if (approachYaw === null) {
+          root.position.set(a.x, a.y, a.z)
+          snapAttitude(a.yaw)
+          // Already at speed, so already nose down.
+          pitch.a = Math.atan2(a.speed * CRUISE_DRAG, GRAVITY)
+        } else {
+          pvx = (a.x - px) / step
+          pvy = (a.y - py) / step
+          pvz = (a.z - pz) / step
         }
-        const omega = 2.6
-        ;[px, pvx] = damp(px, pvx, pose.x, omega, 1, step)
-        ;[py, pvy] = damp(py, pvy, pose.y, omega, 1, step)
-        ;[pz, pvz] = damp(pz, pvz, pose.z, omega, 1, step)
+        approachYaw = a.yaw
+        px = a.x
+        py = a.y
+        pz = a.z
         root.position.set(px, py, pz)
-        flyAttitude(Math.atan2(pose.fx, pose.fz), step)
+        flyAttitude(a.yaw, step)
         s = sample.s ?? s
-        skim += (0 - skim) * (1 - Math.exp(-2.2 * step))
+        skim = 0
       } else if (sample.follow && Number.isFinite(sample.carX)) {
-        if (cineShot > 0 && cineShot < 3) armedCine = false
+        if (sample.racing) armedCine = false
         // Steady read of the truck's speed, so a bump or a burst doesn't jerk him.
         carSpeed += ((sample.speed || 0) - carSpeed) * (1 - Math.exp(-1.2 * step))
         const start = flyby ? null : wantFlyby(sample)
@@ -827,7 +953,12 @@ export async function createHelicopter(scene) {
           flyby = start
           aimX = aimZ = 0
         }
-        if (flyby) flyFlyby(sample, step)
+        if (wantShore(sample)) {
+          if (!flyby) aimX = aimZ = 0
+          flyby = { part: 'shore', t: 0, at: shoreIn.from, rate: shoreIn.pace }
+        }
+        if (flyby?.part === 'shore') flyShore(sample, step)
+        else if (flyby) flyFlyby(sample, step)
         else followCar(sample, step)
       } else {
         s += CIRCUIT_SPEED * step
@@ -844,10 +975,37 @@ export async function createHelicopter(scene) {
       hvx = pvx
       hvz = pvz
 
+      // The camera follows the player's truck wherever he is flying.
+      if (step > 0 && !staged) gimbal.track(sample.carX, sample.carY, sample.carZ, sample.yaw || 0, sample.speed || 0, step)
+
       if (sample.listen) {
-        audio.update(dt, root.position.x, root.position.y, root.position.z, sample.listen, sample.paused || sample.silent)
+        const l = sample.listen
+        // Right beside the menu's lens he would drown the music, so he sounds further off.
+        const far = staged ? Math.max(1, STAGE_HEAR / root.position.distanceTo(l)) : 1
+        audio.update(dt, l.x + (root.position.x - l.x) * far, l.y + (root.position.y - l.y) * far, l.z + (root.position.z - l.z) * far,
+          l, sample.paused || sample.silent)
       }
     },
+    // Hold him in a pose for the menu's shot of him, every frame: nose along `yaw`, leaning `bank` and `nose`
+    // (down) in radians, his camera on `watch`. unstage() puts him back on his round of the lap.
+    stage(x, y, z, yaw, bank, nose, watch) {
+      staged = true
+      root.position.set(x, y, z)
+      heading.a = yaw
+      roll.a = bank
+      pitch.a = nose
+      applyAttitude()
+      gimbal.look(watch)
+    },
+    unstage() {
+      if (!staged) return
+      staged = false
+      poseCircuit(s, HIGH_SIDE, HIGH_ALT, 1 / 60)
+      const at = pointAtS(s)
+      snapAttitude(Math.atan2(at.fx, at.fz))
+    },
+    // The camera under his nose: where it aims, and where its glass is.
+    gimbal,
     // Which part of a flyby he is flying, or null on station.
     get flyby() {
       return flyby?.part ?? null

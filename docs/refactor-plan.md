@@ -18,6 +18,7 @@ dependency order: each may import only from files above it.
 | `profile.js` | road widths, rollers, jump, sections, gates | 97 |
 | `landform.js` | hills, mesa, island outline | 86 |
 | `seaRoads.js` | grading and soil of the ocean drive and beach loop | 155 |
+| `lean.js` | how the road banks into its curves | 91 |
 | `bridges.js` | where both bridges stand and their shape | 76 |
 | `paddockGround.js` | finish frame and paddock lot | 146 |
 | `rivers.js` | river beds and the gorge | 77 |
@@ -53,11 +54,17 @@ dependency order: each may import only from files above it.
 | `game/rumble.js` | controller vibration: knocks from hits and landings, a light bed from nitro and ground | 125 |
 | `game/hudMotion.js` | how driving moves the race HUD: turns, jumps, nitro, hits | 100 |
 | `game/simulate.js` | one physics step, reset, flip and stuck checks | 254 |
+| `game/sinking.js` | the truck in water: getting there past the reset line, how water holds it, splash or sink | 210 |
 | `game/raceFlow.js` | start, restart, menu, HUD buttons, race readout | 149 |
 | `cameras/spring.js` | `damp`, `dampFollow`, `smooth01` | 22 |
-| `cameras/intro.js` | villa flight, grid overview, countdown shots | 277 |
+| `cameras/intro.js` | grid overview, countdown shots, hands the flight to `introFlight.js` | 212 |
+| `cameras/introFlight.js` | the opening flight: the helicopter's line over the grid, and the camera that follows and lets him go | 113 |
+| `cameras/menu.js` | slow aerial shots behind the start menu (`SHOTS`), one of them alongside the helicopter | 140 |
+| `heliCamera.js` | the camera under the helicopter's nose, which tracks the player's truck and films the replay's helicopter shot | 85 |
 | `cameras/chase.js` | high and close cameras, landing thump, mouse look | 290 |
 | `cameras/crash.js` | slow-motion crash shot and what sets it off | 266 |
+| `cameras/sink.js` | the sinking scene: slow motion, the lens going under, splash, water on the glass | 270 |
+| `curiousFish.js` | the fish that gather round the truck in the sinking scene; models from `scripts/fish_blender.py` | 311 |
 | `cameras/fps.js` | driver view, head bob, gaze on the truck ahead | 178 |
 | `cameras/replay.js` | auto-race cuts, helicopter, drone and crowd shots | 190 |
 | `cameras/views.js` | free camera and top-down | 110 |

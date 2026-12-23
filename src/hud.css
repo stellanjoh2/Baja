@@ -31,12 +31,15 @@
 .hud.is-off .dock,
 .hud.is-off .race,
 .hud.is-off .callout,
-.hud.is-off .status { display: none; }
+.hud.is-off .status,
+.hud.is-off .cam-note { display: none; }
 /* The results card and the race HUD are never on screen together. */
 .hud.is-finished .dock,
 .hud.is-finished .race,
 .hud.is-finished .callout,
-.hud.is-finished .status { display: none; }
+.hud.is-finished .status,
+.hud.is-finished .cam-note,
+.hud.in-menu .cam-note { display: none; }
 /* Auto-race from the helicopter or the drone: a clean picture. Not display: none, which would play the HUD's
    entrance again on every cut back. */
 .hud.is-aerial .hud-pane,
@@ -46,7 +49,7 @@
    them twice. */
 .hud, .pause, .settings, .chat { zoom: var(--ui, 1); }
 /* HUD size in the settings scales the race HUD on top of that (zoom multiplies), not the menus. */
-.hud .race, .hud .dock, .hud .countdown, .hud .callout { zoom: var(--hud-size, 1); }
+.hud .race, .hud .dock, .hud .countdown, .hud .callout, .hud .cam-note { zoom: var(--hud-size, 1); }
 /* Each HUD part can be switched off in the settings (hud.js, PARTS). */
 .hud.no-pos .pos,
 .hud.no-lap .lap,
@@ -76,7 +79,7 @@
 /* ---------- Game interface: the logo's look ----------
    Thick ink outlines, glossy yellow running to orange, cream for second place, heavy italic capitals
    with an outline and a hard shadow. Scoped to .hud and .pause so the developer panels keep theirs. */
-.menu, .countdown, .race, .dock, .finish, .pause, .callout, .settings { font: var(--bubble); }
+.menu, .countdown, .race, .dock, .finish, .pause, .callout, .cam-note, .settings { font: var(--bubble); }
 .menu {
   position: absolute;
   top: 0;
@@ -94,6 +97,9 @@
   background: linear-gradient(90deg, rgba(20, 18, 16, 0.9) 0%, rgba(20, 18, 16, 0.82) 72%, rgba(20, 18, 16, 0) 100%);
 }
 .menu.is-hidden { display: none; }
+/* The world going dark for a moment between two menu shots, under the menu itself. */
+.menu-dip { position: absolute; inset: 0; z-index: 0; background: var(--ink); opacity: 0; pointer-events: none; }
+.hud:not(.in-menu) .menu-dip { display: none; }
 /* On short screens the column scrolls instead of squashing its buttons. */
 .menu > *, .pause-card > * { flex-shrink: 0; }
 .menu h1 { margin: 0 0 0 -8px; line-height: 0; }
@@ -467,7 +473,7 @@
 .speed-num { font-size: 96px; line-height: 0.85; letter-spacing: 0.01em; }
 .speed-unit { font-size: 18px; letter-spacing: 0.06em; color: var(--cream); }
 .nitro { display: flex; align-items: center; gap: 10px; }
-.nitro-label { font-size: 14px; letter-spacing: 0.1em; color: var(--cream); -webkit-text-stroke-width: 5px; text-shadow: 0 3px 0 var(--ink); }
+.nitro-label { min-width: 3.5em; font-size: 14px; letter-spacing: 0.1em; color: var(--cream); -webkit-text-stroke-width: 5px; text-shadow: 0 3px 0 var(--ink); }
 .nitro-track {
   position: relative;
   width: 190px;
@@ -479,7 +485,7 @@
   box-shadow: 0 3px 0 var(--ink), inset 0 2px 4px rgba(0, 0, 0, 0.5);
 }
 .nitro-fill { position: absolute; top: 0; bottom: 0; left: 0; width: 100%; border-radius: 999px; background: var(--gloss-cyan); transition: filter 0.1s; }
-.nitro-fill::before {
+.nitro-fill::before, .nitro-slide::before {
   content: '';
   position: absolute;
   left: 6px;
@@ -489,6 +495,18 @@
   border-radius: 999px;
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.25));
 }
+/* The powerslide's part: gold while it grows, bright once it would pay, cyan when it does, red when it is lost. */
+.nitro-slide { position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-radius: 0 999px 999px 0; background: var(--gloss); box-shadow: -3px 0 0 var(--ink); opacity: 0; transition: opacity 0.15s; }
+.nitro.is-sliding .nitro-slide { opacity: 1; }
+.nitro.is-sliding .nitro-fill { border-radius: 999px 0 0 999px; }
+.nitro.is-sliding .nitro-label { color: var(--gold); }
+.nitro.is-ready .nitro-slide { filter: brightness(1.15); }
+.nitro.is-ready .nitro-track { box-shadow: 0 3px 0 var(--ink), 0 0 18px rgba(255, 210, 31, 0.85); }
+.nitro.is-won .nitro-slide { background: var(--gloss-cyan); box-shadow: none; }
+.nitro.is-won .nitro-label { color: var(--cyan); }
+.nitro.is-lost .nitro-slide { background: linear-gradient(to bottom, #ff8a78 0%, #ff3b2b 40%, #c4140c 100%); }
+.nitro.is-lost .nitro-track { box-shadow: 0 3px 0 var(--ink), 0 0 18px rgba(255, 59, 43, 0.85); }
+.nitro.is-lost .nitro-label { color: #ff5a48; }
 .nitro.is-on .nitro-fill { filter: brightness(1.18) saturate(1.2); }
 .nitro.is-on .nitro-track { box-shadow: 0 3px 0 var(--ink), 0 0 18px rgba(34, 220, 245, 0.85); }
 .nitro.is-on .nitro-label { color: var(--cyan); }
@@ -501,7 +519,7 @@
   /* Only the road, no plate: hud.js draws it with its own outline. */
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
 }
-.callout { position: absolute; left: 50%; top: 30%; z-index: 2; }
+.callout { position: absolute; left: 50%; top: 22%; z-index: 2; }
 /* One message (callouts.js), the same look for all. GSAP moves the letters; .co itself only centres them. */
 .co { position: absolute; left: 0; top: 0; width: max-content; transform: translateX(-50%); font-size: 60px; letter-spacing: 0.03em; white-space: nowrap; }
 .co-fill, .co-shine { position: absolute; inset: 0; }
@@ -510,7 +528,7 @@
 /* The gradient is per letter. The padding keeps the slanted corners from being cut off. */
 .co-fill span { margin: -0.1em -0.2em; padding: 0.1em 0.2em; background: var(--gloss); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .co-shine { color: rgba(255, 255, 255, 0); }
-/* Only the colour tells a warning, or a nitro reward, apart. */
+/* Only the colour tells bad news (a warning, a failed slide), or a nitro reward, apart. */
 .co.is-nitro .co-fill span { background-image: var(--gloss-cyan); }
 .co.is-warning .co-fill span { background-image: linear-gradient(to bottom, #ffb09a 0%, #ff4a2e 45%, #c9170f 100%); }
 .status {
@@ -531,6 +549,28 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+/* The camera just switched to (hud.js, showCamera), above the status line's two lines. */
+.cam-note {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--edge-y) + 40px);
+  z-index: 1;
+  padding: 7px 18px 6px;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  background: var(--gloss-dark);
+  box-shadow: 0 3px 0 var(--ink);
+  font-size: 20px;
+  line-height: 20px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  color: var(--cream);
+  opacity: 0;
+  transform: translate(-50%, 10px);
+  transition: transform 0.2s var(--ease-out), opacity 0.2s;
+  pointer-events: none;
+}
+.cam-note.on { opacity: 1; transform: translate(-50%, 0); }
 /* ---------- Settings ----------
    A card over everything, opened from the main menu, from pause and from the friend-race lobby: tabs along
    the top, a row per setting (name left, control right), RESET TAB and BACK at the bottom. Switches are small glossy pills,
@@ -939,6 +979,14 @@
   30% { box-shadow: 0 3px 0 var(--ink), 0 0 26px rgba(120, 240, 255, 1); transform: scale(1.08); }
 }
 .nitro.is-low .nitro-track { animation: low-blink 0.9s ease-in-out infinite; }
+/* A lost powerslide: its part blinks red three times and is gone. One that pays pops in white. */
+.nitro.is-lost .nitro-slide { animation: slide-lost 0.75s linear both; }
+@keyframes slide-lost {
+  0%, 20%, 34%, 54%, 68%, 86% { opacity: 1; }
+  24%, 30%, 58%, 64%, 100% { opacity: 0.12; }
+}
+.nitro.is-won .nitro-slide { animation: slide-won 0.45s var(--ease-out) both; }
+@keyframes slide-won { from { filter: brightness(2.2); } to { filter: brightness(1); } }
 @keyframes low-blink { 50% { box-shadow: 0 3px 0 var(--ink), 0 0 14px rgba(255, 90, 40, 0.9); } }
 /* Results, in steps: the backdrop darkens, a chequered ribbon unrolls across the screen, the card drops
    and slams down (with confetti, at 0.52 s, from hud.js), the time counts up, then the place line and
@@ -1126,6 +1174,7 @@ html.is-touch .gauges { position: absolute; left: 50%; bottom: 0; align-items: c
 html.is-touch .dock:not(.is-hidden) .gauges { animation-name: from-below; }
 @keyframes from-below { from { transform: translate(-50%, 120px); opacity: 0; } }
 html.is-touch .status { bottom: calc(var(--edge-y) + 130px); }
+html.is-touch .cam-note { bottom: calc(var(--edge-y) + 170px); }
 html.is-touch .countdown { padding-top: 140px; }
 html.is-touch .pause-hint, html.is-touch .settings-hint, html.is-touch .nitro-key, html.is-touch .tag-keys { display: none; }
 .tag-touch { display: none; }
@@ -1134,6 +1183,7 @@ html.is-touch .wire-hud { top: 76px; }
 @media (max-height: 500px) {
   html.is-touch .dock-left { top: 68px; }
   html.is-touch .status { bottom: calc(var(--edge-y) + 66px); }
+  html.is-touch .cam-note { bottom: calc(var(--edge-y) + 106px); }
   html.is-touch .countdown { padding-top: 60px; }
   html.is-touch .wire-hud { top: 60px; }
   .stick { width: 104px; height: 104px; margin: -52px 0 0 -52px; left: calc(var(--tex) + 52px); top: calc(100% - var(--tey) - 52px); }
@@ -1203,12 +1253,16 @@ html.is-touch .wire-hud { top: 76px; }
     position: absolute;
     inset: -8px;
     border-radius: 50%;
-    background: conic-gradient(var(--cyan) var(--charge, 360deg), rgba(20, 18, 16, 0.7) 0);
+    --slide-ink: var(--gold);
+    background: conic-gradient(var(--cyan) var(--slide-from, 0deg), var(--slide-ink) 0 var(--slide-to, 0deg), var(--cyan) 0 var(--charge, 360deg), rgba(20, 18, 16, 0.7) 0);
     -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
     mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
   }
   .hud.no-nitro .t-nitro::before { display: none; }
   .t-nitro.is-on::before { filter: brightness(1.2) drop-shadow(0 0 5px var(--cyan)); }
+  .t-nitro.is-won::before { --slide-ink: var(--cyan); }
+  .t-nitro.is-lost::before { --slide-ink: #ff3b2b; animation: ring-lost 0.75s linear both; }
+  @keyframes ring-lost { 0%, 48%, 96% { --slide-ink: #ff3b2b; } 24%, 72%, 100% { --slide-ink: rgba(20, 18, 16, 0.7); } }
   .t-nitro.is-low::before { background: conic-gradient(#ff4a36 var(--charge, 360deg), rgba(20, 18, 16, 0.7) 0); }
   /* Level with the place and the clock. */
   .touch-top { top: calc(var(--edge-y) + 13px); }
@@ -1225,6 +1279,7 @@ html.is-touch .wire-hud { top: 76px; }
   .lamp { width: 34px; }
   .co { zoom: 0.44; }
   html.is-touch .status { bottom: 210px; }
+  html.is-touch .cam-note { bottom: 250px; }
   html.is-touch .wire-hud { top: 180px; }
   .chat, html.is-touch .chat { left: 14px; right: auto; top: 250px; bottom: auto; width: 230px; font-size: 13px; }
 

@@ -7,7 +7,8 @@ const DT = 1 / 60
 function run(parts) {
   const ends = []
   let failed = 0
-  const slide = createPowerslide((good) => ends.push(good), () => failed++)
+  let lost = 0
+  const slide = createPowerslide((good) => ends.push(good), () => failed++, () => lost++)
   let course = 0
   for (const [seconds, change = {}] of parts) {
     if (change.respawn) slide.reset()
@@ -17,7 +18,7 @@ function run(parts) {
       slide.step(DT, { ...s, vx: Math.sin(course) * s.speed, vz: Math.cos(course) * s.speed })
     }
   }
-  return { ends, failed }
+  return { ends, failed, lost, charge: slide.charge }
 }
 const judge = (...parts) => run(parts).ends
 const fails = (...parts) => run(parts).failed
@@ -63,4 +64,21 @@ assert.equal(fails([1.4], [0.6, straight], [DT, { ...straight, hit: true }], out
 assert.equal(fails([3], [0.3, straight], [2, { ...straight, angle: 1.2 }]), 1, 'a spin right after')
 assert.equal(fails([3], [0.3, straight], [2, { ...straight, speed: 0.5 }]), 1, 'spun to a stop')
 assert.equal(fails([2.5], [1, { ...out[1], respawn: true }]), 0, 'not after a respawn')
+
+// The meter
+const charge = (...parts) => run(parts).charge
+const losses = (...parts) => run(parts).lost
+assert.equal(charge([1, straight]), 0, 'empty when driving straight')
+assert.ok(charge([0.5]) > 0.2 && charge([1]) > charge([0.5]) && charge([1.5]) < 1, 'grows with the slide')
+assert.equal(charge([2.5]), 1, 'full when it would pay')
+assert.ok(charge([3, { angle: 0.18 }]) < 1, 'never full when too shallow')
+assert.ok(charge([3, { rate: 0.1 }]) < 0.5, 'nor down a straight')
+assert.equal(charge([3], [0.4, straight]), 1, 'stays full on the way out')
+assert.equal(charge([3], out), 0, 'empty once paid')
+assert.equal(charge([1.5], [DT, { hit: true }], [1]), 0, 'and once ruined')
+assert.equal(losses([3], out), 0, 'nothing lost on a good one')
+assert.equal(losses([1.5], out), 1, 'lost when it ends early')
+assert.equal(losses([0.5], out), 0, 'a short one just goes away')
+assert.equal(losses([1.5], [DT, { hit: true }], [1], out), 1, 'lost once when it hits something')
+assert.equal(losses([1.4], [0.7, straight], [DT, { ...straight, hit: true }], out), 1, 'and once when it ended early first')
 console.log('powerslide checks passed')

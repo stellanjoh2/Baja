@@ -17,7 +17,7 @@ built in this style, and everything else follows it.
 |---|---|
 | `src/hud.js` | Builds every in-game screen and is the only code that changes them. Other files call its methods (section 6). |
 | `src/hud.css` | All styles for those screens, and the design tokens (section 2). Imported by `hud.js`. |
-| `index.html` | The loading screen's markup and styles, inline so it shows before any script runs. Also the developer panels' styles (tuner, placer, photo mode, stats), which keep their own plainer look. Share cards (`og:image`) use `public/textures/loading.jpg`, the same still. |
+| `index.html` | The loading screen's markup and styles, inline so it shows before any script runs. Also the developer panels' styles (tuner, placer, photo mode, stats), which keep their own plainer look. Share cards (`og:image`) use `public/textures/loading.jpg`, the same still. To replace it, press USE AS LOADING SCREEN in photo mode (dev server only); the old one is kept in `originals/loading_screens/`. |
 | `src/game/loading.js` | Drives the loading bar: the step names, how far each one is along, the fade out. |
 | `src/game/raceFlow.js` | Decides what the HUD shows during a race (place, lap, times, start lights, finish). |
 | `src/settings.js` | The settings: every one with its tab, kind, range and default, saved in the browser. The settings screen is built from it (section 6a). |
@@ -29,7 +29,7 @@ built in this style, and everything else follows it.
 ### The preview page
 
 Run `npx vite`, then open **http://localhost:5173/ui.html**. Buttons along the bottom switch screens: menu,
-each start light, racing, nitro on and low, every callout, paused, each settings tab, finished, the screen wipe,
+each start light, racing, nitro on and low, the powerslide on the nitro bar (growing, ready, full tank, won, lost), every callout, paused, each settings tab, finished, the screen wipe,
 HUD off, and the friend-race lobby (create with the slot picker, waiting, 3 drivers, 4 drivers, 4 ready). The
 settings screens change the real saved settings, the same ones the game reads.
 **B** hides the buttons for a clean screenshot. The screen's name goes in the address (`ui.html#Paused`), so a
@@ -100,7 +100,7 @@ Every part has a fat ink outline, round ends and a hard shadow underneath, like 
 | Slider | `.set-range` | The loading bar: chequer track, gloss fill up to the value, cream knob, value in gold beside it | Settings |
 | Chip | `.chip`, `.lap`, `.finish-kicker` | Small pill, `--gloss`, ink text | None |
 | Quiet chip | `.best`, `.cam`, `.nitro-key`, `.start-opt` | Small pill, `--gloss-dark`, cream text | `.start-opt` turns `--gloss` when chosen |
-| Bar | `.load-bar`, `.nitro-track` | Pill track with `--chequer`, filled with `--gloss` (nitro: `--gloss-cyan`) and a gloss streak | Nitro: brighter with a glow when burning, faded when low |
+| Bar | `.load-bar`, `.nitro-track` | Pill track with `--chequer`, filled with `--gloss` (nitro: `--gloss-cyan`) and a gloss streak | Nitro: brighter with a glow when burning, faded when low. Its powerslide part (`.nitro-slide`) is `--gloss`, section 6d |
 | Card | `.pause-card`, `.finish-card` | 30 px round corners, 5 px ink border, `--panel`, 8 px ink shadow | None |
 | Chequer divider | `.accent` | Small slanted cream chequer, from the logo | None |
 
@@ -142,6 +142,7 @@ other racing games have taught them to.
   yellow arrow.
 - **Bottom right, the speedometer and nitro bar.**
 - **Bottom middle:** the small status line, only for messages to the player (a reset), in dev builds too. The menu's debug start points are dev only too.
+  Above it, a dark chip names the camera for 1.6 s each time the player switches (`CHASE`, `DRIVER`), over the helicopter and drone shots too.
 - **Nametag:** in a race against friends, each other driver's name over their truck, smaller with distance. Your own truck has none on your screen.
 
 Edge gaps are `--edge-x` and `--edge-y` (40 and 28 px at the baseline). The race HUD rests at 95% of that layout,
@@ -230,7 +231,7 @@ centre, the status line above them, the start lights lower. Dragging the picture
 
 `game/input.js` (`pollPad`): on the menu, a card or the settings, the d-pad or left stick moves between buttons
 (up and down skip the tabs that aren't chosen; left and right change tab or nudge a slider), A presses, B goes
-back, the bumpers change settings tab. Start pauses and resumes, View changes camera, A skips the intro flight. A pad sends no browser events, so each
+back, the bumpers change settings tab. Start pauses and resumes, Y (Triangle) changes camera, View (Create) resets the truck, A skips the intro flight. A pad sends no browser events, so each
 fresh press fires `padpress` on the window: anything that waits for the first click or key (sound does) must listen
 for it too. The chosen control gets a
 cream ring (`html.pad-nav`), gone again when the mouse moves.
@@ -244,12 +245,15 @@ the HUD's elements.
 
 | Method | Called from | Does |
 |---|---|---|
+| `setMenuDip(0 to 1)` | `cameras/menu.js`, each frame on the menu | Darkens the world behind the menu while its camera cuts |
 | `setMenuVisible(bool)` | `raceFlow.js` | Shows the menu and hides the gauges, or the reverse |
 | `setRace({ phase, lights, lap, raceTime, lapTime, bestText, position, camera, aerial })` | `raceFlow.js`, each frame | Race readout and start lights. `position` is `"2nd / 4"`, split into its two sizes here. `camera` is the auto-race camera's name; empty hides its chip. `aerial` hides the race HUD for the helicopter and drone shots |
-| `setSpeed(kmh)`, `setNitro(amount, active)` | `truckVisuals.js`, each frame | Speedometer and nitro |
+| `setSpeed(kmh)`, `setNitro(amount, active, slide)` | `truckVisuals.js`, each frame | Speedometer, nitro, and how close a powerslide is to paying (0 to 1) |
+| `endSlide(won)` | `simulate.js`, once a slide | The powerslide on the bar was paid or lost (section 6d) |
 | `setMinimap(points, x, z, yaw, others)` | `raceFlow.js`, each frame | Redraws the minimap canvas |
 | `setMotion({ x, y, roll, yaw, pitch, boost })` | `game/hudMotion.js`, each frame | Moves the race HUD's pane with the driving (section 6b) |
 | `callout(text, priority = 1)` | `raceCallouts.js`, `simulate.js`, `friendRace.js` | Shows a big message, or puts it in line (section 6c) |
+| `showCamera(name)` | `input.js` (`cycleCamera`) | Names the camera just switched to, bottom middle, for 1.6 s |
 | `setWarning(text)`, `clearCallouts()` | `raceCallouts.js` | A message that stays until set to null; everything gone at once |
 | `setPaused(bool)`, `setFinished(title, sub, headline)` | `state.js`, `raceFlow.js` | Cards |
 | `toggle()` | `input.js` (H) | Flips the Show HUD setting, which is saved |
@@ -349,8 +353,9 @@ every control in one place, by its kind. They follow Sound, Master volume, Effec
 
 One system for every big message: `src/callouts.js` draws them all the same way and moves them with GSAP.
 Letters flip up from the middle, a glint runs along them, and they flip on over the top to leave. Only the
-colour differs for a warning (red) and for one that paid nitro (cyan: STUCK IT, POWERSLIDE!, OVERTAKE). Those come in
-with their wave (`src/nitroPortal.js`), so they cut in on anything but a warning. **Rule:** a new message gets no look or move of its own.
+colour differs for bad news (red: WRONG WAY, POWERSLIDE FAILED) and for one that paid nitro (cyan: STUCK IT, POWERSLIDE!, OVERTAKE). Those come in
+with their wave (`src/nitroPortal.js`), so they cut in on anything but a warning. **Rule:** a new message gets no look or move of its own,
+and a negative one is always red (`bad` in `callout`).
 
 `src/game/raceCallouts.js` decides when to say the race ones; `node scripts/callouts.test.mjs` checks that.
 
@@ -358,7 +363,7 @@ with their wave (`src/nitroPortal.js`), so they cut in on anything but a warning
 |---|---|---|
 | STUCK IT | 1 | A real jump landed flat. Gives 50% nitro and the small wave |
 | POWERSLIDE! | 1 | A good power drift and 0.45 s of clean driving out of it, no crash, spin or running off: 2 s or more sideways, about 15° on average, round 50° of bend, on the road, no hits, out with speed (`game/powerslide.js`). Gives 100% nitro and the black hole |
-| POWERSLIDE FAILED | 1 | A slide that was meant (1 s or more, round 20° of bend) ruined by a crash, a spin or running off, during it or on the way out. Yellow, no nitro. One that just ends early says nothing |
+| POWERSLIDE FAILED | 1 | A slide that was meant (1 s or more, round 20° of bend) ruined by a crash, a spin or running off, during it or on the way out. Red, no nitro. One that just ends early says nothing |
 | OVERTAKE | 1 | A rival goes from 4 m ahead to 4 m behind. Not in the first 3 s, at most every 2.5 s. Gives 10% nitro and a softer small wave |
 | TWO LAPS REMAINING, ONE LAP REMAINING | 2 | Starting lap 2 and lap 3 |
 | NEW BEST LAP | 2 | A lap beats the saved best, after the laps line. Not on the last lap (the results card says it) |
@@ -370,6 +375,20 @@ One shows at a time, longer for a longer text. A higher priority cuts in. The re
 old (2.5 s for priority 1, 5 s for 2). With interface animations off they simply appear and go.
 
 Each plays one short whoosh and hit, WRONG WAY two low buzzes (`uiSound.js`), and nothing while it is hidden.
+
+### 6d. The powerslide on the nitro bar
+
+One bar for both. Cyan is the nitro you have; the gold part after it is what the slide you are in would add.
+
+- **Growing:** gold runs from the end of the cyan towards full, and the label says DRIFT. How far it is comes from
+  the same rules as POWERSLIDE! (`charge` in `game/powerslide.js`), so it is full exactly when the slide would pay.
+  It holds back or shrinks while the slide is too shallow, too slow or not round a bend.
+- **Ready:** full, with a gold glow. Now drive out cleanly.
+- **Won:** the gold flashes into cyan and the tank is full.
+- **Lost:** a slide that was meant (1 s or more, round 20° of bend) was ruined or ended too early: the part blinks red
+  three times in 0.75 s and goes. The nitro already in the tank stays. Shorter slides just fade away.
+- **Full tank:** the gold covers the last 40% of the cyan, so there is always room to show it.
+- **Phones held upright:** the same on the ring round NITRO.
 
 ---
 

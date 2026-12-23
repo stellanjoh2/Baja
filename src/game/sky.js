@@ -8,6 +8,7 @@ import {
   mix,
   positionWorldDirection,
   rangeFogFactor,
+  renderGroup,
   smoothstep,
   texture,
   uniform,
@@ -61,10 +62,12 @@ export async function createSky({ renderer, scene, debug }) {
   hdri.mapping = THREE.EquirectangularReflectionMapping
   // scene.background skips fog — blend the HDRI into fog color toward the horizon.
   // Opacity scales that blend and the mesh fog, so 0 is clear and 1 is the full haze.
-  const fogSky = uniform(new THREE.Color(LOOK.fogColor))
-  const fogNear = uniform(LOOK.fogNear)
-  const fogFar = uniform(LOOK.fogFar)
-  const fogOpacity = uniform(LOOK.fogOpacity)
+  // In the shared group: a plain material on something that stands still never hears of a change otherwise,
+  // so far rocks and boats kept the dry air's fog under water.
+  const fogSky = uniform(new THREE.Color(LOOK.fogColor)).setGroup(renderGroup)
+  const fogNear = uniform(LOOK.fogNear).setGroup(renderGroup)
+  const fogFar = uniform(LOOK.fogFar).setGroup(renderGroup)
+  const fogOpacity = uniform(LOOK.fogOpacity).setGroup(renderGroup)
   scene.fogNode = fog(fogSky, rangeFogFactor(fogNear, fogFar).mul(fogOpacity))
   // Brightness multiplies the sky and lighting gains together.
   const skyIntensity = uniform(LOOK.hdriBrightness * SKY_GAIN)
@@ -113,6 +116,28 @@ export async function createSky({ renderer, scene, debug }) {
   const flareDir = new THREE.Vector3()
   const sunViewInverse = new THREE.Matrix4()
   const sunView = new THREE.Matrix4()
+
+  let underwater = false
+  // The fog and the sky while the lens is under water (cameras/sink.js); applyLook keeps the ones for above.
+  const dryFog = { color: new THREE.Color(), near: 0, far: 1, opacity: 0, raw: 0 }
+  const seaFog = { color: new THREE.Color(0.012, 0.2, 0.26), near: 3, far: 34, opacity: 1, raw: 1 }
+  function useFog() {
+    const f = underwater ? seaFog : dryFog
+    fogSky.value.copy(f.color)
+    fogNear.value = f.near
+    fogFar.value = f.far
+    fogOpacity.value = f.opacity
+    rawMix.value = f.raw
+    rawBg.value.set(0x2a2a2a)
+    if (underwater) rawBg.value.copy(f.color)
+    // The backdrop has a haze of its own, which would show through.
+    if (made.vistas) made.vistas.visible = !underwater
+  }
+  function setUnderwater(on) {
+    if (on === underwater) return
+    underwater = on
+    useFog()
+  }
 
   // Filled in by whoever makes them. applyLook skips what isn't there yet.
   const made = { juice: null, grade: null, lensFlare: null, truckModel: null, vistas: null }
@@ -166,13 +191,14 @@ export async function createSky({ renderer, scene, debug }) {
       leaves: s.fresnelLeaves,
     })
     scene.fog.color.set(s.fogColor)
-    fogSky.value.set(s.fogColor)
+    dryFog.color.set(s.fogColor)
     scene.fog.near = s.fogNear
     scene.fog.far = Math.max(s.fogFar, s.fogNear + 1)
-    fogNear.value = scene.fog.near
-    fogFar.value = scene.fog.far
-    fogOpacity.value = debug.raw ? 0 : s.fogOpacity
-    rawMix.value = debug.raw ? 1 : 0
+    dryFog.near = scene.fog.near
+    dryFog.far = scene.fog.far
+    dryFog.opacity = debug.raw ? 0 : s.fogOpacity
+    dryFog.raw = debug.raw ? 1 : 0
+    useFog()
     skyIntensity.value = s.hdriBrightness * SKY_GAIN
     hdriTurn.value = THREE.MathUtils.degToRad(s.hdriRotation + HDRI_TURN) / (Math.PI * 2)
     scene.environmentRotation.y = THREE.MathUtils.degToRad(s.hdriRotation + HDRI_TURN)
@@ -210,5 +236,5 @@ export async function createSky({ renderer, scene, debug }) {
     sun.position.copy(tmpA).add(SUN_OFFSET)
   }
 
-  return { camera, sun, flareDir, water, skyAt, made, applyLook, followShadows }
+  return { camera, sun, flareDir, water, skyAt, made, applyLook, followShadows, setUnderwater }
 }

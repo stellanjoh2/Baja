@@ -54,6 +54,14 @@ Work by others used in this game.
 - **File:** `public/sounds/wall-scrape.opus`
 - **Changes:** a 1.9 s stretch cut out, evened in level, made louder and looped
 
+## Water splash sound
+
+- **Title:** Rocks thrown in water, Freesound no. 737644 (from the file name)
+- **Author:** kraftaggregat, on Freesound
+- **License:** not checked yet; look it up on the sound's Freesound page before release
+- **File:** `public/sounds/water-splash.opus`
+- **Changes:** the last splash cut out, faded at the end and compressed
+
 ## Soundtrack
 
 - **Title:** Piano Jungle Euphoria

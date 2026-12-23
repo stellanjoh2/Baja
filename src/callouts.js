@@ -96,15 +96,15 @@ export function createCallouts(parent, calm) {
       const cuts = waiting[0].reward ? current.priority < 3 : waiting[0].priority > current.priority
       if (!cuts) return arm()
       if (current.priority === 2 && now - current.from < READ * 1000) {
-        waiting.push({ text: current.text, priority: 2, reward: false, at: now })
+        waiting.push({ text: current.text, priority: 2, reward: false, bad: current.bad, at: now })
       }
       leave(current, 2)
     }
-    const { text, priority, reward } = waiting.shift()
+    const { text, priority, reward, bad } = waiting.shift()
     const delay = reward && !calm() ? REWARD_DELAY : 0
     const until = priority === 3 ? Infinity : now + (delay + showFor(text)) * 1000
-    const kind = priority === 3 ? 'is-warning' : reward ? 'is-nitro' : ''
-    current = { ...build(parent, text, kind), text, priority, from: now, until, tl: null }
+    const kind = priority === 3 || bad ? 'is-warning' : reward ? 'is-nitro' : ''
+    current = { ...build(parent, text, kind), text, priority, bad, from: now, until, tl: null }
     drawn.add(current)
     // No sound for a message the player can't see: callouts or the HUD off, crash and helicopter shots.
     if (current.root.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true) {
@@ -130,9 +130,10 @@ export function createCallouts(parent, calm) {
 
   // priority: 2 cuts in on 1, and waits longer for its turn. 3 is for setWarning.
   // reward: it paid nitro. Cyan, and shown at once, together with the burst on the screen.
-  function say(text, priority = 1, reward = false) {
+  // bad: something went wrong. Red like a warning, but it goes by itself.
+  function say(text, priority = 1, reward = false, bad = false) {
     if (waiting.some((w) => w.text === text)) return
-    waiting.push({ text, priority, reward, at: performance.now() })
+    waiting.push({ text, priority, reward, bad, at: performance.now() })
     next()
   }
 

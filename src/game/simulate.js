@@ -67,7 +67,7 @@ function landingLevel(rotation, angvel) {
   return spin < 1.35 * 1.35
 }
 
-export function createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals }) {
+export function createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals, sinking }) {
   const { model, truck, body, vehicle, nitro } = car
   const playerRacer = car.racer
   const playerView = car.view
@@ -83,8 +83,9 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   const powerslide = createPowerslide((good) => {
     if (!good) return
     rewardNitro(car, REWARD.powerslide)
+    game.hud.endSlide(true)
     game.hud.callout('POWERSLIDE!', 1, true)
-  }, () => game.hud.callout('POWERSLIDE FAILED'))
+  }, () => game.hud.callout('POWERSLIDE FAILED', 1, false, true), () => game.hud.endSlide(false))
   let resetHeld = false
   let upsideTime = 0
   let stuckTime = 0
@@ -127,7 +128,10 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   function respawn(reason, pose) {
     placeBody(body, vehicle, pose)
     powerslide.reset()
+    car.slideCharge = 0
     crashBounce.reset()
+    sinking.reset()
+    car.wet = false
     car.roadS = nearestOnTrack(pose.x, pose.z).s
     roadPrev = null
     gateFromS = null
@@ -165,7 +169,8 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     let input = game.photo.on ? { ...car.input, reset: false } : readInput()
     const risingReset = input.reset && !resetHeld
     resetHeld = input.reset
-    if (risingReset) resetCar('Reset')
+    // Going under costs its few seconds: no way out of the scene.
+    if (risingReset && !sinking.sinking) resetCar('Reset')
     if (!game.autoRace) {
       if (race.phase === 'countdown' || race.phase === 'finished') {
         input.throttle = 0
@@ -176,6 +181,8 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
         input.handbrake = true
         input.nitro = false
       }
+      // The water has drowned the engine.
+      if (sinking.wet) input = { ...input, throttle: 0, brake: 0, steer: 0, pitch: 0, nitro: false }
       // Thrown back off something: no push until the tires grip again, or it would drive straight back into it.
       crashBounce.tick(dt)
       input.loose = crashBounce.loose
@@ -245,10 +252,15 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       } else {
         body.setGravityScale(1, true)
       }
+      if (sinking.wet) {
+        sinking.hold(dt)
+        car.airTime = 0
+        axleInAir.fill(false)
+      }
       applyDrag(body, dt)
     }
 
-    if (car.hasLanded && leftGround && car.grounded > 0 && velocity.y < -2.5) {
+    if (car.hasLanded && !sinking.wet && leftGround && car.grounded > 0 && velocity.y < -2.5) {
       const hit = -velocity.y
       car.landingImpact = Math.max(car.landingImpact, hit)
       // Harder landings dip the chase cam further. The spring returns it, overshooting once.
@@ -317,7 +329,8 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
         hit: knocked || Math.hypot(v.x - velocity.x, v.z - velocity.z) > SLIDE_HIT,
       })
     } else powerslide.reset()
-    crowd.hit(truckBodies).forEach((n, who) => { if (n > 0) crashCam.noteCrowdHit(n, who, contacts.clock) })
+    car.slideCharge = powerslide.charge
+    crowd.hit(truckBodies).forEach((n, who) => { if (n > 0 && !sinking.wet) crashCam.noteCrowdHit(n, who, contacts.clock) })
     cones.hit(truckBodies)
     if (!game.online) {
       cones.takeKnocks()
@@ -355,6 +368,17 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
           respawn('Missed a checkpoint', freePose(rivals.list.map((r) => r.racer.me), before))
           return input
         }
+      }
+    }
+
+    // Past the reset line it may still reach the water, and in the water it stays until that has played out.
+    if (!game.autoRace && race.phase !== 'countdown') {
+      const at = body.translation()
+      const water = sinking.step(dt, isOffLimits(at.x, at.y, at.z))
+      car.wet = sinking.wet
+      if (water) {
+        if (water !== 'wait') resetCar(water)
+        return input
       }
     }
 

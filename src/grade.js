@@ -2,10 +2,11 @@ import { ACESFilmicToneMapping, AgXToneMapping, ClampToEdgeWrapping, LinearToneM
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js'
-import { convertToTexture, dot, float, Fn, int, Loop, luminance, mix, pass, renderOutput, rtt, screenSize, screenUV, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { convertToTexture, dot, float, Fn, If, int, Loop, luminance, mix, pass, renderOutput, rtt, screenSize, screenUV, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { createAO } from './ao.js'
 import { createNitroPortal } from './nitroPortal.js'
 import { createSunMeter } from './sunMeter.js'
+import { createUnderwaterLens } from './underwaterLens.js'
 
 export const TONE_MAPPINGS = {
   ACES: ACESFilmicToneMapping,
@@ -122,6 +123,7 @@ export function createLook(renderer, scene, camera, settings) {
   }
 
   const portal = createNitroPortal()
+  const water = createUnderwaterLens()
 
   // Radial streaks from the center: fake velocity, no MRT needed. The same sum as three's motionBlur (10 steps
   // on top of the pixel itself, over 10, so it lifts the picture a tenth, which the look is tuned with), but it
@@ -130,12 +132,18 @@ export function createLook(renderer, scene, camera, settings) {
   const lens = Fn(([frame]) => {
     const at = portal.warp(uv()).toVar()
     const velocity = uv().sub(0.5).mul(u.nitro.mul(0.08))
-    const sum = frame.sample(at).toVar()
-    Loop({ start: int(1), end: int(STREAKS), type: 'int', condition: '<=' }, ({ i }) => {
-      sum.addAssign(frame.sample(at.add(velocity.mul(float(i).div(STREAKS - 1).sub(0.5)))))
+    const sum = vec4(0, 0, 0, 1).toVar()
+    // Water on the lens (underwaterLens.js) takes the place of the streaks.
+    If(water.u.bend.greaterThan(0), () => {
+      sum.rgb.assign(water.read(frame, at))
+    }).Else(() => {
+      sum.assign(frame.sample(at))
+      Loop({ start: int(1), end: int(STREAKS), type: 'int', condition: '<=' }, ({ i }) => {
+        sum.addAssign(frame.sample(at.add(velocity.mul(float(i).div(STREAKS - 1).sub(0.5)))))
+      })
+      sum.divAssign(STREAKS)
     })
-    sum.divAssign(STREAKS)
-    return vec4(portal.paint(sum.rgb, uv()), sum.a)
+    return vec4(water.paint(portal.paint(sum.rgb, uv())), sum.a)
   })
 
   const pipeline = new RenderPipeline(renderer)
@@ -215,6 +223,8 @@ export function createLook(renderer, scene, camera, settings) {
     },
     // The burst for a nitro reward (game/nitroReward.js fires it).
     portal,
+    // The lens under water and with water running off it (cameras/sink.js).
+    water,
     // The scene's own pass, for building its shaders at load (game/warmup.js).
     scenePass,
     // Dev profiling only.

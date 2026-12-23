@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { attribute, dot, float, output, texture, uniform, vec3, vec4 } from 'three/tsl'
+import { attribute, dot, float, materialColor, mix, output, texture, uniform, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { NORMAL, OFF } from './aoMarks.js'
 import { createAntenna } from './antenna.js'
@@ -22,7 +22,7 @@ export function setTruckBrightness(model, gain) {
   model.traverse((object) => {
     if (!object.isMesh) return
     for (const mat of [object.material].flat()) {
-      if (!mat.map || mat.colorNode) continue
+      if (!mat.map || (mat.colorNode && !mat.userData.readsColor)) continue
       mat.userData.baseColor ??= mat.color.clone()
       mat.color.copy(mat.userData.baseColor).multiplyScalar(gain)
     }
@@ -273,6 +273,15 @@ const FINISH_SKIP = [
 ]
 const finishMaterials = new Map()
 
+// Rubber is this much brighter than its texture, and driven wheels carry sand on the tread. It fades in
+// from DUST_FROM to DUST_FULL, as a share of the tire's radius. By vertex and not in the texture: every
+// tread block is its own tiny island there, and the whole sidewall is about 5 texels wide.
+const RUBBER_LIFT = 1.35
+const TIRE_SAND = new THREE.Color(0xd6c8b0)
+const SAND_COVER = 0.36
+const DUST_FROM = 0.8
+const DUST_FULL = 1
+
 // Materials with the same key can share one finish material. Null: keep it as it is.
 function finishKey(mat) {
   if (!mat.isMeshStandardMaterial || mat.isNodeMaterial || mat.userData.truckLamp || mat.userData.truckPaint) return null
@@ -310,7 +319,12 @@ function finishMaterial(key, objects) {
     mat.sheenNode = sheen.xyz
     mat.sheenRoughnessNode = sheen.w
     const glow = attribute('glow', 'vec4')
-    mat.emissiveNode = glow.xyz
+    mat.emissiveNode = glow.xyz.max(0)
+    // Below zero the glow marks rubber (y) and the sand on it (x): the truck has no vertex buffer to spare.
+    const rubber = materialColor.rgb.mul(mix(float(1), float(RUBBER_LIFT), glow.y.negate().clamp(0, 1)))
+    const sand = vec3(TIRE_SAND.r, TIRE_SAND.g, TIRE_SAND.b).mul(COLOR_GAIN)
+    mat.colorNode = vec4(mix(rubber, sand, glow.x.negate().clamp(0, 1)), 1)
+    mat.userData.readsColor = true
     mat.outputNode = vec4(output.rgb, glow.w)
     finishMaterials.set(key, mat)
   }
@@ -320,8 +334,18 @@ function finishMaterial(key, objects) {
 // Thin or hanging clear of the body: ambient occlusion would smear a dark patch on the door behind them.
 const AO_OFF = /^(Mirror|Whip_|Antenna)/
 
+// How sandy each vertex of a tire is, from its distance to the axle (the wheel's own X). The spare is clean.
+function tireDust({ parent, geometry }) {
+  const { position } = geometry.attributes
+  if (!/^Wheel_/.test(parent.name)) return new Float32Array(position.count)
+  const radii = Float32Array.from({ length: position.count }, (_, i) => Math.hypot(position.getY(i), position.getZ(i)))
+  const outer = radii.reduce((a, b) => Math.max(a, b))
+  return radii.map((r) => SAND_COVER * THREE.MathUtils.smoothstep(r / outer, DUST_FROM, DUST_FULL))
+}
+
 // The part's own material, written into every vertex, with its ambient occlusion mark (aoMarks.js).
-function addFinish(geometry, { name, material: mat }) {
+function addFinish(geometry, object) {
+  const { name, material: mat } = object
   const count = geometry.attributes.position.count
   const fill = (values) => {
     const array = new Float32Array(count * values.length)
@@ -333,6 +357,7 @@ function addFinish(geometry, { name, material: mat }) {
   geometry.setAttribute('finish', fill([mat.roughness, mat.metalness, mat.clearcoat ?? 0, mat.clearcoatRoughness ?? 0]))
   geometry.setAttribute('sheen', fill([sheen.r, sheen.g, sheen.b, mat.sheenRoughness ?? 1]))
   geometry.setAttribute('glow', fill([glow.r, glow.g, glow.b, AO_OFF.test(name) ? OFF : NORMAL]))
+  if (mat.name === 'M_Tire') tireDust(object).forEach((dust, i) => geometry.attributes.glow.setXY(i, -dust, -1))
 }
 
 // Every truck is a clone of the same model at its rest pose, so they share this geometry.
@@ -526,7 +551,10 @@ const POP_MIN = 8
 const POP_LIFT = 0.18
 const POP_LOAD = 0.4
 const POP_SIZE = 2
-const SOOT_BURST = 0.38
+const SOOT_BURST = 0.65
+// Pedal travel that counts as a press, low enough for a gentle pull on a gamepad trigger, and as a release.
+const SOOT_PRESS = 0.3
+const SOOT_RELEASE = 0.2
 
 // A flame that leaves the pipe at its width, swells and runs out to a point.
 function flameShape(mouth, belly, length, sides) {
@@ -661,8 +689,8 @@ function createFlame(model) {
   }
 
   function stepSoot(nitroOn, dt, throttle) {
-    if (throttle < 0.2) crack.gas = false
-    else if (!crack.gas && throttle > 0.5) {
+    if (throttle < SOOT_RELEASE) crack.gas = false
+    else if (!crack.gas && throttle > SOOT_PRESS) {
       crack.gas = true
       if (!nitroOn) crack.soot = SOOT_BURST
     }

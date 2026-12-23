@@ -1,64 +1,11 @@
-// The opening: a flight in over the villas, an overview of the grid, then the countdown shots.
+// The opening: the camera follows the TV helicopter in over the villas and lets him go over the grid, then an overview of it, then the countdown shots.
 import * as THREE from 'three/webgpu'
 import { MAP_INTRO } from '../race.js'
-import { gridPose, terrainHeight } from '../track.js'
+import { terrainHeight } from '../track.js'
 import { game } from '../game/state.js'
 import { clamp } from '../track/math.js'
+import { introChase } from './introFlight.js'
 import { damp, smooth01 } from './spring.js'
-
-// The opening flight. In low off the sea with the beachfront ahead, west along the
-// boardwalk, then a long left turn over the end villas that opens onto the grid.
-// Position and aim share one parameter, so each aim point belongs to the position beside it.
-// The last point hangs off the pole truck, high enough to see the grid over the bank and cacti.
-const INTRO_PATH = [
-  [32, 11, -229],
-  [6, 13, -224],
-  [-24, 17, -217],
-  [-62, 22, -202],
-  [-84, 26, -176],
-  [-80, 27, -144],
-]
-const INTRO_AIM = [
-  [-16, 6, -176],
-  [-18, 6, -172],
-  [-22, 7, -160],
-  [-24, 8, -148],
-  [-18, 8, -132],
-  [-8, 10, -108],
-]
-let introFlight = null
-
-function mapIntroShot(u, truck) {
-  if (!introFlight) {
-    const fx = Math.sin(truck.yaw)
-    const fz = Math.cos(truck.yaw)
-    const end = new THREE.Vector3(truck.x - fx * 48 + fz * 32, truck.y + 20, truck.z - fz * 48 - fx * 32)
-    const aim = new THREE.Vector3(truck.x - fx * 2, truck.y + 1.5, truck.z - fz * 2)
-    const curve = (points, last) => new THREE.CatmullRomCurve3([...points.map((p) => new THREE.Vector3(...p)), last], false, 'centripetal')
-    introFlight = { path: curve(INTRO_PATH, end), aim: curve(INTRO_AIM, aim), p: new THREE.Vector3(), l: new THREE.Vector3() }
-  }
-  const { path, aim, p, l } = introFlight
-  // Already moving on the first frame, and easing down to a drift by the last.
-  const s = u * (1.3 - 0.3 * u * u)
-  const t = path.getUtoTmapping(clamp(s, 0, 1))
-  path.getPoint(t, p)
-  aim.getPoint(t, l)
-  // Leans out on the approach, banks into the turn, then levels. The sway on top keeps it
-  // alive like a hand-flown craft, and dies away so the cut to the grid lands level.
-  const bank = Math.sin(Math.PI * smooth01((u - 0.12) / 0.8))
-  const loose = 1 - smooth01((u - 0.7) / 0.3)
-  return {
-    x: p.x,
-    y: p.y + Math.sin(u * 9) * 0.5 * loose,
-    z: p.z,
-    lx: l.x,
-    ly: l.y,
-    lz: l.z,
-    fov: 50 - smooth01((u - 0.45) / 0.55) * 12,
-    roll: bank * 0.17 - 0.07 * (1 - smooth01(u / 0.35)) + Math.sin(u * 13) * 0.018 * loose + 0.01 * (1 - loose),
-    tilt: 0.05 * (1 - smooth01(u / 0.3)) - 0.03 * smooth01((u - 0.6) / 0.4) + Math.sin(u * 10 + 1) * 0.016 * loose,
-  }
-}
 
 function mapIntroBlend(intro) {
   return { u: clamp((MAP_INTRO - intro) / MAP_INTRO, 0, 1) }
@@ -70,17 +17,6 @@ function countdownShot(countdown) {
   return { shot: sec, u: clamp(sec - countdown, 0, 1) }
 }
 
-export function poleSubject(list) {
-  const pole = list.find((r) => r.slot === 0) || list[0]
-  if (!pole) return null
-  const p = pole.model.position
-  return { x: p.x, y: p.y, z: p.z, yaw: gridPose(0).yaw }
-}
-
-// Helicopter clock. Zero is five seconds before the countdown, where his pass was timed from.
-export function cineClock(race) {
-  return race.intro > 0 ? 5 - race.intro : 5 + (5 - race.countdown)
-}
 // 4 = overview of the grid and the start, 3 = high push-in, 2 = rake into the player.
 function startCineShot(shot, u, pack, yaw, player) {
   const t = smooth01(u)
@@ -212,13 +148,12 @@ export function createIntro({ race, car, rivals, camera }) {
         n++
       }
       const pack = { x: px / n, y: py / n, z: pz / n }
-      const pole = introBlend ? poleSubject(rivals.list) : null
       const view = introBlend ? null : countdownShot(race.countdown)
       const u = introBlend ? introBlend.u : view.u
       const shotId = introBlend ? 11 : view.shot
-      const target = introBlend && pole
-        ? mapIntroShot(u, pole)
-        : startCineShot(view ? view.shot : 4, u, pack, targetYaw, model.position)
+      const target = introBlend
+        ? introChase(u * MAP_INTRO, startCineShot(4, 0, pack, targetYaw, model.position))
+        : startCineShot(view.shot, u, pack, targetYaw, model.position)
       const clearance = target.clearance ?? 3.2
       const floorY = terrainHeight(target.x, target.z) + clearance
       target.y = Math.max(target.y, floorY)

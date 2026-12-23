@@ -26,9 +26,11 @@ const CHOP_LOAD = 0.3
 // Voice RMS ~0.2 at full gain: about 9 dB over the old recorded loop, which was too quiet to notice.
 const VOICE_TRIM = 0.34
 
-// Hearing range, metres: full inside FULL, gone past HEAR.
-const HEAR_DIST = 220
-const FULL_DIST = 40
+// Hearing range, metres: full inside FULL, gone past HEAR. He spends most of the lap 40 to 60 m from the
+// camera, so the fade is steep: a murmur up there, and loud only when he comes down for a pass.
+const HEAR_DIST = 140
+const FULL_DIST = 20
+const FADE_POWER = 4
 // Close pass, still under the music.
 const HELI_LEVEL = 0.22 * 10 ** (8 / 20)
 // Brightness: a muffled thud at the edge of hearing, the full wash close by.
@@ -216,6 +218,7 @@ export function createHeliAudio() {
       const dz = z - l.z
       const d = Math.hypot(dx, dy, dz) || 1e-3
       const fade = silent ? 0 : clamp((HEAR_DIST - d) / (HEAR_DIST - FULL_DIST), 0, 1)
+      const near = fade ** FADE_POWER
       const now = ctx.currentTime
       if (fade <= 0) {
         quietFor += dt
@@ -243,9 +246,9 @@ export function createHeliAudio() {
         nodes.tail.frequency.setTargetAtTime(TAIL_HZ * (0.98 + 0.04 * load) * doppler, now, 0.08)
         nodes.slapDepth.gain.setTargetAtTime(WASH_GAIN * (CHOP_DEPTH + CHOP_LOAD * Math.min(load, 1)), now, 0.12)
         nodes.high.frequency.setTargetAtTime(WASH_HIGH * doppler, now, 0.08)
-        nodes.tone.frequency.setTargetAtTime(FAR_CUTOFF + (NEAR_CUTOFF - FAR_CUTOFF) * fade * fade, now, 0.12)
+        nodes.tone.frequency.setTargetAtTime(FAR_CUTOFF + (NEAR_CUTOFF - FAR_CUTOFF) * near, now, 0.12)
         nodes.pan.pan.setTargetAtTime(side * 0.6 * fade, now, 0.12)
-        nodes.level.gain.setTargetAtTime(HELI_LEVEL * fade * fade, now, 0.18)
+        nodes.level.gain.setTargetAtTime(HELI_LEVEL * near, now, 0.18)
       } catch (err) {}
     },
   }

@@ -16,6 +16,7 @@ export { nearPaddock, framePoint } from './track/paddockGround.js'
 export { nearVillaLane } from './track/villaGround.js'
 export {
   terrainHeight,
+  plotHeight,
   onPavement,
   isOffLimits,
   pastReach,

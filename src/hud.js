@@ -67,6 +67,8 @@ export function createHud(startNames = []) {
 
   const root = add('div', 'hud is-off', document.body)
 
+  // Darkens the world behind the menu while its camera cuts (cameras/menu.js).
+  const menuDip = add('div', 'menu-dip', root)
   const menu = add('div', 'menu is-in', root)
   const logo = add('img', null, add('h1', null, menu))
   logo.src = assetUrl('/textures/logo.webp')
@@ -272,6 +274,8 @@ export function createHud(startNames = []) {
   chatForm.hidden = true
   const CHAT_LINES = 6
   const CHAT_STAYS = 9000
+  // How long the name of a newly chosen camera stays up, in ms.
+  const CAM_NOTE_STAYS = 1600
   function closeChat() {
     if (chatForm.hidden) return
     chatForm.hidden = true
@@ -340,7 +344,42 @@ export function createHud(startNames = []) {
   add('span', 'nitro-key', nitro, 'SHIFT')
   const nitroTrack = add('div', 'nitro-track', nitro)
   const nitroFill = add('div', 'nitro-fill', nitroTrack)
-  add('span', 'nitro-label', nitro, 'NITRO')
+  // The powerslide's part of the same bar: it grows from the end of the charge towards full while you slide.
+  const slidePart = add('div', 'nitro-slide', nitroTrack)
+  const nitroLabel = add('span', 'nitro-label', nitro, 'NITRO')
+  // On a full tank it still needs room, so it never starts further along than this and covers the charge.
+  const SLIDE_FROM = 0.6
+  // How long the end of a slide stays on the bar, ms (the animations in hud.css).
+  const SLIDE_LOST = 750
+  const SLIDE_WON = 450
+  let slideShown = false
+  let slideEnding = 0
+  function clearSlide() {
+    clearTimeout(slideEnding)
+    slideEnding = 0
+    slideShown = false
+    nitro.classList.remove('is-sliding', 'is-ready', 'is-lost', 'is-won')
+    setText(nitroLabel, 'NITRO')
+    touch.setSlide(0, 0)
+  }
+  function showSlide(amount, slide) {
+    // While the last one blinks or lands, it keeps the bar.
+    if (slideEnding) return
+    if (slide < 0.02) {
+      if (slideShown) clearSlide()
+      return
+    }
+    const from = Math.min(amount, SLIDE_FROM)
+    const to = from + (1 - from) * Math.min(slide, 1)
+    setStyle(slidePart, 'left', `${Math.round(from * 200) / 2}%`)
+    setStyle(slidePart, 'width', `${Math.round((to - from) * 200) / 2}%`)
+    touch.setSlide(from, to)
+    nitro.classList.toggle('is-ready', slide >= 0.999)
+    if (slideShown) return
+    slideShown = true
+    nitro.classList.add('is-sliding')
+    setText(nitroLabel, 'DRIFT')
+  }
 
   const upright = matchMedia('(max-width: 600px) and (orientation: portrait)')
   const map = add('canvas', 'minimap', dockLeft)
@@ -392,6 +431,10 @@ export function createHud(startNames = []) {
   coarse.addEventListener?.('change', () => applyHudSettings())
 
   const status = add('div', 'status', pane)
+  // The camera just switched to. Outside the pane, so it also shows over the helicopter and drone shots.
+  const camNote = add('div', 'cam-note', root)
+  camNote.setAttribute('role', 'status')
+  let camNoteTimer = 0
   const callouts = createCallouts(add('div', 'callout', pane), calm)
   const flashEl = add('div', 'flash', root)
 
@@ -971,6 +1014,9 @@ export function createHud(startNames = []) {
       // The link stays until every seat is filled, not merely until the first friend arrives.
       lobbyLink.hidden = copyBtn.hidden = allHere
     },
+    setMenuDip(amount) {
+      setStyle(menuDip, 'opacity', amount.toFixed(3))
+    },
     setMenuVisible(visible) {
       dock.classList.toggle('is-hidden', !!visible)
       root.classList.toggle('in-menu', !!visible)
@@ -1036,15 +1082,27 @@ export function createHud(startNames = []) {
       lastKmh = kmhNumber
       showSpeed()
     },
-    setNitro(amount, active) {
+    // slide: how close a powerslide is to paying, 0 to 1.
+    setNitro(amount, active, slide = 0) {
       // In steps of half a percent, about a pixel.
       setStyle(nitroFill, 'width', `${Math.round(Math.max(0, Math.min(1, amount)) * 200) / 2}%`)
       const full = amount >= 0.999
       if (full && !last.full && !calm()) replay(nitro, 'is-full')
       last.full = full
       nitro.classList.toggle('is-on', !!active)
-      nitro.classList.toggle('is-low', !active && amount < 0.2)
-      touch.setNitro(Math.max(0, Math.min(1, amount)), !!active, !active && amount < 0.2)
+      showSlide(Math.max(0, Math.min(1, amount)), slide)
+      const low = !active && amount < 0.2 && !slideShown
+      nitro.classList.toggle('is-low', low)
+      touch.setNitro(Math.max(0, Math.min(1, amount)), !!active, low)
+    },
+    // The slide on the bar is over: won turns its part into nitro, lost blinks it red and takes it away.
+    endSlide(won) {
+      if (!slideShown || slideEnding) return
+      nitro.classList.remove('is-ready')
+      nitro.classList.add(won ? 'is-won' : 'is-lost')
+      touch.setSlideEnd(won ? 'won' : 'lost')
+      if (won && !calm()) replay(nitro, 'is-full')
+      slideEnding = setTimeout(clearSlide, won ? SLIDE_WON : SLIDE_LOST)
     },
     setRace({ phase, lights, lap, raceTime, lapTime, bestText, position, camera = '', aerial = false }) {
       root.classList.toggle('is-aerial', aerial)
@@ -1103,10 +1161,16 @@ export function createHud(startNames = []) {
       setStyle(pane, 'transform', `perspective(1600px) translate(${(x * slide).toFixed(2)}px, ${(y * slide).toFixed(2)}px) `
         + `rotateX(${(pitch * tilt).toFixed(3)}deg) rotateY(${(yaw * tilt * tiltReach).toFixed(3)}deg) rotate(${(roll * tilt).toFixed(3)}deg) scale(${zoom.toFixed(4)})`)
     },
+    showCamera(name) {
+      setText(camNote, name)
+      camNote.classList.add('on')
+      clearTimeout(camNoteTimer)
+      camNoteTimer = setTimeout(() => camNote.classList.remove('on'), CAM_NOTE_STAYS)
+    },
     setStatus(text) {
       setText(status, text)
     },
-    // Big messages in the upper middle (callouts.js): callout(text, priority, reward), setWarning(text or null).
+    // Big messages in the upper middle (callouts.js): callout(text, priority, reward, bad), setWarning(text or null).
     callout: callouts.say,
     setWarning: callouts.setWarning,
     clearCallouts: callouts.clear,

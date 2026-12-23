@@ -24,6 +24,7 @@ import {
 } from './profile.js'
 import { country, islandMask, landform, START_H } from './landform.js'
 import { BAY_BEACH, BAY_SHOULDER, bayAlong, bayGrade, coastGrade } from './seaRoads.js'
+import { curveLean } from './lean.js'
 import {
   BRIDGE_EASE,
   BRIDGE_END,
@@ -65,7 +66,7 @@ const GRID_S = 36
 
 setLaneGround(heightFrom)
 
-export function heightFrom(x, z, q) {
+export function heightFrom(x, z, q, leaning = true) {
   let h = landform(x, z)
   const coast = coastGrade(x, z, q)
   const bay = coast ? null : bayGrade(x, z, q)
@@ -98,6 +99,7 @@ export function heightFrom(x, z, q) {
     Math.sin((q.s - ROLLER_S) * 0.25 + ROLLER_PHASE) * 0.85 * band(q.t, 0.632, 0.665, 0.012)
   const camber = q.lateral * 0.12 * band(q.t, 0.612, 0.72, 0.02)
   h += (rollers + jump + camber) * mask
+  if (leaning) h += curveLean(q)
 
   const trough = -RUT_DEPTH * (1 - smoothstep(q.dist / ROAD_HALF))
   const lip = LIP_HEIGHT * (1 - smoothstep(Math.abs(q.dist - ROAD_HALF - LIP_WIDTH * 0.4) / LIP_WIDTH))
@@ -172,6 +174,15 @@ export function terrainHeight(x, z) {
   return h
 }
 
+// The ground before the curves were banked (lean.js). Only for deciding whether a seeded plant, rock or
+// spectator fits: a spot that flips there moves every one drawn after it. Stand them on terrainHeight.
+export function plotHeight(x, z) {
+  const q = closest(x, z)
+  const h = heightFrom(x, z, q, false)
+  if (bridgeAlong(q) < BRIDGE_END && Math.abs(q.lateral) < BRIDGE_HALF) return Math.max(h, bridgeOf(q).h + DECK_LIFT)
+  return h
+}
+
 // Asphalt on the bridge deck and through the finish; tires there throw no dust. The deck's sandy
 // ends don't count. The height check
 // keeps the riverbed below the bridge out.
@@ -216,7 +227,7 @@ function lowestRoad() {
     for (const side of [-ROAD_HALF, 0, ROAD_HALF]) {
       const x = p.x + p.fz * side
       const z = p.z - p.fx * side
-      low = Math.min(low, terrainHeight(x, z))
+      low = Math.min(low, plotHeight(x, z)) // banking a curve must not move the sea
     }
   }
   return low

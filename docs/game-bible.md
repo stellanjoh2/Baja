@@ -110,7 +110,7 @@ motion crash camera. That is a big part of the game's personality, and also its 
   needs 20% in the tank to start. A full tank at every race start. Holding a power drift for more than a second
   fills it faster, up to half a tank a drift, but not while burning. A long, clean one round a bend is called
   POWERSLIDE! and fills the whole tank. Ruin one with a crash, a spin or by leaving the road and it says
-  POWERSLIDE FAILED.
+  POWERSLIDE FAILED. The nitro bar shows it coming: a gold part grows while you slide, and blinks red if you lose it.
 - **Collisions:** trucks bump each other, smash fence planks loose and knock over cones and spectators. Walls,
   bridge parapets, boulders and buildings are solid.
 - **Recovery:** the player can reset at any time. A truck that's flipped, stuck or fallen off the world is put back
@@ -150,8 +150,8 @@ Today all four trucks are the same model with the same handling. Do you want:
 | Handbrake (drift) | Space | X / Square | DRIFT |
 | Nitro | Shift | A / Cross, or right bumper | NITRO (drives too) |
 | Pitch in the air | W / S | Left stick up / down | GAS / BRAKE |
-| Reset truck | R | Y / Triangle | Pause, RESET CAR |
-| Change camera | C | View / Back | CAM |
+| Reset truck | R | View / Create | Pause, RESET CAR |
+| Change camera | C | Y / Triangle | CAM |
 | Look around | Mouse (click to capture) | (none yet) | Drag the picture |
 | Pause | Esc | Start | II |
 | Hide HUD | H | (none yet) | Settings, HUD |
@@ -191,7 +191,8 @@ Developer keys (F, F3, F4, F5, M and the tuning panel) are tools for the team, n
 ### 7.2 Flow of one race [Built]
 
 1. **Menu** over the live world. *Play* or *Auto-race*.
-2. **Intro (13 s):** the camera flies in over the villas, shows the grid, and the engines start. W skips it.
+2. **Intro (13 s):** the camera follows the TV helicopter in over the villas. He flies on over the grid and away while the
+   camera brakes and settles on the trucks, and the engines start. W skips it.
 3. **Lights:** three reds a second apart, then green with "GO". Music starts on green.
 4. **Race:** three laps.
 5. **Finish:** result card. *Again* or *Menu*.
@@ -325,13 +326,15 @@ Bright for the race, faded for the world: the eye should find the race first.
 | **Close chase** | Lower and tighter, more drama. |
 | **Driver's view** | In the cab, with head bob, looking toward the truck ahead. |
 | **Top down** | Overhead. |
-| **Intro** | Flight over the villas, grid overview, start lights. |
+| **Intro** | Follows the TV helicopter over the villas, lets him go over the grid, grid overview, start lights. |
 | **Crash** | Slow motion (one fifth speed for 3.4 s) when the truck knocks ten spectators flying in 1.2 s. The lens swings round to the front of the truck, then glides back to the live camera with no cut. Rests for 10 s afterwards, and gets harder to set off if it keeps happening. |
+| **Sinking** | Deep water costs about five seconds. The splash hits and the lens dives in after the truck, all at full speed. Only when both are under does time slow, and the picture bends like liquid. The rivals race on. Then it is back on the road. Shallow water is a splash and a quick reset. |
 | **Broadcast** (auto-race) | Cuts between chase, TV helicopter, drone and driver's view. |
 | **Photo mode** (P) | Pause and frame a shot: free fly or orbit the truck, aspect ratios from 21:9 to 9:16, framing guides, save up to 4K as PNG or JPG. |
 
 Rules: the camera is half of how driving feels. It is smooth, never snaps or jitters, and doesn't lag behind the
 truck. Helicopter shots stay close and clear, and never clip through hills.
+They are filmed from the stabilized camera under his nose, which follows the player's truck all race.
 
 ---
 

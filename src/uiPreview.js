@@ -64,6 +64,22 @@ function lobby(extra = {}) {
   })
 }
 
+// A slide from nothing to `most`, then how it ended.
+let slideTimer = 0
+function slideRun(most, won) {
+  racing()
+  let slide = 0
+  slideTimer = setInterval(() => {
+    slide += 0.01
+    if (slide < most) return hud.setNitro(0.3, false, slide)
+    clearInterval(slideTimer)
+    hud.setNitro(0.3, false, most)
+    hud.endSlide(won)
+    hud.setNitro(won ? 1 : 0.3, false, 0)
+    if (won) hud.callout('POWERSLIDE!', 1, true)
+  }, 16)
+}
+
 const STATES = {
   Menu: () => {
     racing({ phase: 'menu' })
@@ -76,6 +92,10 @@ const STATES = {
   'Auto-race: broadcast': () => racing({ camera: 'BROADCAST · CHASE' }),
   'Auto-race: camera': () => racing({ camera: 'DRIVER' }),
   'Auto-race: aerial': () => racing({ camera: 'DRONE', aerial: true }),
+  'Camera switched': () => {
+    racing()
+    hud.showCamera('DRIVER')
+  },
   'Nitro on': () => {
     racing()
     hud.setNitro(0.4, true)
@@ -84,6 +104,21 @@ const STATES = {
     racing()
     hud.setNitro(0.12, false)
   },
+  // The powerslide's part of the nitro bar: growing, full (would pay now), on a full tank, paid and lost.
+  'Slide: growing': () => {
+    racing()
+    hud.setNitro(0.3, false, 0.5)
+  },
+  'Slide: ready': () => {
+    racing()
+    hud.setNitro(0.3, false, 1)
+  },
+  'Slide: full tank': () => {
+    racing()
+    hud.setNitro(1, false, 0.6)
+  },
+  'Slide: won': () => slideRun(1, true),
+  'Slide: lost': () => slideRun(0.7, false),
   // The furthest the driving moves the HUD (game/hudMotion.js): full lock on nitro, and the same over a big
   // jump. Nothing may leave the screen.
   'Moved: nitro': () => {
@@ -112,7 +147,7 @@ const STATES = {
   },
   'Callout: powerslide failed': () => {
     racing()
-    hud.callout('POWERSLIDE FAILED')
+    hud.callout('POWERSLIDE FAILED', 1, false, true)
   },
   'Callout: two laps': () => {
     racing()
@@ -258,6 +293,7 @@ const buttons = Object.keys(STATES).map((name) => {
 })
 
 function show(name) {
+  clearInterval(slideTimer)
   hud.closeSettings()
   hud.setLobby(null)
   hud.setNametags(null)

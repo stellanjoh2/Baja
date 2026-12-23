@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { terrainHeight, WATER_LEVEL } from './track.js'
 import { swellAt } from './water.js'
-import { makeRow } from './tuner.js'
+import { makeGroup, makeRow } from './tuner.js'
 
 const RAD = Math.PI / 180
 const ASPECTS = { Window: 0, '21:9': 21 / 9, '16:9': 16 / 9, '3:2': 3 / 2, '1:1': 1, '4:5': 4 / 5, '9:16': 9 / 16 }
@@ -15,37 +15,46 @@ const ORBIT = 'Orbit truck'
 const CLEARANCE = 0.25
 // The resized passes get one frame to settle before the picture is read back.
 const CAPTURE_FRAMES = 2
+// The loading screen's still, also used by the share cards. Taken larger, then scaled down.
+const LOADING = { width: 1920, height: 1080, quality: 0.85, size: '1440p' }
 // Free-flight feel, per second: how fast the camera picks up and sheds speed, and how closely
 // the view follows the mouse. Lower is floatier.
 const FLY_EASE = 3.5
 const LOOK_EASE = 14
 
-const SECTIONS = [
+// Groups as in tuner.js: [headline, [[section, [fields]]]].
+const GROUPS = [
   ['Camera', [
-    ['mode', 'Mode', [FREE, ORBIT]],
-    ['subject', 'Truck', null],
-    ['distance', 'Distance', 2, 80, 0.1, 'm'],
-    ['height', 'Aim height', -1, 6, 0.05, 'm'],
-    ['speed', 'Fly speed', 1, 120, 1],
+    ['Movement', [
+      ['mode', 'Mode', [FREE, ORBIT]],
+      ['subject', 'Truck', null],
+      ['distance', 'Distance', 2, 80, 0.1, 'm'],
+      ['height', 'Aim height', -1, 6, 0.05, 'm'],
+      ['speed', 'Fly speed', 1, 120, 1],
+    ]],
+    ['Lens and angle', [
+      ['fov', 'Field of view', 8, 120, 1, '°'],
+      ['pan', 'Pan', -180, 180, 0.5, '°'],
+      ['tilt', 'Tilt', -89, 89, 0.5, '°'],
+      ['roll', 'Roll', -90, 90, 0.5, '°'],
+    ]],
   ]],
-  ['Lens', [
-    ['fov', 'Field of view', 8, 120, 1, '°'],
-    ['pan', 'Pan', -180, 180, 0.5, '°'],
-    ['tilt', 'Tilt', -89, 89, 0.5, '°'],
-    ['roll', 'Roll', -90, 90, 0.5, '°'],
-  ]],
-  ['Frame', [
-    ['aspect', 'Aspect ratio', Object.keys(ASPECTS)],
-    ['guides', 'Guides', GUIDES],
-  ]],
-  ['Show', [
-    ['player', 'Your truck', true],
-    ['rivals', 'Rivals', true],
-    ['aircraft', 'Aircraft', true],
+  ['Scene', [
+    ['Show', [
+      ['player', 'Your truck', true],
+      ['rivals', 'Rivals', true],
+      ['aircraft', 'Aircraft', true],
+    ]],
   ]],
   ['Picture', [
-    ['size', 'Size', Object.keys(SIZES)],
-    ['format', 'Format', FORMATS],
+    ['Frame', [
+      ['aspect', 'Aspect ratio', Object.keys(ASPECTS)],
+      ['guides', 'Guides', GUIDES],
+    ]],
+    ['File', [
+      ['size', 'Size', Object.keys(SIZES)],
+      ['format', 'Format', FORMATS],
+    ]],
   ]],
 ]
 
@@ -130,30 +139,6 @@ export function createPhotoMode({ camera, canvas, trucks, fit, showPanel, onActi
   const rows = new Map()
   const sync = () => { for (const { sync: update } of rows.values()) update() }
 
-  for (const [title, fields] of SECTIONS) {
-    const section = document.createElement('details')
-    section.open = true
-    section.innerHTML = `<summary>${title}</summary>`
-    for (const [key, label, ...range] of fields) {
-      if (key === 'subject') range[0] = trucks.map((t) => t.name)
-      const made = makeRow(state, key, label, range, () => changed(key))
-      rows.set(key, made)
-      section.append(made.row)
-    }
-    if (title === 'Camera') {
-      const tools = document.createElement('div')
-      tools.className = 'photo-tools'
-      tools.append(button('AIM AT TRUCK', aim), button('RESET CAMERA', goHome))
-      section.append(tools)
-    }
-    body.append(section)
-  }
-
-  const time = document.createElement('details')
-  time.open = true
-  time.innerHTML = '<summary>Time</summary>'
-  const timeTools = document.createElement('div')
-  timeTools.className = 'photo-tools'
   const roll = button('HOLD TO ROLL TIME')
   roll.addEventListener('pointerdown', (event) => {
     roll.setPointerCapture(event.pointerId)
@@ -163,9 +148,27 @@ export function createPhotoMode({ camera, canvas, trucks, fit, showPanel, onActi
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     roll.addEventListener(type, () => { rolling = false })
   }
-  timeTools.append(roll)
-  time.append(timeTools)
-  body.append(time)
+  // Buttons at the end of a group.
+  const TOOLS = {
+    Camera: [button('AIM AT TRUCK', aim), button('RESET CAMERA', goHome)],
+    Scene: [roll],
+  }
+  for (const group of GROUPS) {
+    const node = makeGroup(group, (key, label, range) => {
+      if (key === 'subject') range[0] = trucks.map((t) => t.name)
+      const made = makeRow(state, key, label, range, () => changed(key))
+      rows.set(key, made)
+      return made.row
+    })
+    const buttons = TOOLS[group[0]]
+    if (buttons) {
+      const tools = document.createElement('div')
+      tools.className = 'photo-tools'
+      tools.append(...buttons)
+      node.append(tools)
+    }
+    body.append(node)
+  }
 
   const help = document.createElement('p')
   help.className = 'photo-help'
@@ -177,6 +180,14 @@ export function createPhotoMode({ camera, canvas, trucks, fit, showPanel, onActi
   actions.className = 'tuner-actions'
   actions.append(button('SAVE PHOTO', () => shoot(save)), button('COPY', copy), button('FULL', toggleFullscreen))
   page.append(status, actions)
+  // Dev only: the dev server writes the file (scripts/vite-loading-screen.js). Never in a build.
+  if (import.meta.env.DEV) {
+    const devTools = document.createElement('div')
+    devTools.className = 'tuner-actions'
+    devTools.style.paddingTop = 0
+    devTools.append(button('USE AS LOADING SCREEN', () => shoot(useAsLoadingScreen, 'PNG', LOADING.size)))
+    page.append(devTools)
+  }
   // A focused slider would also take the flying keys.
   page.addEventListener('change', (event) => event.target.blur())
 
@@ -253,8 +264,8 @@ export function createPhotoMode({ camera, canvas, trucks, fit, showPanel, onActi
 
   // Extra resolution only while a picture is being taken. The sliver keeps the floor() in the
   // renderer from dropping a pixel.
-  function captureRatio(w, h) {
-    const short = SIZES[state.size]
+  function captureRatio(w, h, size = state.size) {
+    const short = SIZES[size]
     return short ? (short + 0.01) / Math.min(w, h) : null
   }
 
@@ -269,9 +280,9 @@ export function createPhotoMode({ camera, canvas, trucks, fit, showPanel, onActi
     status.textContent = `${pw} × ${ph} ${state.format}`
   }
 
-  function shoot(deliver, format = state.format) {
+  function shoot(deliver, format = state.format, size = state.size) {
     if (!on || capture) return
-    capture = { deliver, format, frames: CAPTURE_FRAMES, started: false }
+    capture = { deliver, format, size, frames: CAPTURE_FRAMES, started: false }
   }
 
   function save(blob, format) {
@@ -285,6 +296,31 @@ export function createPhotoMode({ camera, canvas, trucks, fit, showPanel, onActi
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 10000)
     describe(`Saved ${link.download}`)
+  }
+
+  // Dev only. Fills 16:9 from the middle of the shot, whatever its shape.
+  async function useAsLoadingScreen(blob) {
+    try {
+      const shot = await createImageBitmap(blob)
+      const { width, height, quality } = LOADING
+      const scale = Math.max(width / shot.width, height / shot.height)
+      const w = shot.width * scale
+      const h = shot.height * scale
+      const picture = document.createElement('canvas')
+      picture.width = width
+      picture.height = height
+      const ctx = picture.getContext('2d', { alpha: false })
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(shot, (width - w) / 2, (height - h) / 2, w, h)
+      shot.close()
+      const jpg = await new Promise((resolve) => picture.toBlob(resolve, 'image/jpeg', quality))
+      const answer = await fetch('/__dev/loading-screen', { method: 'POST', body: jpg })
+      if (!answer.ok) throw new Error(await answer.text() || 'restart the dev server')
+      const cropped = w - width > 2 || h - height > 2
+      describe(`Now the loading screen${cropped ? ', cropped to 16:9' : ''}. Reload to see it`)
+    } catch (error) {
+      describe(`Loading screen not saved: ${error.message}`)
+    }
   }
 
   function copy() {
@@ -477,7 +513,7 @@ export function createPhotoMode({ camera, canvas, trucks, fit, showPanel, onActi
     get show() { return state },
     // Set only while a picture is being rendered.
     pixelRatio(w, h) {
-      return capture?.started ? captureRatio(w, h) : null
+      return capture?.started ? captureRatio(w, h, capture.size) : null
     },
     // True when this frame should move the world on by one physics step.
     takeStep(keys) {

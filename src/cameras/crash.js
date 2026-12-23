@@ -246,9 +246,10 @@ export function createCrashCam({ race, car, rivals, truckBodies, crowd, heli, ca
   // Freecam / placer keep control; everything else yields to the crash shot —
   // including the start cine and replay cuts, which used to leave you on the
   // chase cam at 20% speed with no letterbox (reads as a stalled truck).
-  function update(dt, hudFree) {
+  // cinema: another shot is on (cameras/sink.js) that puts the HUD away too.
+  function update(dt, hudFree, cinema = false) {
     const crashView = crash.on && !game.placeMode && !hudFree
-    document.body.classList.toggle('crash-cam', crashView && !game.paused)
+    document.body.classList.toggle('crash-cam', (crashView || cinema) && !game.paused)
     if (crashView) {
       try {
         // Keep the craft/driver hidden while the lens is still near the camera that hid them.

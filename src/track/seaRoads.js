@@ -121,6 +121,21 @@ const bayRoad = line
     return { x: p.x, z: p.z, y, on: smoothstep(u / 0.03) * smoothstep((1 - u) / 0.12) }
   })
 
+// The long right-hander round the bay leans into the bend: low along the park, high toward the sea.
+// Meters of height per meter across, eased in and out along the road, in shares of the loop.
+const BAY_LEAN = { slope: 0.1, from: 0.2, to: 0.68, ease: 0.15 }
+// Meters from the centerline where the lean starts to let go, and where it is gone: before the park
+// fence on the inside, before the waterline on the outside, so both stay where they are.
+const LEAN_IN = { hold: 5.2, gone: 8 }
+const LEAN_OUT = { hold: 6, gone: 12 }
+
+function bayLean(u, lateral) {
+  const along = band(u, BAY_LEAN.from, BAY_LEAN.to, BAY_LEAN.ease)
+  if (along <= 0) return 0
+  const { hold, gone } = lateral < 0 ? LEAN_IN : LEAN_OUT
+  return lateral * BAY_LEAN.slope * along * (1 - smoothstep((Math.abs(lateral) - hold) / (gone - hold)))
+}
+
 // Road height, how strongly the ground follows it, and how far the beach is opened up (0 to 1).
 export function bayGrade(x, z, q) {
   if (q.s < bayHead.s || q.s > bayTop.s || x < BAY_BOX.x0 || x > BAY_BOX.x1 || z < BAY_BOX.z0 || z > BAY_BOX.z1) return null
@@ -131,7 +146,7 @@ export function bayGrade(x, z, q) {
     q.lateral > 0 ? band(u, 0.16, 0.74, 0.12) * (1 - smoothstep((q.dist - BAY_BEACH.full) / BAY_BEACH.fade)) : 0
   if (near <= 0 && open <= 0) return null
   const leg = legHeight(bayRoad, x, z)
-  return { y: leg.y, w: near * leg.on, open: open * leg.on }
+  return { y: leg.y + bayLean(u, q.lateral), w: near * leg.on, open: open * leg.on }
 }
 
 // On the loop, in the park or on its beach: dressed by hand in flora.js, so the scatter skips it.

@@ -40,7 +40,7 @@ import { createCruiseShip } from '../cruiseShip.js'
 import { showLoading } from './loading.js'
 import { clamp } from '../track/math.js'
 import { game, REPLAY_CAMS } from './state.js'
-import { cineClock, poleSubject } from '../cameras/intro.js'
+import { introHeli } from '../cameras/introFlight.js'
 import { settings } from '../settings.js'
 
 export async function buildProps({ world, scene, camera, sky, juice, refreshLook }) {
@@ -105,28 +105,19 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   }
 
   const grassTrucks = []
-  // The helicopter also needs to know what the opening shots are looking at.
+  let introTime = null
   // Camera position and right vector, for the heli's distance, pan and Doppler.
   const heliListen = { x: 0, y: 0, z: 0, rx: 1, rz: 0 }
   function updateAir(dt, ambientDt, { car, race, rivals, racers, shots }) {
     const { model, velocity, forward } = car
-    const { counting, introBlend, cineShot } = shots
-    let pack = null
-    const pole = introBlend ? poleSubject(rivals.list) : null
-    if (pole) pack = pole
-    else if (counting && cineShot >= 2) {
-      let px = model.position.x
-      let py = model.position.y
-      let pz = model.position.z
-      let n = 1
-      for (const r of rivals.list) {
-        px += r.model.position.x
-        py += r.model.position.y
-        pz += r.model.position.z
-        n++
-      }
-      pack = { x: px / n, y: py / n, z: pz / n }
-    }
+    const { counting, introBlend } = shots
+    // Seconds into his flight up to the grid and over it, or null. In the countdown the race clock moves in physics
+    // steps, so he keeps his own and leans it toward that one.
+    if (introBlend) introTime = introBlend.u * MAP_INTRO
+    else if (counting) {
+      const at = MAP_INTRO + clamp(5 - race.countdown, 0, 5)
+      introTime = introTime === null || Math.abs(introTime - at) > 1 ? at : introTime + ambientDt + (at - introTime - ambientDt) * Math.min(1, ambientDt * 3)
+    } else introTime = null
     balloons.update(ambientDt)
     plane.update(ambientDt)
     const driver = { s: car.view.s ?? 0, speed: Math.hypot(velocity.x, velocity.z) }
@@ -170,10 +161,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
       carY: model.position.y,
       carZ: model.position.z,
       listen: heliListen,
-      cineShot: introBlend ? 5 : cineShot,
-      cineU: introBlend ? clamp(1 - race.intro / MAP_INTRO, 0, 1) : cineShot ? clamp(cineShot - race.countdown, 0, 1) : 0,
-      cineTime: cineClock(race),
-      pack,
+      approach: introTime === null ? null : introHeli(introTime),
       yaw: Math.atan2(forward.x, forward.z),
     })
   }

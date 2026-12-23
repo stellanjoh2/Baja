@@ -1,10 +1,10 @@
 // Keyboard, gamepad and pointer lock. Listens from the moment it loads, before the game is built.
 import { clamp } from '../track/math.js'
-import { game, PLAY_CAMS, REPLAY_CAMS, setPaused } from './state.js'
+import { game, PLAY_CAMS, PLAY_LABELS, REPLAY_CAMS, replayLabel, setPaused } from './state.js'
 
 export const keys = new Set()
 
-// C, the gamepad's View button and the touch camera button: the next driving camera, or in auto-race
+// C, the gamepad's Y (Triangle) and the touch camera button: the next driving camera, or in auto-race
 // Broadcast (cuts between them all), then each of its cameras held. The choice stays until the player changes it.
 export function cycleCamera() {
   // Nothing to see change there, and the next race would start on a camera nobody chose.
@@ -18,6 +18,8 @@ export function cycleCamera() {
     game.playCam = (game.playCam + 1) % PLAY_CAMS.length
     if (PLAY_CAMS[game.playCam] === 'high' || PLAY_CAMS[game.playCam] === 'close') game.cameraSnap = true
   }
+  // Held or cutting between them all: the legend says which, without the shot Broadcast happens to be on.
+  game.hud?.showCamera(!game.autoRace ? PLAY_LABELS[PLAY_CAMS[game.playCam]] : game.replayPicked ? replayLabel() : 'BROADCAST')
 }
 let tunerToggledAt = -Infinity
 let unlockPausedAt = -Infinity
@@ -134,9 +136,9 @@ document.addEventListener('pointerlockchange', () => {
 window.addEventListener('keyup', (event) => keys.delete(event.code))
 
 // ---------- Gamepad outside the driving ----------
-// Start pauses and resumes, View changes camera, A skips the intro flight. On a menu, card or the settings, the d-pad or left stick moves
+// Start pauses and resumes, Y (Triangle) changes camera, A skips the intro flight. On a menu, card or the settings, the d-pad or left stick moves
 // between buttons, A presses, B goes back, and the bumpers change settings tabs. Driving itself is in readInput.
-const PAD = { a: 0, b: 1, lb: 4, rb: 5, view: 8, start: 9, up: 12, down: 13, left: 14, right: 15 }
+const PAD = { a: 0, b: 1, lb: 4, rb: 5, y: 3, view: 8, start: 9, up: 12, down: 13, left: 14, right: 15 }
 const held = new Set()
 let repeatAt = 0
 // The gamepad, and whether it was touched after the keyboard. Vibration goes only to one being played on.
@@ -233,7 +235,7 @@ function pollPad(now) {
   const lb = tapped(PAD.lb)
   const rb = tapped(PAD.rb)
   const start = tapped(PAD.start)
-  const view = tapped(PAD.view)
+  const y = tapped(PAD.y)
   if (game.photo?.on || game.placeMode) return
 
   const layer = topLayer()
@@ -244,7 +246,7 @@ function pollPad(now) {
     return
   }
   if (!layer) {
-    if (view) cycleCamera()
+    if (y) cycleCamera()
     // As W does. The press that starts the race is spent on the menu, so it takes a new one.
     if (a) actions.skipRaceIntro?.()
     return
@@ -305,7 +307,7 @@ export function readInput() {
     brake = Math.max(brake, trigger(6, 4))
     if (Math.abs(pad.axes[1]) > dead) pitch = pad.axes[1]
     if (pad.buttons[2]?.pressed) handbrake = true
-    if (pad.buttons[3]?.pressed) reset = true
+    if (pad.buttons[PAD.view]?.pressed) reset = true
     if (pad.buttons[0]?.pressed || pad.buttons[5]?.pressed) nitro = true
   }
 

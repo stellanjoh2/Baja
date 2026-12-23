@@ -25,6 +25,8 @@ let cardOpen = false
 
 // C while driving. The first two are the chase rig; the last two replace it.
 export const PLAY_CAMS = ['high', 'close', 'fps', 'top']
+// The same names as Starting camera in the settings.
+export const PLAY_LABELS = { high: 'CHASE', close: 'CLOSE', fps: 'DRIVER', top: 'TOP' }
 // The crowd angle (REPLAY_CAMS 'crowd') sat too close to the road; it is left out of the cut.
 export const REPLAY_CAMS = ['game', 'heli', 'drone', 'fps']
 const REPLAY_LABELS = { game: 'CHASE', heli: 'HELICOPTER', drone: 'DRONE', crowd: 'CROWD', fps: 'DRIVER' }

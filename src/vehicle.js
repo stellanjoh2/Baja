@@ -327,6 +327,8 @@ export const PROP_GROUPS = (GROUP_PROP << 16) | 0xffff
 export const SCENERY_GROUPS = (0x20 << 16) | GROUP_WORLD
 export const HULL_GROUPS = (GROUP_HULL << 16) | GROUP_WORLD | GROUP_PROP
 const SHELL_GROUPS = (GROUP_SHELL << 16) | GROUP_SHELL
+// Going under (game/sinking.js) the shell meets the ground as well, or the nose sinks into the seabed.
+const SUNK_GROUPS = (GROUP_SHELL << 16) | GROUP_WORLD
 const RAY_GROUPS = (GROUP_WORLD << 16) | GROUP_WORLD
 
 // Half extents and centers in truck space, measured from baja_truck.glb.
@@ -365,6 +367,11 @@ export function createTruckBody(world) {
   }
   configureChassis(body)
   return body
+}
+
+// on: the visible truck lands on the ground, not only the small hull. Never while it drives.
+export function setShellSolid(body, on) {
+  for (let k = 1; k <= SHELL.length; k++) body.collider(k).setCollisionGroups(on ? SUNK_GROUPS : SHELL_GROUPS)
 }
 
 // Calls touching(i, j, manifold) for each pair of bodies (i < j) whose shells are in contact after the last step.

@@ -81,7 +81,8 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       contact.x = tmpA.x
       contact.y = tmpA.y - spec.radius
       contact.z = tmpA.z
-      contact.grounded = vehicle.wheelIsInContact(i)
+      // No dust or tire noise off the seabed.
+      contact.grounded = !car.wet && vehicle.wheelIsInContact(i)
       contact.slip = vehicle.wheelSlip(i)
       contact.paved = onPavement(contact.x, contact.y, contact.z)
       groundColorAt(contact.x, contact.z, contact.color)
@@ -111,7 +112,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     juice.update(game.paused ? dt : simDt, sample)
     updateRumble(dt, padInUse(), !game.paused && !game.autoRace && race.phase === 'racing', sample)
     car.landingImpact = 0
-    game.hud.setNitro(nitro.amount, nitro.active)
+    game.hud.setNitro(nitro.amount, nitro.active, car.slideCharge)
     game.hud.setSpeed(car.kmh)
   }
 

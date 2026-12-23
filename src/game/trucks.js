@@ -83,11 +83,15 @@ export async function createTrucks({ world, scene, sky, tuner }) {
     kmh: 0,
     lateral: 0,
     nitroVisual: 0,
+    // How close the powerslide is to paying, 0 to 1 (powerslide.js), for the meter.
+    slideCharge: 0,
     // The pedals and steering of the last physics step.
     input: null,
     steerAngle: 0,
     grounded: 0,
     airTime: 0,
+    // In water that will put it back on the road (sinking.js).
+    wet: false,
     hasLanded: false,
     landingImpact: 0,
     // Where the truck last had the road under it; crashes put it back here.

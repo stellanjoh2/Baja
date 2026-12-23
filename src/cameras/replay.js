@@ -134,14 +134,19 @@ export function createReplay({ race, car, crowd, heli, drone, camera }) {
   }
 
   function fromAir(dt, replayMode) {
-    const craft = replayMode === 'heli' ? heli.root : drone.root
-    const lead = clamp(Math.hypot(velocity.x, velocity.z) * 0.28, 2.5, 14)
-    look.set(
-      model.position.x + forward.x * lead,
-      model.position.y + 1.15,
-      model.position.z + forward.z * lead,
-    )
-    camera.position.copy(craft.position)
+    if (replayMode === 'heli') {
+      // Through the camera under his nose: its glass, and the point it is aimed at.
+      look.copy(heli.gimbal.aim)
+      camera.position.copy(heli.gimbal.lens)
+    } else {
+      const lead = clamp(Math.hypot(velocity.x, velocity.z) * 0.28, 2.5, 14)
+      look.set(
+        model.position.x + forward.x * lead,
+        model.position.y + 1.15,
+        model.position.z + forward.z * lead,
+      )
+      camera.position.copy(drone.root.position)
+    }
     camera.up.set(0, 1, 0)
     camera.lookAt(look)
     if (!game.paused) craftCamT += dt

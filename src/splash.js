@@ -160,13 +160,13 @@ export function createSplash(scene, { rings: RING_POOL = 12, columns: COLUMN_POO
   }
 
   // move, for something that lands at speed: the way the water is thrown (x, z in m/s), and how tall and
-  // wide the sheet is against a body's.
+  // wide the sheet is against a body's. sheet: false leaves it out.
   function burst(x, z, speed, level = WATER_LEVEL, move = null) {
     const k = Math.min(1.4, Math.max(0.5, speed / 9))
     // Tight ripple, then the wide wake. Width is the plane, and the rim sits on its edge.
     spawnRing(x, z, 0.55, 1.5 + 1.15 * k, 0.7, 0.85, level + 0.05)
     spawnRing(x, z, 0.8, 3.4 + 3.2 * k, 1.15, 1, level + 0.08)
-    spawnColumn(x, z, k, level, move)
+    if (move?.sheet !== false) spawnColumn(x, z, k, level, move)
     for (let i = 0; i < 5; i++) {
       const a = Math.random() * Math.PI * 2
       const c = Math.cos(a)

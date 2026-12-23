@@ -201,45 +201,48 @@
         z-index: 20;
         display: flex;
         flex-direction: column;
-        width: min(380px, calc(100vw - 24px));
+        width: min(440px, calc(100vw - 24px));
         background: rgba(16, 14, 12, 0.92);
         box-shadow: inset 0 0 0 1px rgba(242, 186, 22, 0.35);
-        font-size: 12px;
+        font-size: 13px;
         user-select: none;
       }
       .tuner[hidden] { display: none; }
       .tuner-head {
         display: flex;
         justify-content: space-between;
-        padding: 12px 14px 8px;
+        padding: 14px 16px 10px;
         font-weight: 800;
-        letter-spacing: 0.16em;
-        color: var(--yellow);
+        letter-spacing: 0.12em;
+        color: #f6f1e6;
       }
-      .tuner-key { color: rgba(246, 241, 230, 0.5); letter-spacing: 0.08em; }
+      .tuner-key { color: rgba(246, 241, 230, 0.6); font-weight: 600; letter-spacing: 0.02em; }
       .tuner.is-stowed { display: none; }
-      .tuner-tabs { display: flex; gap: 14px; }
+      /* Equal thirds, the whole block clickable. */
+      .tuner-tabs { display: flex; gap: 6px; padding: 0 16px 12px; border-bottom: 1px solid rgba(246, 241, 230, 0.14); }
       .tuner-tabs button {
         appearance: none;
-        padding: 0 0 4px;
+        flex: 1;
+        height: 42px;
+        padding: 0 8px;
         border: 0;
-        border-bottom: 2px solid transparent;
-        background: none;
-        color: rgba(246, 241, 230, 0.5);
+        border-radius: 4px;
+        background: rgba(246, 241, 230, 0.1);
+        color: #f6f1e6;
         cursor: pointer;
-        font: inherit;
-        letter-spacing: inherit;
+        font: 800 13px/1 ui-sans-serif, system-ui;
+        letter-spacing: 0.06em;
       }
-      .tuner-tabs button:hover { color: #f6f1e6; }
-      .tuner-tabs button.is-on { border-color: var(--yellow); color: var(--yellow); }
-      .tuner-tabs button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 3px; }
+      .tuner-tabs button:hover { background: rgba(246, 241, 230, 0.2); }
+      .tuner-tabs button.is-on { background: var(--yellow); color: #100e0c; }
+      .tuner-tabs button:focus-visible { outline: 2px solid #f6f1e6; outline-offset: 2px; }
       .tuner-page { display: flex; flex: 1; flex-direction: column; min-height: 0; }
       .tuner-page[hidden], .tuner-row[hidden] { display: none; }
       .tuner input[type="checkbox"] { justify-self: start; margin: 0; accent-color: var(--yellow); }
       .photo-tools { display: flex; gap: 8px; margin: 8px 0; }
       .photo-tools .btn { flex: 1; padding: 10px 6px; font-size: 11px; touch-action: none; }
       .photo-help { margin: 14px 0; line-height: 1.6; white-space: pre-line; color: rgba(246, 241, 230, 0.6); }
-      .photo-status { padding: 10px 14px 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; color: rgba(246, 241, 230, 0.85); }
+      .photo-status { padding: 10px 16px 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; color: rgba(246, 241, 230, 0.85); }
       /* Composition guides over the picture. Page elements, so they never end up in the photo. */
       .photo-frame { position: fixed; z-index: 3; pointer-events: none; }
       .photo-frame[hidden] { display: none; }
@@ -248,28 +251,40 @@
       .photo-frame[data-guides="Thirds"]::after { content: ''; inset: 33.333% 0; border-width: 1px 0; }
       .photo-frame[data-guides="Center"]::before { content: ''; inset: 0 50% 0 0; border-width: 0 1px 0 0; }
       .photo-frame[data-guides="Center"]::after { content: ''; inset: 0 0 50% 0; border-width: 0 0 1px; }
-      .tuner-body { flex: 1; overflow-y: auto; padding: 0 14px; }
+      .tuner-body { flex: 1; overflow-y: auto; padding: 0 16px 12px; }
+      .tuner-group + .tuner-group { border-top: 1px solid rgba(246, 241, 230, 0.14); }
+      .tuner-group[open] { padding-bottom: 14px; }
+      /* The headline stays in view while its group scrolls. */
       .tuner summary {
-        margin: 10px 0 4px;
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        margin: 0 -15px 6px;
+        padding: 12px 15px;
+        background: #13110e;
         cursor: pointer;
+        font-size: 17px;
         font-weight: 800;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        color: var(--magenta);
+        line-height: 1.2;
+        color: var(--yellow);
       }
+      .tuner summary:hover { background: #24201b; }
+      .tuner summary:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
+      .tuner-section + .tuner-section { margin-top: 14px; }
+      .tuner-sub { margin-bottom: 4px; font-weight: 700; color: #f6f1e6; }
       .tuner-row {
         display: grid;
-        grid-template-columns: 136px 1fr 44px;
+        grid-template-columns: 156px 1fr 52px;
         align-items: center;
-        gap: 8px;
-        min-height: 24px;
+        gap: 10px;
+        min-height: 28px;
       }
-      .tuner-label { color: rgba(246, 241, 230, 0.85); }
-      .tuner-value { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--yellow); }
+      .tuner-label { color: rgba(246, 241, 230, 0.75); }
+      .tuner-value { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: #f6f1e6; }
       .tuner input[type="range"] { width: 100%; accent-color: var(--yellow); }
       .tuner input[type="color"] { width: 100%; height: 20px; padding: 0; border: 0; background: none; }
       .tuner select { width: 100%; background: #100e0c; color: #f6f1e6; border: 1px solid rgba(246, 241, 230, 0.3); }
-      .tuner-actions { display: flex; gap: 8px; padding: 12px 14px; }
+      .tuner-actions { display: flex; gap: 8px; padding: 12px 16px; }
       .tuner-actions .btn { flex: 1; padding: 12px 8px; font-size: 13px; }
       .tuner-actions .btn:not(:first-child) { flex: 0 0 auto; color: #f6f1e6; }
 

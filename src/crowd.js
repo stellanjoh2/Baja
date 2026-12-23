@@ -9,7 +9,7 @@ import { nearParkedCar } from './parkedCars.js'
 import { nearTvVan } from './tvVan.js'
 import { onTerrace } from './neighbourhood.js'
 import { nearFence } from './fences.js'
-import { JUMP_S, nearBridge, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
+import { JUMP_S, nearBridge, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, plotHeight, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
 import { paddockCrew } from './paddock.js'
 import { nearPowerLine } from './powerline.js'
 import { outputFor } from './slowmoAudio.js'
@@ -400,11 +400,11 @@ function shyStep(x, y, z, seat, rand, edge, danger) {
     const farX = x + outX * retreat
     const farZ = z + outZ * retreat
     if (nearStartArch(farX, farZ)) return null
-    const farY = terrainHeight(farX, farZ) - 0.04
-    if (farY > y - 0.85 && farY < y + 1.3) {
+    const farPlot = plotHeight(farX, farZ) - 0.04
+    if (farPlot > y - 0.85 && farPlot < y + 1.3) {
       // The lip flinches first; the back of the fringe follows a beat later.
       const delay = (1 - closeness) * 0.1 + rand() * 0.1
-      return { outX, outZ, retreat, farY, delay }
+      return { outX, outZ, retreat, farY: terrainHeight(farX, farZ) - 0.04, delay }
     }
     retreat = Math.max(RETREAT_LINE, retreat - 0.35)
   }
@@ -475,7 +475,7 @@ function placeSpot(spot, rand, taken) {
     const onRamp = fromJump > JUMP_CLEAR[0] && fromJump < JUMP_CLEAR[1]
     const bold = close < closeGoal && tries < fringeTries && !onRamp
     if (nearBridge(p.s)) continue
-    const roadY = terrainHeight(p.x, p.z)
+    const roadY = plotHeight(p.x, p.z)
     // Denser near the road, but the front is a band with a sideways wobble, not a ruled line.
     // The start lip sits behind the barriers. Everywhere else the fringe is up on the dirt.
     const edge = spot.lip ?? EDGE
@@ -519,7 +519,7 @@ function placeSpot(spot, rand, taken) {
         latAbs += 1.2
         continue
       }
-      y = terrainHeight(x, z)
+      y = plotHeight(x, z)
       if (y < WATER_LEVEL + 0.6) {
         latAbs += 1.4
         continue
@@ -542,15 +542,15 @@ function placeSpot(spot, rand, taken) {
         [ring, -ring],
         [-ring, -ring],
       ]) {
-        around += terrainHeight(x + dx, z + dz)
+        around += plotHeight(x + dx, z + dz)
       }
       if (around / 8 > y + 0.5) {
         latAbs += 1.4
         continue
       }
       const slope = Math.max(
-        Math.abs(terrainHeight(x + 0.6, z) - terrainHeight(x - 0.6, z)),
-        Math.abs(terrainHeight(x, z + 0.6) - terrainHeight(x, z - 0.6)),
+        Math.abs(plotHeight(x + 0.6, z) - plotHeight(x - 0.6, z)),
+        Math.abs(plotHeight(x, z + 0.6) - plotHeight(x, z - 0.6)),
       )
       if (slope > 0.8) {
         latAbs += 1.2
@@ -560,8 +560,8 @@ function placeSpot(spot, rand, taken) {
       break
     }
     if (!seated || tooClose(taken, x, z) || nearBridge(seat.s)) continue
-    const homeY = y - 0.04
-    const step = bold && !sheltered ? shyStep(x, homeY, z, seat, rand, edge, danger) : null
+    const homeY = terrainHeight(x, z) - 0.04
+    const step = bold && !sheltered ? shyStep(x, y - 0.04, z, seat, rand, edge, danger) : null
     // A lip try that climbed into the safe rows is not the fringe. Leave the slot open.
     if (bold && !sheltered && !step) continue
     claimStand(taken, x, z)

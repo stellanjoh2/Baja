@@ -27,6 +27,7 @@ import {
   roadDistance,
   SCATTER_LENGTH,
   scatterS,
+  plotHeight,
   terrainHeight,
   TRACK_LENGTH,
   WATER_LEVEL,
@@ -158,7 +159,7 @@ function placeOverhangPalms(rand, crowdSpots, standing) {
     clear(x, z, placed, OVERHANG.spacing) &&
     crowdSpots.every((c) => Math.hypot(c.x - x, c.z - z) >= OVERHANG.people) &&
     !nearBillboard(x, z) && !nearPowerLine(x, z, 2) && !nearFence(x, z) &&
-    terrainHeight(x, z) > WATER_LEVEL + 0.8
+    plotHeight(x, z) > WATER_LEVEL + 0.8
   const loose = () => placed.length >= 2
   for (let s = s0 + rand() * 3; s < s1; ) {
     const p = pointAtS(s)
@@ -472,11 +473,11 @@ function fits(x, z, nearCrowd) {
   if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) return false
   if (Math.hypot(x, z) < 8 || nearStartArch(x, z) || nearCrowd(x, z) || nearLighthouse(x, z) || nearBillboard(x, z) || nearVillas(x, z) || nearVillaLane(x, z, 2) || nearPowerLine(x, z) || nearFence(x, z) || nearFoodTruck(x, z) || nearParkedCar(x, z) || nearTvVan(x, z)) return false
   if (onBay(x, z) || pastReach(x, z) < NEAR) return false
-  const y = terrainHeight(x, z)
+  const y = plotHeight(x, z)
   if (y < WATER_LEVEL + 0.8) return false
   const slope = Math.max(
-    Math.abs(terrainHeight(x + 1, z) - terrainHeight(x - 1, z)),
-    Math.abs(terrainHeight(x, z + 1) - terrainHeight(x, z - 1)),
+    Math.abs(plotHeight(x + 1, z) - plotHeight(x - 1, z)),
+    Math.abs(plotHeight(x, z + 1) - plotHeight(x, z - 1)),
   )
   return slope <= 1.4
 }
@@ -822,7 +823,7 @@ function placeBaySprigs(rand, kinds, taken) {
       const x = rock.x + Math.cos(ang) * dist
       const z = rock.z + Math.sin(ang) * dist
       const r = kind.radius * scale
-      if (pastReach(x, z) < TRUCK_REACH + r || nearVillas(x, z, r) || terrainHeight(x, z) < WATER_LEVEL + 0.6) continue
+      if (pastReach(x, z) < TRUCK_REACH + r || nearVillas(x, z, r) || plotHeight(x, z) < WATER_LEVEL + 0.6) continue
       if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < 1.4) || overlaps(x, z, r * 0.4, taken)) continue
       placed.push({ x, z, scale, kind, r })
       here++
@@ -838,11 +839,11 @@ function rockletFits(x, z, nearCrowd, bridge) {
   if (nearPaddock(x, z, 1.5) || inPark(x, z)) return false
   const road = nearestOnTrack(x, z)
   if (nearBridge(road.s, 2) && road.dist < 14) return false
-  const y = terrainHeight(x, z)
+  const y = plotHeight(x, z)
   if (y < WATER_LEVEL + 0.4) return false
   const slope = Math.max(
-    Math.abs(terrainHeight(x + 1, z) - terrainHeight(x - 1, z)),
-    Math.abs(terrainHeight(x, z + 1) - terrainHeight(x, z - 1)),
+    Math.abs(plotHeight(x + 1, z) - plotHeight(x - 1, z)),
+    Math.abs(plotHeight(x, z + 1) - plotHeight(x, z - 1)),
   )
   return slope <= 1.4
 }
@@ -1138,11 +1139,11 @@ function plantFits(x, z, radius) {
   const dz = road.z - z
   const len = Math.hypot(dx, dz) || 1
   if (pastReach(x + (dx / len) * radius, z + (dz / len) * radius) < TRUCK_REACH + STAND_GAP) return false
-  const y = terrainHeight(x, z)
+  const y = plotHeight(x, z)
   if (y < WATER_LEVEL + 0.8) return false
   const slope = Math.max(
-    Math.abs(terrainHeight(x + 1, z) - terrainHeight(x - 1, z)),
-    Math.abs(terrainHeight(x, z + 1) - terrainHeight(x, z - 1)),
+    Math.abs(plotHeight(x + 1, z) - plotHeight(x - 1, z)),
+    Math.abs(plotHeight(x, z + 1) - plotHeight(x, z - 1)),
   )
   return slope <= 1.4
 }
@@ -1171,11 +1172,11 @@ function oasisFits(x, z, grove) {
   if (x < GROUND.x0 || x > GROUND.x1 || z < GROUND.z0 || z > GROUND.z1) return false
   if (nearStartArch(x, z) || nearLighthouse(x, z) || nearBillboard(x, z) || nearVillas(x, z) || nearYacht(x, z) || nearPowerLine(x, z) || nearFence(x, z)) return false
   if (pastReach(x, z) < TRUCK_REACH + 0.35) return false
-  if (terrainHeight(x, z) < WATER_LEVEL + 0.35) return false
+  if (plotHeight(x, z) < WATER_LEVEL + 0.35) return false
   if (grove.some((p) => Math.hypot(p.x - x, p.z - z) < 3.6)) return true
   const slope = Math.max(
-    Math.abs(terrainHeight(x + 1, z) - terrainHeight(x - 1, z)),
-    Math.abs(terrainHeight(x, z + 1) - terrainHeight(x, z - 1)),
+    Math.abs(plotHeight(x + 1, z) - plotHeight(x - 1, z)),
+    Math.abs(plotHeight(x, z + 1) - plotHeight(x, z - 1)),
   )
   return slope <= 2.8
 }
@@ -1292,8 +1293,8 @@ function forestKinds(kinds) {
 function forestFits(x, z, radius, bridge) {
   if (Math.hypot(x - bridge.x, z - bridge.z) < BRIDGE_STAND + radius) return false
   const slope = Math.max(
-    Math.abs(terrainHeight(x + 1.2, z) - terrainHeight(x - 1.2, z)),
-    Math.abs(terrainHeight(x, z + 1.2) - terrainHeight(x, z - 1.2)),
+    Math.abs(plotHeight(x + 1.2, z) - plotHeight(x - 1.2, z)),
+    Math.abs(plotHeight(x, z + 1.2) - plotHeight(x, z - 1.2)),
   )
   if (slope > 0.9) return false
   if (nearFoodTruck(x, z, radius + 1.2) || nearParkedCar(x, z, radius + 1.2) || nearTvVan(x, z, radius + 1.2) || nearPaddock(x, z, radius + 2) || nearVillaLane(x, z, radius)) return false
@@ -1405,7 +1406,7 @@ function towardWater(x, z) {
     const cz = Math.sin(a)
     for (let d = 2; d <= LEAN_WATER; d += 2) {
       if (pastReach(x + cx * d, z + cz * d) < 0) break
-      if (terrainHeight(x + cx * d, z + cz * d) > WATER_LEVEL - 0.1) continue
+      if (plotHeight(x + cx * d, z + cz * d) > WATER_LEVEL - 0.1) continue
       wx += cx / d
       wz += cz / d
       break
@@ -1631,9 +1632,9 @@ const COAST_SCRUB = { step: 7, gap: 12, perClump: [5, 9], spread: 3.4, scale: [1
 function coastScrubFits(x, z, radius) {
   const road = nearestOnTrack(x, z)
   if (!inCoast(road.t) || road.dist < COAST_SCRUB.out + radius * 0.5) return false
-  const y = terrainHeight(x, z)
+  const y = plotHeight(x, z)
   if (y < WATER_LEVEL + 1.2) return false
-  if (pastReach(x, z) < TRUCK_REACH + radius && y < terrainHeight(road.x, road.z) + COAST_SCRUB.rise) return false
+  if (pastReach(x, z) < TRUCK_REACH + radius && y < plotHeight(road.x, road.z) + COAST_SCRUB.rise) return false
   if (nearBillboard(x, z, radius) || nearPowerLine(x, z, radius) || nearFence(x, z, radius)) return false
   return grassGround(x, z)
 }
@@ -1691,7 +1692,7 @@ function lighthousePlantFits(x, z, radius) {
   if (dx * ux + dz * uz > 0 && Math.abs(dx * uz - dz * ux) < LIGHTHOUSE_PATH + radius) return false
   if (nearBillboard(x, z, radius) || nearPowerLine(x, z, radius) || nearFence(x, z, radius)) return false
   if (pastReach(x, z) < TRUCK_REACH + radius + STAND_GAP) return false
-  return terrainHeight(x, z) > WATER_LEVEL + 0.8 && grassGround(x, z)
+  return plotHeight(x, z) > WATER_LEVEL + 0.8 && grassGround(x, z)
 }
 
 function placeLighthousePalms(rand, taken) {
@@ -1767,10 +1768,10 @@ function tankuRockFits(x, z, radius, nearCrowd) {
   if (Math.hypot(x - bridge.x, z - bridge.z) < BRIDGE_CLEAR + radius) return false
   if (roadDistance(x, z) < ROCKLET_BAND[0] + radius) return false
   if (pastReach(x, z) < TRUCK_REACH + radius + STAND_GAP) return false
-  if (terrainHeight(x, z) < WATER_LEVEL + 0.8) return false
+  if (plotHeight(x, z) < WATER_LEVEL + 0.8) return false
   const drop = Math.max(
-    Math.abs(terrainHeight(x + radius, z) - terrainHeight(x - radius, z)),
-    Math.abs(terrainHeight(x, z + radius) - terrainHeight(x, z - radius)),
+    Math.abs(plotHeight(x + radius, z) - plotHeight(x - radius, z)),
+    Math.abs(plotHeight(x, z + radius) - plotHeight(x, z - radius)),
   )
   return drop <= 0.45 * radius + 0.2
 }

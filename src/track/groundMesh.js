@@ -9,11 +9,18 @@ import { BAY_BANK, BAY_SHOULDER, COAST_BANK, COAST_SHOULDER } from './seaRoads.j
 import { fromFinish, paddockInside, PAVE_HALF, paveInside } from './paddockGround.js'
 import { gorgeFloor, riverFloor } from './rivers.js'
 import { LAKE_AT, lakeShore } from './lake.js'
+import { curveLean } from './lean.js'
 import { heightFrom, reachAt, WATER_LEVEL } from './terrain.js'
 import { turnWear } from './racingLine.js'
 import { groundLayers, groundTint } from './surface.js'
 
-// How many 2 m cells a quad may span. 0 drops the face (open ocean; the seabed quad shows through).
+// The open sea's floor is meshed too, out to the edge of the grid, so a sunk truck has something to land on:
+// quads of 8 m where one can get to, 16 m further out. Past the grid lies the flat seabed quad (water.js),
+// and the last row of corners comes down or up to it.
+const SEABED_NEAR = 100
+export const SEABED_Y = -7.5
+
+// How many 2 m cells a quad may span.
 function groundCellSpan(x, z) {
   const q = closest(x, z)
   const y = heightFrom(x, z, q)
@@ -26,7 +33,7 @@ function groundCellSpan(x, z) {
   const lakeR = Math.hypot(ldx, ldz)
   const lakeShoreR = lakeShore(ldx, ldz)
   const inLake = lakeShoreR >= 8 && lakeR < lakeShoreR + 36
-  if (y < WATER_LEVEL - 0.8 && land < 0.08 && !inRiver && !inLake && q.dist > 36) return 0
+  if (y < WATER_LEVEL - 0.8 && land < 0.08 && !inRiver && !inLake && q.dist > 36) return q.dist < SEABED_NEAR ? 4 : 8
   // The terrace edge and its sand and lawns need the fine grid too.
   if (onTerrace(x, z, 6) || (z > BEACHFRONT.walkZ - 10 && onBeachfront(x, z))) return 1
   // 2 m only on the racing line, berms, canyon floor, and the pit.
@@ -135,15 +142,19 @@ export function groundGrid() {
   const wear = new Float32Array(count)
   const paint = (dst, x, z) => {
     const q = closest(x, z)
-    const y = heightFrom(x, z, q)
+    const rim = x === x0 || x === x1 || z === z0 || z === z1
+    const h = heightFrom(x, z, q)
+    const y = rim && h < WATER_LEVEL - 3 ? SEABED_Y : h
     positions[dst * 3] = x
     positions[dst * 3 + 1] = y
     positions[dst * 3 + 2] = z
-    const col = groundTint(x, z, y)
+    // Banking a curve moves the ground but not its paint: beach, soil and lawn stay where they were.
+    const soil = curveLean(q) ? heightFrom(x, z, q, false) : y
+    const col = groundTint(x, z, soil)
     colors[dst * 3] = col[0]
     colors[dst * 3 + 1] = col[1]
     colors[dst * 3 + 2] = col[2]
-    layers.set(groundLayers(x, z, q, y), dst * 4)
+    layers.set(groundLayers(x, z, q, soil), dst * 4)
     wear[dst] = turnWear(x, z, q, y)
     uvs[dst * 2] = x
     uvs[dst * 2 + 1] = z
@@ -295,4 +306,21 @@ export function addGroundCollider(world, RAPIER, positions, indices) {
     RAPIER.ColliderDesc.trimesh(positions, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setCollisionGroups(WORLD_GROUPS),
     groundBody,
   )
+  // The flat seabed round the grid: a slab along each side, its top on the drawn quad.
+  const { x0, x1, z0, z1 } = GROUND
+  const out = 100
+  const midX = (x0 + x1) / 2
+  const midZ = (z0 + z1) / 2
+  const wide = (x1 - x0) / 2 + out * 2
+  for (const [hx, hz, x, z] of [
+    [wide, out, midX, z0 - out],
+    [wide, out, midX, z1 + out],
+    [out, (z1 - z0) / 2, x0 - out, midZ],
+    [out, (z1 - z0) / 2, x1 + out, midZ],
+  ]) {
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(hx, 2, hz).setTranslation(x, SEABED_Y - 2, z).setCollisionGroups(WORLD_GROUPS),
+      groundBody,
+    )
+  }
 }

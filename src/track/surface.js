@@ -7,7 +7,7 @@ import { bayAlong, coastShore } from './seaRoads.js'
 import { BRIDGE_END, bridgeAlong, bridgeOf } from './bridges.js'
 import { paddockInside, PAVE_HALF } from './paddockGround.js'
 import { laneSand } from './villaGround.js'
-import { terrainHeight, WATER_LEVEL } from './terrain.js'
+import { plotHeight, WATER_LEVEL } from './terrain.js'
 
 // 1 in the park inside the beach loop, where the ground is soil for the lawn instead of sand.
 function parkSoil(q) {
@@ -79,7 +79,7 @@ function buildShoreField() {
   dist.fill(1e6)
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
-      if (terrainHeight(x0 + i * SHORE_STEP, z0 + j * SHORE_STEP) < WATER_LEVEL + 0.2) dist[j * cols + i] = 0
+      if (plotHeight(x0 + i * SHORE_STEP, z0 + j * SHORE_STEP) < WATER_LEVEL + 0.2) dist[j * cols + i] = 0
     }
   }
   const ortho = 1
