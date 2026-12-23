@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
 import { HEIGHT as TOWER_HEIGHT, SPOT as TOWER } from './lighthouse.js'
+import { createPlaneBanner } from './planeBanner.js'
 import { markAfloat } from './seaLight.js'
 import { terrainHeight } from './track.js'
 
@@ -13,6 +14,8 @@ const WINGSPAN = 27
 // Propeller tip to tip, in the propeller node's own units.
 const PROP_SPAN = 0.425
 const PROP_SPIN = 55
+// The rudder reaches this far past the end of the body, where the banner's line is tied.
+const TAIL_INSET = 1.6
 
 // One plain, level circle over the edge of the island, the way the cars race: clockwise seen from
 // above. It passes 30 m inside the lighthouse, and nothing on the ground within 13 m of it stands
@@ -58,9 +61,18 @@ export async function createPlane(scene) {
   disc.renderOrder = 2
   prop.add(disc)
 
+  // Only he leans into the turn. The banner behind him hangs upright.
+  const craft = new THREE.Group()
+  craft.name = 'PlaneCraft'
+  craft.add(visual)
+  // Negative X drops the right wing.
+  craft.rotation.x = -BANK
+  craft.updateMatrix()
+  const tail = new THREE.Vector3((box.max.x - center.x) * scale - TAIL_INSET, 0, 0).applyMatrix4(craft.matrix)
+
   const root = new THREE.Group()
   root.name = 'Plane'
-  root.add(visual)
+  root.add(craft, await createPlaneBanner(tail, RADIUS))
   // He circles over the water, so the sea lights his belly.
   markAfloat(root)
   scene.add(root)
@@ -69,8 +81,8 @@ export async function createPlane(scene) {
   let angle = 0
   function place() {
     root.position.set(CENTER.x + Math.cos(angle) * RADIUS, altitude, CENTER.z + Math.sin(angle) * RADIUS)
-    // Growing angle is clockwise: a right turn. X rolls, and negative X drops the right wing.
-    root.rotation.set(-BANK, -angle + Math.PI / 2, 0, 'YZX')
+    // Growing angle is clockwise: a right turn.
+    root.rotation.y = -angle + Math.PI / 2
   }
   place()
 

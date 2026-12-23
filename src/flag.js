@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
 import { GATES, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
-import { advanceFlagWind, flagClothMaterial } from './flagWind.js'
+import { advanceFlagWind, flagClothMaterial, padBounds } from './flagWind.js'
 import { mergeProp } from './mergeProp.js'
 
 const MODEL_URL = '/models/flag.glb'
@@ -45,13 +45,6 @@ function checkerMap() {
 
 // The wind in flagWind.js moves cloth at most ~0.35 m off its rest shape (0.31 across, 0.13 along).
 const WAVE_PAD = 0.5
-
-function padBounds(geometry, pad) {
-  geometry.computeBoundingSphere()
-  geometry.boundingSphere.radius += pad
-  geometry.computeBoundingBox()
-  geometry.boundingBox.expandByScalar(pad)
-}
 
 function plant(flag, finish, side) {
   const x = finish.x + finish.fx * FWD + finish.fz * side
