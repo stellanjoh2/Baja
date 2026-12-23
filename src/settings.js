@@ -46,7 +46,8 @@ export const SECTIONS = [
     label: 'Sound',
     items: [
       { key: 'sound', label: 'Sound', type: 'toggle', default: true },
-      { key: 'masterVolume', label: 'Master volume', type: 'slider', min: 0, max: 100, step: 5, unit: '%', default: 100, needs: 'sound' },
+      { key: 'masterVolume', label: 'Master volume', type: 'slider', min: 0, max: 100, step: 5, unit: '%', default: 100, needs: 'sound',
+        hint: "Everything except friends' voices" },
       { key: 'music', label: 'Music', type: 'toggle', default: true },
       { key: 'musicVolume', label: 'Music volume', type: 'slider', min: 0, max: 100, step: 5, unit: '%', default: 100, needs: 'music' },
       { key: 'engineVolume', label: 'Engines', type: 'slider', min: 0, max: 100, step: 5, unit: '%', default: 100, needs: 'sound' },

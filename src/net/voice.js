@@ -4,7 +4,7 @@ import { onSettings, settings } from '../settings.js'
 
 // Friend speech arrives quiet next to the race, and an <audio> tag cannot go above the stream.
 // Makeup puts talk in front of the engines at 100% Voice volume. The compressor catches a hot mic.
-const VOICE_MAKEUP = 3.2
+const VOICE_MAKEUP = 6
 
 export function createVoice(onState) {
   let state = 'asking'
@@ -23,9 +23,10 @@ export function createVoice(onState) {
     onState(next)
   }
 
+  // Master volume is left out on purpose: turning the game down keeps friends as loud as before.
   function level() {
     if (!settings.sound) return 0
-    return (settings.masterVolume / 100) * (settings.voiceVolume / 100) * VOICE_MAKEUP
+    return (settings.voiceVolume / 100) * VOICE_MAKEUP
   }
 
   function applyLevel() {
@@ -116,7 +117,7 @@ export function createVoice(onState) {
   }
 
   onSettings((key) => {
-    if (key == null || key === 'sound' || key === 'masterVolume' || key === 'voiceVolume') applyLevel()
+    if (key == null || key === 'sound' || key === 'voiceVolume') applyLevel()
   })
   window.addEventListener('pointerdown', unlock)
   window.addEventListener('keydown', unlock)
