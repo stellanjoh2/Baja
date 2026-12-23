@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from '../loaders.js'
 import { markGlide } from '../softProps.js'
 import { PROP_GROUPS, WORLD_GROUPS } from '../vehicle.js'
-import { placeYaw } from './math.js'
+import { lerp, placeYaw } from './math.js'
 import { pointAtS, pointAtT } from './centerline.js'
 import { closest } from './nearest.js'
 import { ROAD_HALF } from './profile.js'
@@ -20,6 +20,7 @@ import {
 } from './bridges.js'
 import { terrainHeight } from './terrain.js'
 import { addGroundCollider, groundGrid } from './groundMesh.js'
+import { deepShade } from './deeps.js'
 import { terrainMaterial } from './groundMaterial.js'
 import { bridgeDeckMaterial } from './bridgeDeck.js'
 import { buildStartArch, fixedBox } from './startArch.js'
@@ -168,6 +169,20 @@ function levelMouthNormals(geometry) {
   }
 }
 
+// The dug sea floor (deeps.js) is lit as if it were flat, or its slopes show through the water.
+function levelDeepNormals(geometry) {
+  const { position, normal } = geometry.attributes
+  for (let i = 0; i < position.count; i++) {
+    const flat = deepShade(position.getX(i), position.getZ(i), position.getY(i))
+    if (flat === 0) continue
+    const nx = lerp(normal.getX(i), 0, flat)
+    const ny = lerp(normal.getY(i), 1, flat)
+    const nz = lerp(normal.getZ(i), 0, flat)
+    const len = Math.hypot(nx, ny, nz)
+    normal.setXYZ(i, nx / len, ny / len, nz / len)
+  }
+}
+
 export function buildWorld(world, scene, RAPIER) {
   const { positions, colors, layers, uvs, road, wear, indices } = groundGrid()
   const geometry = new THREE.BufferGeometry()
@@ -184,6 +199,8 @@ export function buildWorld(world, scene, RAPIER) {
   const wearSlope = new Float32Array(wear.length * 3)
   for (let i = 0; i < wear.length; i++) wearSlope.set([wear[i], normal.getX(i), normal.getZ(i)], i * 3)
   geometry.setAttribute('wear', new THREE.BufferAttribute(wearSlope, 3))
+  // After slopeNormal's copy above, which keeps the texture from stretching down those slopes.
+  levelDeepNormals(geometry)
   levelMouthNormals(geometry)
   geometry.computeTangents()
   const ground = new THREE.Mesh(geometry, terrainMaterial())

@@ -328,7 +328,7 @@ Bright for the race, faded for the world: the eye should find the race first.
 | **Top down** | Overhead. |
 | **Intro** | Follows the TV helicopter over the villas, lets him go over the grid, grid overview, start lights. |
 | **Crash** | Slow motion (one fifth speed for 3.4 s) when the truck knocks ten spectators flying in 1.2 s. The lens swings round to the front of the truck, then glides back to the live camera with no cut. Rests for 10 s afterwards, and gets harder to set off if it keeps happening. |
-| **Sinking** | Deep water costs about five seconds. The splash hits and the lens dives in after the truck, all at full speed. Only when both are under does time slow, and the picture bends like liquid. The rivals race on. Then it is back on the road. Shallow water is a splash and a quick reset. |
+| **Sinking** | Deep water costs about five seconds. The splash hits and the lens dives in after the truck, all at full speed. Only when both are under does time slow, and the picture bends like liquid. The rivals race on. Then it is back on the road. Shallow water is a splash and a quick reset. Where trucks go in most, the sea floor is dug deep (`src/track/deeps.js`) so they sink instead of landing on it. |
 | **Broadcast** (auto-race) | Cuts between chase, TV helicopter, drone and driver's view. |
 | **Photo mode** (P) | Pause and frame a shot: free fly or orbit the truck, aspect ratios from 21:9 to 9:16, framing guides, save up to 4K as PNG or JPG. |
 

@@ -2,6 +2,7 @@
 import { BEACHFRONT, onBeachfront, onTerrace } from '../neighbourhood.js'
 import { WORLD_GROUPS } from '../vehicle.js'
 import { inBay, inCoast } from './detours.js'
+import { onDeepBank } from './deeps.js'
 import { closest } from './nearest.js'
 import { BANK_WIDTH, SHOULDER } from './profile.js'
 import { islandMask } from './landform.js'
@@ -33,6 +34,7 @@ function groundCellSpan(x, z) {
   const lakeR = Math.hypot(ldx, ldz)
   const lakeShoreR = lakeShore(ldx, ldz)
   const inLake = lakeShoreR >= 8 && lakeR < lakeShoreR + 36
+  if (onDeepBank(x, z, y)) return 1
   if (y < WATER_LEVEL - 0.8 && land < 0.08 && !inRiver && !inLake && q.dist > 36) return q.dist < SEABED_NEAR ? 4 : 8
   // The terrace edge and its sand and lawns need the fine grid too.
   if (onTerrace(x, z, 6) || (z > BEACHFRONT.walkZ - 10 && onBeachfront(x, z))) return 1
