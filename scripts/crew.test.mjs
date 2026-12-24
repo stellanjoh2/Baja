@@ -2,9 +2,10 @@
 // before it drives, the wheel in somebody's hands meets the hub, heads stay clear of the truck, and everyone gets home.
 import assert from 'node:assert/strict'
 import * as THREE from 'three/webgpu'
-import { BAY_FWD, boxPose } from '../src/pit/bays.js'
+import { BAY_FWD, boxPose, toFrame } from '../src/pit/bays.js'
 import { createCrew } from '../src/pit/crew.js'
 import { change, CREW_SCALE, LENGTH, PULL, SEAT } from '../src/pit/crewMoves.js'
+import { PIT_SOLIDS } from '../src/pit/dressing.js'
 import { GAPS, GUNS } from '../src/pit/guns.js'
 import { WORK } from '../src/pit/pitStop.js'
 import { framePoint } from '../src/track.js'
@@ -28,7 +29,12 @@ const api = {
   release: (person) => released.add(person),
   act: (person, name) => clips.add(name),
   hold: (person, name, seconds) => { clips.add(name); finite(seconds) },
-  pose: (person, x, y, z, yaw) => finite(x, y, z, yaw),
+  pose: (person, x, y, z, yaw) => {
+    finite(x, y, z, yaw)
+    // Nobody runs through a workbench or a tire stack.
+    const { f, l } = toFrame(x, z)
+    for (const o of PIT_SOLIDS) assert.ok(Math.max(Math.abs(f - o.f) - o.hf, Math.abs(l - o.l) - o.hl) > 0.25, `through a pit prop at ${o.f} ${o.l}`)
+  },
 }
 function rigAt(bay) {
   const pose = boxPose(bay)

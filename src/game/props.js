@@ -32,6 +32,7 @@ import { addRoadBarriers } from '../roadBarriers.js'
 import { createSeagulls } from '../seagulls.js'
 import { buildWorld } from '../track.js'
 import { createSurf } from '../surf.js'
+import { createTvCrew } from '../tvCrew.js'
 import { createTvVan } from '../tvVan.js'
 import { addVillas } from '../villas.js'
 import { createVistas } from '../vistas.js'
@@ -59,7 +60,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   showLoading('Planting')
   createFlora(scene, crowd.spots, { world, RAPIER })
   showLoading('Loading props')
-  const heli = await createHelicopter(scene)
+  const heli = await createHelicopter(scene, skyAt)
   if (import.meta.env.DEV) globalThis.__baja.heli = heli
   const drone = await createDrone(scene)
   const plane = await createPlane(scene)
@@ -87,6 +88,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   await createBillboards(scene, world, RAPIER)
   await createParkedCars(scene, world, RAPIER)
   await createTvVan(scene, world, RAPIER)
+  const tvCrew = createTvCrew(scene, crowd)
   const armAudio = () => {
     juice.resume()
     crowd.resume()
@@ -120,6 +122,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     } else introTime = null
     balloons.update(ambientDt)
     plane.update(ambientDt)
+    tvCrew.update(ambientDt, model.position)
     const driver = { s: car.view.s ?? 0, speed: Math.hypot(velocity.x, velocity.z) }
     surf.update(ambientDt, camera, driver)
     jetskis.update(ambientDt, driver, camera.position)
@@ -194,5 +197,5 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     })
   }
 
-  return { startBarriers, fences, cones, crowd, heli, drone, plane, lensFlare: sky.made.lensFlare, updateShore, updateAir, updateDrone }
+  return { startBarriers, fences, cones, crowd, heli, drone, plane, balloons, lensFlare: sky.made.lensFlare, updateShore, updateAir, updateDrone }
 }

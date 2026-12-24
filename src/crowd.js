@@ -6,6 +6,7 @@ import { beachfrontGuests } from './beachfront.js'
 import { foodTruckGuests, nearFoodTruck } from './foodTruck.js'
 import { nearBillboard } from './billboards.js'
 import { nearParkedCar } from './parkedCars.js'
+import { TV_CLIPS, tvCrewPeople } from './tvCrewMoves.js'
 import { nearTvVan } from './tvVan.js'
 import { onTerrace } from './neighbourhood.js'
 import { nearFence } from './fences.js'
@@ -33,7 +34,7 @@ const CLIPS = [
   // Nobody draws this one. The pit crew runs with it (pit/crew.js).
   { name: 'Run', weight: 0 },
   // Posed by numbers instead of recorded.
-  ...CREW_CLIPS.map((clip) => ({ ...clip, weight: 0 })),
+  ...[...CREW_CLIPS, ...TV_CLIPS].map((clip) => ({ ...clip, weight: 0 })),
 ]
 // Cheer fades in near a cluster; silent past HEAR_DIST.
 const HEAR_DIST = 52
@@ -826,6 +827,7 @@ async function createCheer(clusters) {
       const levels = gains.map(() => 0)
       if (!silent) {
         for (const cluster of clusters) {
+          if (cluster.cheer === null) continue
           const d = Math.hypot(cluster.x - x, cluster.z - z)
           if (d >= HEAR_DIST) continue
           const fade = Math.min(1, Math.max(0, (HEAR_DIST - d) / (HEAR_DIST - FULL_DIST)))
@@ -947,11 +949,11 @@ export async function createCrowd(scene) {
   let bodies = []
   let total = 0
   const spots = []
-  // Returns the people as they stand, in the order given.
-  const addCluster = (placed) => {
+  // Returns the people as they stand, in the order given. Staff don't cheer, and nothing is planted around them.
+  const addCluster = (placed, { staff = false } = {}) => {
     if (placed.length === 0) return []
     // Flora and replay keep every stand, cut ones too, so no plant moves into a gap.
-    for (const p of placed) spots.push({ x: p.x, z: p.z })
+    if (!staff) for (const p of placed) spots.push({ x: p.x, z: p.z })
     // Cut people still draw their looks, so everyone kept keeps theirs.
     const full = fillInstances(placed, baked.clips, rand)
     const people = placed.filter((p) => !p.cut)
@@ -1011,7 +1013,7 @@ export async function createCrowd(scene) {
       members.push(person)
     })
     cluster.size = people.length
-    cluster.cheer = clusters.length % CHEER_URLS.length
+    cluster.cheer = staff ? null : clusters.length % CHEER_URLS.length
     cluster.people = members
     clusters.push(cluster)
     total += people.length
@@ -1036,6 +1038,7 @@ export async function createCrowd(scene) {
   addCluster(beachfrontGuests())
   // Last, so everyone before them keeps their looks.
   const mechanics = addCluster(paddockMechanics())
+  const tvCrew = addCluster(tvCrewPeople(), { staff: true })
   const cheer = await createCheer(clusters)
   const flashes = createFlashes(scene)
   const splash = createSplash(scene)
@@ -1423,6 +1426,16 @@ export async function createCrowd(scene) {
       data.set([clip.row, clip.frames, Math.max(0, Math.min(seconds, (clip.frames - 1.001) / FPS)), 0], person.o + ANIM)
       buffer.needsUpdate = true
     },
+    // Colors from CLOTH. Without a cap they are bareheaded.
+    dress(person, { skin, shirt, shorts, shoes, socks, cap, trim = cap }) {
+      const { data, buffer } = person.cluster
+      const slot = (color) => Math.max(0, CLOTH.indexOf(color))
+      data.set([SKIN_SLOTS[skin], slot(shirt), slot(shorts), slot(shoes)], person.o + SLOTS_A)
+      data.set([slot(socks), slot(socks), slot(cap), slot(trim)], person.o + SLOTS_B)
+      data.set([CREW_SCALE, cap === undefined ? 0 : 1], person.o + LOOK)
+      person.scale = CREW_SCALE
+      buffer.needsUpdate = true
+    },
     release(person) {
       person.busy = false
       person.face = person.yaw
@@ -1435,6 +1448,8 @@ export async function createCrowd(scene) {
     count: total,
     spots,
     crew: crewApi,
+    // The people of tvCrew.js, in the order of tvCrewPeople().
+    tvCrew,
     resume() {
       cheer.resume()
     },

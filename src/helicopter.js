@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { color, min, mix, normalWorld, positionWorldDirection, reflectVector, smoothstep, vec3 } from 'three/tsl'
 import { GLTFLoader } from './loaders.js'
 import { BILLBOARD_SPOTS } from './billboards.js'
 import { PALM_TOPS } from './flora.js'
@@ -159,7 +160,27 @@ function smooth01(t) {
   return u * u * (3 - 2 * u)
 }
 
-export async function createHelicopter(scene) {
+// The windows are mirrors: this much of the sky straight on, and all of it at a glancing angle.
+const GLASS_MIRROR = 0.5
+// Brightest a reflection gets. Bloom starts at 1.28, and the sun in the glass would spread over the whole door.
+const GLASS_MOST = 1.1
+// Under the horizon there is no picture of the ground to show, so the sky is folded down and dimmed to this.
+const GLASS_LAND = 0x8a7460
+
+// skyAt: the sky as the background draws it, along any direction (game/sky.js). The paint's roughness stays, so
+// the sun's own highlight is no larger than before.
+function glassMaterial(paint, skyAt) {
+  const mat = new THREE.MeshStandardNodeMaterial({ color: paint.color, roughness: paint.roughness, metalness: 0 })
+  mat.name = 'HelicopterGlass'
+  const facing = positionWorldDirection.dot(normalWorld).abs().oneMinus()
+  const mirror = mix(GLASS_MIRROR, 1, facing.pow(3))
+  const { x, y, z } = reflectVector
+  const seen = skyAt(vec3(x, y.abs(), z)).mul(mix(color(GLASS_LAND), vec3(1), smoothstep(-0.12, 0.03, y)))
+  mat.emissiveNode = min(seen.mul(mirror), GLASS_MOST)
+  return mat
+}
+
+export async function createHelicopter(scene, skyAt) {
   const visual = (await new GLTFLoader().loadAsync(MODEL_URL)).scene
   const part = (name) => visual.getObjectByName(name)
   const body = part('Body')
@@ -168,9 +189,11 @@ export async function createHelicopter(scene) {
   const pan = part('GimbalPan')
   const tilt = part('GimbalTilt')
   body.traverse((object) => {
-    if (object.isMesh) object.castShadow = object.receiveShadow = true
+    if (!object.isMesh) return
+    object.castShadow = object.receiveShadow = true
+    if (object.material.name === 'Glass') object.material = glassMaterial(object.material, skyAt)
   })
-  // Three draws for the whole ship: the body, and the two parts of the camera that move.
+  // Four draws for the whole ship: the body, its windows, and the two parts of the camera that move.
   mergeProp(body)
   mergeProp(tilt)
   const ball = new Set()

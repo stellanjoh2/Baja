@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from './loaders.js'
-import { framePoint, terrainHeight } from './track.js'
+import { MISSION, MISSION_LOT } from './missionSite.js'
+import { framePoint } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 
 // Satellite broadcast van, built on the food truck by scripts/tv_van_blender.py.
@@ -10,18 +11,19 @@ const MODEL_URL = '/models/tv_van.glb'
 const SCALE = 1.25 * 1.15
 // Body without the mirrors and roof gear, meters before SCALE: width, height, length.
 const BODY = { w: 2.06, h: 2.5, l: 5.61 }
-// Between the wheels, same units: the ground is read under the tyres, not the bumpers.
-const WHEELS = { w: 1.74, l: 3.51 }
-// Start-line frame: meters past the line, and meters left of it. On the flat lot where the
-// finish stand ends, nose back toward the line and turned a little off the road, so it looks
-// parked by hand and shows its side to oncoming cars.
-const SPOT = { fwd: 28, lat: -16, turn: THREE.MathUtils.degToRad(10) }
-// Where it stands since the pit lane came through that place: past the tents, clear of the trucks that drive off from their boxes. nearTvVan keeps
-// answering for the old place, so the scatter stays as it was.
-const PARKED = { fwd: 25.4, lat: -28.6 }
+// Where it first stood, in the start line's frame: meters past the line, and meters left of it. nearTvVan keeps
+// answering for that place, so the scatter stays as it was.
+const SPOT = { fwd: 28, lat: -16 }
 const CLEAR = 5.6
-// The ground twists about 4 cm across the wheels here; this keeps all four in the dirt.
-const SINK = 0.06
+// Now it covers the race from the church: in the fourth bay from the west, nose out to the south. The road runs up
+// both sides of the lot, so each of its printed sides faces one. Turned a little, as parked by hand.
+export const TV_VAN = {
+  x: MISSION.x + MISSION_LOT.x0 + ((MISSION_LOT.x1 - MISSION_LOT.x0) / MISSION_LOT.bays) * 3.5,
+  // The asphalt of the lot, as mission.js lays it, less a little for the weight on the tires.
+  y: MISSION.y + 0.04,
+  z: MISSION.z + 33.1,
+  yaw: THREE.MathUtils.degToRad(-4),
+}
 
 // The pose never changes, and nearTvVan runs for every candidate plant and person.
 let pose = null
@@ -34,22 +36,6 @@ function poseOf() {
 export function nearTvVan(x, z, pad = 0) {
   const s = poseOf()
   return Math.hypot(x - s.x, z - s.z) < CLEAR + pad
-}
-
-// Nose aims at cars driving up the road, and the wheels follow the ground.
-function plant(obj) {
-  const s = framePoint(PARKED.fwd, PARKED.lat)
-  const ry = s.yaw + Math.PI + SPOT.turn
-  const length = WHEELS.l * SCALE
-  const width = WHEELS.w * SCALE
-  const sin = Math.sin(ry)
-  const cos = Math.cos(ry)
-  const cabY = terrainHeight(s.x + (sin * length) / 2, s.z + (cos * length) / 2)
-  const tailY = terrainHeight(s.x - (sin * length) / 2, s.z - (cos * length) / 2)
-  const rightY = terrainHeight(s.x + (cos * width) / 2, s.z - (sin * width) / 2)
-  const leftY = terrainHeight(s.x - (cos * width) / 2, s.z + (sin * width) / 2)
-  obj.position.set(s.x, (cabY + tailY) / 2 - SINK, s.z)
-  obj.rotation.set(Math.atan2(tailY - cabY, length), ry, Math.atan2(rightY - leftY, width), 'YXZ')
 }
 
 export async function createTvVan(scene, world, RAPIER) {
@@ -67,7 +53,8 @@ export async function createTvVan(scene, world, RAPIER) {
   const van = new THREE.Group()
   van.name = 'TvVan'
   van.add(model)
-  plant(van)
+  van.position.set(TV_VAN.x, TV_VAN.y, TV_VAN.z)
+  van.rotation.y = TV_VAN.yaw
   scene.add(van)
 
   const q = van.quaternion

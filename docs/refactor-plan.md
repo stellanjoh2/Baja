@@ -68,6 +68,7 @@ dependency order: each may import only from files above it.
 | `cameras/crash.js` | slow-motion crash shot and what sets it off | 266 |
 | `cameras/sink.js` | the sinking scene: slow motion, the lens going under, splash, water on the glass | 270 |
 | `cameras/drama.js` | the pit stop shots, and the slow orbit round the exploded truck | 173 |
+| `cameras/victory.js` | after the finish: slow-motion photo finish, then cuts between the truck, the helicopter and the island (`SHOTS`) | 291 |
 | `curiousFish.js` | the fish that gather round the truck in the sinking scene; models from `scripts/fish_blender.py` | 311 |
 | `cameras/fps.js` | driver view, head bob, gaze on the truck ahead | 178 |
 | `cameras/replay.js` | auto-race cuts, helicopter, drone and crowd shots | 190 |
@@ -86,6 +87,7 @@ who holds a truck. Nothing else decides about health. Tests: `scripts/damage.tes
 | `pit/crew.js` | the four mechanics of a bay: out with the new wheels, one wheel change each, and home. Hides the truck's own wheel while it is off | 319 |
 | `pit/crewMoves.js` | how they move: the poses and times of the wheel change, waiting and cheering | 166 |
 | `pit/kit.js` | draws the wheel guns and loose wheels | 57 |
+| `pit/dressing.js` | workbenches, tire stacks (the truck's own wheel, instanced) and tools around the tents, and the boxes trucks bump into | 244 |
 | `bodyPose.js` | poses a crowd character by hands, feet and hips; `crowd.js` bakes the result as clips | 101 |
 | `pit/guns.js` | when each wheel gun runs, for the sound, sparks and crew | 22 |
 | `wheelGunSound.js` | the procedural wheel guns | 138 |

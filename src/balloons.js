@@ -137,6 +137,11 @@ export async function createBalloons(scene) {
   mesh.boundingSphere.radius += Math.max(...SPOTS.map((s) => s.radius)) * 2 + 6
 
   return {
+    // Where one is now: the floor of its basket, into `out`.
+    where(i, out) {
+      const m = mesh.instanceMatrix.array
+      return out.set(m[i * 16 + 12], m[i * 16 + 13], m[i * 16 + 14])
+    },
     update(dt) {
       clock += Math.min(dt, 0.05)
       place()

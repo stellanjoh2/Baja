@@ -5,7 +5,8 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { createRacer, driveRacer, DRIVERS, placeRacer, settleRacer, trackRacer } from '../src/ai.js'
 import { addBridgeCollider, addGroundCollider, framePoint, groundGrid, isOffLimits, pointAtS, terrainHeight, TRACK_LENGTH } from '../src/track.js'
 import { createTruckBody, createVehicle } from '../src/vehicle.js'
-import { BAY_FWD, BAY_LAT, BOX_LAT, boxPose, frameYaw, fromBox, TENT, toFrame, TURN_OFF_S } from '../src/pit/bays.js'
+import { BAY_FWD, BAY_LAT, BOX_LAT, boxPose, frameYaw, fromBox, onPitLane, TENT, toFrame, TURN_OFF_S } from '../src/pit/bays.js'
+import { PIT_SOLIDS } from '../src/pit/dressing.js'
 import { createLaneDriver } from '../src/pit/laneDriver.js'
 import { createPitStop, WORK } from '../src/pit/pitStop.js'
 import { GUNS } from '../src/pit/guns.js'
@@ -28,6 +29,12 @@ const racer = createRacer(world, body, vehicle, DRIVERS[0], () => 0.5)
 
 // The tent poles, as src/paddock.js places them.
 const poles = BAY_FWD.flatMap((f) => [-1, 1].flatMap((a) => [-1, 1].map((b) => ({ f: f + (a * TENT.width) / 2, l: BAY_LAT + (b * TENT.depth) / 2 }))))
+for (const { f, l, hf, hl } of PIT_SOLIDS) {
+  for (const a of [-1, 1]) for (const b of [-1, 1]) {
+    const p = framePoint(f + a * hf, l + b * hl)
+    assert.ok(!onPitLane(p.x, p.z, 2.3), `prop in the pit lane at ${f} ${l}`)
+  }
+}
 // How near the truck's outline comes to a pole (m, negative is through it).
 function poleRoom() {
   const p = body.translation()

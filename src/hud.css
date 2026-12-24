@@ -1057,6 +1057,14 @@
    and slams down (with confetti, at 0.52 s, from hud.js), the time counts up, then the place line and
    DRIVE AGAIN. */
 .finish { background: radial-gradient(ellipse at center, rgba(20, 18, 16, 0.35), rgba(20, 18, 16, 0.72)); }
+/* A finished race has the victory shots behind it (cameras/victory.js), so the card stands to the left, only that
+   side is darkened, and the ribbon runs across once and clears off. */
+.finish:not(.is-out) {
+  justify-content: flex-start;
+  padding-left: calc(var(--edge-x) * 2);
+  background: linear-gradient(90deg, rgba(20, 18, 16, 0.6), rgba(20, 18, 16, 0) 55%);
+}
+.finish:not(.is-out) .confetti { left: 24%; }
 .finish-card { position: relative; z-index: 1; }
 .finish-ribbon {
   position: absolute;
@@ -1074,6 +1082,7 @@
 }
 .finish.on { animation: fade-in 0.3s ease-out backwards; }
 .finish.on .finish-ribbon { animation: ribbon 0.5s var(--ease-out) backwards 0.1s, ribbon-scroll 6s linear infinite 0.6s; }
+.finish.on:not(.is-out) .finish-ribbon { animation: ribbon 0.5s var(--ease-out) backwards 0.1s, ribbon-off 0.5s var(--ease-in) forwards 1.5s; }
 .finish.on .finish-card { animation: slam 0.6s var(--ease-out) backwards 0.2s; }
 .finish.on .finish-kicker { animation: chip-pop 0.4s var(--ease-back) backwards 0.62s; }
 .finish.on .finish-sub { animation: rise-up 0.45s var(--ease-out) backwards 1.35s; }
@@ -1081,6 +1090,7 @@
 .finish.on.is-leaving { animation: fade-out 0.26s ease-in both; }
 .finish.on.is-leaving .finish-card { animation: card-drop 0.24s var(--ease-in) both; }
 @keyframes ribbon { from { transform: rotate(-4deg) scaleX(0); } }
+@keyframes ribbon-off { to { transform: rotate(-4deg) translateX(115%); } }
 @keyframes ribbon-scroll { to { background-position: 400px 0; } }
 @keyframes slam {
   0% { transform: translateY(-140px) rotate(-6deg) scale(1.15); opacity: 0; }
@@ -1386,6 +1396,9 @@ html.is-touch .wire-hud { top: 76px; }
   .finish-title { font-size: 58px; }
   .finish.is-out .finish-title { font-size: 44px; }
   .finish-card { padding: 14px 20px 22px; }
+  /* The victory shots have the top of the screen. */
+  .finish:not(.is-out) { align-items: flex-end; justify-content: center; padding: 0 0 28px; background: linear-gradient(0deg, rgba(20, 18, 16, 0.6), rgba(20, 18, 16, 0) 60%); }
+  .finish:not(.is-out) .confetti { left: 50%; top: 72%; }
 }
 
 /* Gamepad on a menu or card: the chosen control gets a ring (game/input.js adds .pad-nav). */
@@ -1397,7 +1410,10 @@ html.pad-nav :is(.hud, .pause, .settings) :is(button, input):focus { outline: 4p
   animation: none !important;
   transition: none !important;
 }
+/* With nothing to sweep it away, the ribbon would stay across the victory shots. */
+.ui-calm .finish:not(.is-out) .finish-ribbon { display: none; }
 @media (prefers-reduced-motion: reduce) {
+  .finish:not(.is-out) .finish-ribbon { display: none; }
   :is(.hud, .pause, .settings, .wipe), :is(.hud, .pause, .settings, .wipe) *,
   :is(.hud, .pause, .settings, .wipe) *::before, :is(.hud, .pause, .settings, .wipe) *::after {
     animation: none !important;

@@ -4,6 +4,7 @@ import { framePoint, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { YELLOW } from './palette.js'
 import { BAY_FWD, BAY_LAT, TENT } from './pit/bays.js'
+import { addPitDressing } from './pit/dressing.js'
 import { mergeProp } from './mergeProp.js'
 
 // Grid order along the pits: the three rivals, then the player's yellow.
@@ -180,6 +181,7 @@ export function addPaddock(world, scene, RAPIER) {
   // All four tents at once: the row is always seen together, so roof, skirt, frame and feet are
   // four draws for the lot instead of four each. Stripe colours are baked into the shared paint.
   mergeProp(root)
+  addPitDressing(world, scene, RAPIER, TEAM_COLORS)
 }
 
 // Two crew at the front corners of each bay, facing the tent.

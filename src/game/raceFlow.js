@@ -16,7 +16,7 @@ function ordinal(n) {
   return `${n}${tail}`
 }
 
-export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam }) {
+export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam, victoryCam }) {
   const { model, body, vehicle, nitro, forward } = car
   const playerRacer = car.racer
   const playerView = car.view
@@ -32,6 +32,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   function startRace(asAuto = false, slot = null) {
     endCrash()
     dramaCam.stop()
+    victoryCam.stop()
     life.reset()
     game.autoRace = asAuto
     if (!game.replayPicked) game.replayCam = 0
@@ -95,6 +96,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   function returnToMenu() {
     endCrash()
     dramaCam.stop()
+    victoryCam.stop()
     life.reset()
     game.autoRace = false
     game.replayPicked = false
@@ -164,7 +166,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
       if (dramaCam.cardReady()) {
         game.hud.setFinished('ELIMINATED', `Lap ${race.lap} / 3 · ${formatTime(race.raceTime)}`, life.nameOf(life.player).toUpperCase(), true)
       }
-    } else if (race.phase === 'finished') {
+    } else if (race.phase === 'finished' && victoryCam.cardReady()) {
       game.hud.setFinished(
         formatTime(race.raceTime),
         race.improved ? 'New best lap' : `Best lap ${formatTime(race.bestLap)}`,

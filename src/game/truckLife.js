@@ -4,6 +4,7 @@
 import * as THREE from 'three/webgpu'
 import { RACE_DISTANCE, trackRacer } from '../ai.js'
 import { createCrew } from '../pit/crew.js'
+import { addSpareTires } from '../pit/dressing.js'
 import { BAY_FWD, BOX_LAT, ENTRY_S, fromBox, PLAYER_BAY, toFrame, TURN_OFF_S } from '../pit/bays.js'
 import { GUNS, hammering, WHEELS } from '../pit/guns.js'
 import { createLaneDriver } from '../pit/laneDriver.js'
@@ -39,7 +40,9 @@ const wrap = (s) => ((s % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH
 
 // onCinema(name, truck): 'pit', 'out' as each starts, for the camera.
 export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, juice, fire, chase, onCinema }) {
-  const crew = createCrew(crowd.crew, scene, wheelPart(rivals.list[0].rig))
+  const wheel = wheelPart(rivals.list[0].rig)
+  const crew = createCrew(crowd.crew, scene, wheel)
+  addSpareTires(scene, wheel)
   const marker = createPitMarker(scene)
 
   function make(source, isPlayer) {
