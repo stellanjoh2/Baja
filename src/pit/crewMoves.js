@@ -16,6 +16,9 @@ export const OLD_AT = { x: 1.5, z: -0.2 }
 export const SPRAY = { from: 0.35, until: 1.85 }
 export const DOUSE = 2
 
+// Then the one with the extinguisher runs over to plug the nitro hose in: when it flows, and when they pull it out.
+export const FUEL = { from: DOUSE + 0.95, until: DOUSE + 4.1 }
+
 // Seconds into one person's change. They put the new wheel down first (until LAID). The gun runs from OFF and from ON.
 export const LAID = 0.42
 export const OFF = 0.75
@@ -176,6 +179,19 @@ export function standBy(t) {
   const bob = Math.sin((t / HOLD) * Math.PI * 2) * 0.014
   return withCan([CAN[0], CAN[1] + bob, CAN[2]], [0.2, 0.72 + bob, 0.36, 0.1, -0.15], { hips: [0, 0.4 + bob, 0], lean: 0.02, feet: FEET })
 }
+// Both hands on the nozzle, leaning in on the truck's nose, shaken by the pump.
+export const PLUG = 0.42
+export function plug(t) {
+  const beat = Math.sin((t / PLUG) * Math.PI * 2)
+  const horn = [0, 1.2 + beat * 0.006, 0.62, -0.08, 0]
+  return {
+    horn,
+    pose: {
+      hips: [0, 0.38 + beat * 0.008, -0.02], lean: 0.1 + beat * 0.015, nod: -0.05, feet: { Left: [0.21, 0.1, 0.2], Right: [-0.23, 0.1, -0.24] },
+      hands: { Left: [0.07, horn[1] - 0.05, 0.68], Right: [-0.07, horn[1] - 0.07, 0.5] },
+    },
+  }
+}
 export const fetch = () => withCan(CAN, [0.24, 0.72, 0.32, 0.5, -0.2], { lean: 0.06 })
 // With the hands of cheer().
 export function cheerCan(t) {
@@ -194,6 +210,7 @@ export const CREW_CLIPS = [
   { name: 'Cheer', length: HOP, pose: (t) => cheer(t).pose },
   { name: 'Spray', length: SWEEP, pose: (t) => spray(t).pose },
   { name: 'StandBy', length: HOLD, pose: (t) => standBy(t).pose },
+  { name: 'Plug', length: PLUG, pose: (t) => plug(t).pose },
   { name: 'Fetch', over: 'Run', pose: () => fetch().pose },
   { name: 'Carry', over: 'Run', pose: () => carry().pose },
 ]

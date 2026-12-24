@@ -410,6 +410,8 @@ export function createHud(startNames = []) {
   add('span', 'nitro-key', nitro, 'SHIFT')
   const nitroTrack = add('div', 'nitro-track', nitro)
   const nitroFill = add('div', 'nitro-fill', nitroTrack)
+  // What a pit stop puts on top of a full tank, as a second layer over the first.
+  const nitroExtra = add('div', 'nitro-extra', nitroTrack)
   // The powerslide's part of the same bar: it grows from the end of the charge towards full while you slide.
   const slidePart = add('div', 'nitro-slide', nitroTrack)
   const nitroLabel = add('span', 'nitro-label', nitro, 'NITRO')
@@ -419,13 +421,14 @@ export function createHud(startNames = []) {
   const SLIDE_LOST = 750
   const SLIDE_WON = 450
   let slideShown = false
+  let doubled = false
   let slideEnding = 0
   function clearSlide() {
     clearTimeout(slideEnding)
     slideEnding = 0
     slideShown = false
     nitro.classList.remove('is-sliding', 'is-ready', 'is-lost', 'is-won')
-    setText(nitroLabel, 'NITRO')
+    setText(nitroLabel, doubled ? '2X' : 'NITRO')
     touch.setSlide(0, 0)
   }
   function showSlide(amount, slide) {
@@ -1203,6 +1206,12 @@ export function createHud(startNames = []) {
     setNitro(amount, active, slide = 0) {
       // In steps of half a percent, about a pixel.
       setStyle(nitroFill, 'width', `${Math.round(Math.max(0, Math.min(1, amount)) * 200) / 2}%`)
+      setStyle(nitroExtra, 'width', `${Math.round(Math.max(0, Math.min(1, amount - 1)) * 200) / 2}%`)
+      if (doubled !== amount > 1.005) {
+        doubled = !doubled
+        nitro.classList.toggle('is-double', doubled)
+        if (!slideShown) setText(nitroLabel, doubled ? '2X' : 'NITRO')
+      }
       const full = amount >= 0.999
       if (full && !last.full && !calm()) replay(nitro, 'is-full')
       last.full = full

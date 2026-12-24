@@ -528,6 +528,10 @@
   border-radius: 999px;
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.25));
 }
+/* The second tank a pit stop gives, white-hot over the first. */
+.nitro-extra { position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-radius: 999px; background: linear-gradient(to bottom, #ffffff 0%, #c9f8ff 45%, #6fdcff 100%); }
+.nitro.is-double .nitro-track { box-shadow: 0 3px 0 var(--ink), 0 0 18px rgba(34, 220, 245, 0.85); }
+.nitro.is-double .nitro-label { color: var(--cyan); }
 /* The powerslide's part: gold while it grows, bright once it would pay, cyan when it does, red when it is lost. */
 .nitro-slide { position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-radius: 0 999px 999px 0; background: var(--gloss); box-shadow: -3px 0 0 var(--ink); opacity: 0; transition: opacity 0.15s; }
 .nitro.is-sliding .nitro-slide { opacity: 1; }

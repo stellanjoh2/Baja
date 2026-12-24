@@ -3,11 +3,11 @@
 // The tires are the truck's own wheel, all in one draw. The rest is two: paint and wood.
 import * as THREE from 'three/webgpu'
 import { mergeProp } from '../mergeProp.js'
-import { BLUE_DEEP, CHARCOAL, CREAM, ORANGE, RED, TEAL } from '../palette.js'
+import { BLUE, BLUE_DEEP, CHARCOAL, CREAM, ORANGE, RED, TEAL } from '../palette.js'
 import { framePoint, terrainHeight } from '../track.js'
 import { WORLD_GROUPS } from '../vehicle.js'
 import { grainUV, woodMaterial } from '../wood.js'
-import { BAY_FWD, BAY_LAT } from './bays.js'
+import { BAY_FWD, BAY_LAT, PUMP } from './bays.js'
 
 const STEEL = 0x9a9d9c
 // A wheel of the truck (m), as it stands on the truck: radius, and how thick it lies.
@@ -36,6 +36,7 @@ for (const [gap, x, z, count] of STACKS) solid(GAPS[gap], x, z, TIRE, TIRE, coun
 for (const [gap, x, z] of LEANING) solid(GAPS[gap], x, z, TIRE, 0.36, 1.05)
 for (const f of BAY_FWD) {
   solid(f, -2.35, 0, 1.05, 0.38, 1.9)
+  solid(f, PUMP.l, PUMP.f, 0.3, 0.3, 1.2, true)
 }
 const CHESTS = [[1, -0.75, 0.2], [3, -0.75, -0.2], [0, -0.7, -0.3]]
 const COMPRESSORS = [[2, -1.6, 0], [4, -0.7, 0.1]]
@@ -162,6 +163,20 @@ function drum(root, f, x, z, color) {
   rod(CHARCOAL, 0.14, 0.89, 0, 0.045, 0.04)
 }
 
+// A fat blue bottle of nitro with a pump on top. The hose comes out of its head (crew.js).
+function nitroPump(root, f) {
+  const { add, box, rod } = station(root, f + PUMP.f, BAY_LAT + PUMP.l)
+  rod(CHARCOAL, 0, 0.05, 0, 0.3, 0.1)
+  rod(BLUE, 0, 0.45, 0, 0.23, 0.7)
+  add(new THREE.SphereGeometry(0.23, 16, 8), BLUE, 0, 0.8, 0).scale.y = 0.55
+  rod(CREAM, 0, 0.5, 0, 0.236, 0.2)
+  rod(BLUE_DEEP, 0, 0.5, 0, 0.24, 0.07)
+  rod(STEEL, 0, 0.96, 0, 0.07, 0.12, 0.35, 0.6)
+  box(CHARCOAL, 0, 1.07, 0, 0.2, 0.14, 0.26)
+  rod(CREAM, 0.11, 1.07, 0.06, 0.05, 0.02).rotation.z = Math.PI / 2
+  rod(ORANGE, 0, 1.17, 0, 0.09, 0.04)
+}
+
 // Two tall bottles on a hand truck.
 function bottles(root, f, x, z) {
   const { add, box, rod } = station(root, f + z, BAY_LAT + x)
@@ -182,6 +197,7 @@ export function addPitDressing(world, scene, RAPIER, colors) {
   const root = new THREE.Group()
   root.name = 'PitDressing'
   BAY_FWD.forEach((f, bay) => workbench(root, f, colors[bay]))
+  for (const f of BAY_FWD) nitroPump(root, f)
   CHESTS.forEach(([gap, x, z], i) => toolChest(root, GAPS[gap], x, z, [RED, BLUE_DEEP, TEAL][i], [0.12, -0.16, 0.2][i]))
   for (const [gap, x, z] of COMPRESSORS) compressor(root, GAPS[gap], x, z)
   DRUMS.forEach(([gap, x, z], i) => drum(root, GAPS[gap], x, z, [BLUE_DEEP, RED, BLUE_DEEP][i]))

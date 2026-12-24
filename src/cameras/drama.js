@@ -28,9 +28,9 @@ const CUTS = [
   // From high up on the road side, down onto the hood: the extinguisher on the left, the burning hood on the right.
   { from: 0, fire: true, f: [6.6, 5.6], l: [-19, -19.5], h: [5, 4.4], aim: [1.1, 1.2], at: [2.5, 0], to: [2.1, 0], roll: [-2, 1.5], fov: [48, 42], length: 2.2 },
   // Low behind the rear wheel, along the two at work on the road side: in on the wheel as it comes off.
-  { from: DOUSE + 0.35, f: [-6.4, -5], l: [-19.1, -20.3], h: [0.65, 1.05], aim: [1.1, 0.8], to: [-1, 0.9], roll: [3.5, -2.5], fov: [48, 35], length: 2.45 },
-  // Over the hood from the tent side, past the one with the extinguisher: down to the front wheel as it is drilled tight.
-  { from: DOUSE + 2.8, f: [6, 5.4], l: [-24.6, -24.9], h: [2.4, 1.8], aim: [1.1, 0.75], to: [1.1, -0.8], roll: [-3.5, 2.5], fov: [50, 36], length: 1.55 },
+  { from: DOUSE + 0.35, f: [-6.4, -5], l: [-19.1, -20.3], h: [0.65, 1.05], aim: [1.1, 0.8], to: [-1, 0.9], roll: [3.5, -2.5], fov: [48, 35], length: 2 },
+  // Past the front wheel as it is drilled tight, to the nose and the nitro running into it.
+  { from: DOUSE + 2.35, f: [6.2, 5.4], l: [-19.2, -20.2], h: [2.3, 1.7], aim: [0.9, 1], at: [2.6, -0.3], to: [2.7, -0.7], roll: [-3, 2], fov: [50, 38], length: 2 },
   // On the ground beside the way out as it drives off.
   { from: WORK - 0.65, f: [7.4, 8.3], l: [-20.6, -20], h: [0.55, 0.8], aim: [1, 1], to: [0, 0], roll: [2.5, -1.5], fov: [43, 54], length: 1.7 },
 ]

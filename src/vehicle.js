@@ -283,8 +283,16 @@ export function airControl(body, pitch, roll, dt) {
 // Burn and refill rates are per second of a full tank, so a full one lasts 3 s.
 export const NITRO = { burn: 1 / 3, refill: 1 / 10, minStart: 0.2, refillDelay: 0.8 }
 
+// A pit stop fills the tank this far (game/truckLife.js). Everything else fills it to 1 at most.
+export const DOUBLE_TANK = 2
+
 export function createNitro(amount = 1) {
   return { amount, active: false, cooldown: 0 }
+}
+
+// Adds to a tank, up to `most`. One that already holds more keeps it.
+export function fillNitro(tank, add, most = 1) {
+  tank.amount = Math.max(tank.amount, Math.min(most, tank.amount + add))
 }
 
 export function stepNitro(tank, want, dt) {
@@ -297,7 +305,7 @@ export function stepNitro(tank, want, dt) {
   } else {
     tank.active = false
     tank.cooldown = Math.max(0, tank.cooldown - dt)
-    if (tank.cooldown <= 0) tank.amount = Math.min(1, tank.amount + NITRO.refill * dt)
+    if (tank.cooldown <= 0) fillNitro(tank, NITRO.refill * dt)
   }
   return tank.active ? 1 : 0
 }
@@ -331,7 +339,7 @@ export function stepDriftNitro(run, tank, vehicle, speed, dt) {
   if (tank.active || run.time < DRIFT_NITRO.from) return 0
   const held = clamp((run.time - DRIFT_NITRO.from) / (DRIFT_NITRO.full - DRIFT_NITRO.from), 0, 1)
   const rate = DRIFT_NITRO.low + (DRIFT_NITRO.high - DRIFT_NITRO.low) * held
-  const add = Math.min(rate * dt, DRIFT_NITRO.most - run.earned, 1 - tank.amount)
+  const add = Math.max(0, Math.min(rate * dt, DRIFT_NITRO.most - run.earned, 1 - tank.amount))
   run.earned += add
   tank.amount += add
   return add
