@@ -25,8 +25,8 @@ const FREE_MOST = 1.1
 const CUTS = [
   // Rolling in, from up ahead: the truck comes to the lens, the tents beside it.
   { from: -9, f: [9, 6.9], l: [-19.1, -20.2], h: [1.45, 1], aim: [1.15, 0.95], to: [0.5, 0.4], roll: [-2.5, 1.5], fov: [48, 37], length: 2.6 },
-  // From the road side, across the nose: the extinguisher on the left, the burning hood on the right.
-  { from: 0, fire: true, f: [6.3, 5.2], l: [-18, -18.7], h: [1.7, 1.35], aim: [1.15, 1.2], at: [2.6, 0], to: [2.3, 0], roll: [-2, 1.5], fov: [46, 40], length: 2.2 },
+  // From high up on the road side, down onto the hood: the extinguisher on the left, the burning hood on the right.
+  { from: 0, fire: true, f: [6.6, 5.6], l: [-19, -19.5], h: [5, 4.4], aim: [1.1, 1.2], at: [2.5, 0], to: [2.1, 0], roll: [-2, 1.5], fov: [48, 42], length: 2.2 },
   // Low behind the rear wheel, along the two at work on the road side: in on the wheel as it comes off.
   { from: DOUSE + 0.35, f: [-6.4, -5], l: [-19.1, -20.3], h: [0.65, 1.05], aim: [1.1, 0.8], to: [-1, 0.9], roll: [3.5, -2.5], fov: [48, 35], length: 2.45 },
   // Over the hood from the tent side, past the one with the extinguisher: down to the front wheel as it is drilled tight.
