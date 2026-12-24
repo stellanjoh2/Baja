@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import * as THREE from 'three/webgpu'
 import { BAY_FWD, boxPose, toFrame } from '../src/pit/bays.js'
 import { createCrew } from '../src/pit/crew.js'
-import { change, CREW_SCALE, DOUSE, LENGTH, PULL, SEAT, SPRAY } from '../src/pit/crewMoves.js'
+import { change, CREW_SCALE, DOUSE, FUEL, LENGTH, PULL, SEAT, SPRAY } from '../src/pit/crewMoves.js'
 import { PIT_SOLIDS } from '../src/pit/dressing.js'
 import { GAPS, GUNS } from '../src/pit/guns.js'
 import { WORK } from '../src/pit/pitStop.js'
@@ -67,6 +67,9 @@ for (let bay = 0; bay < 4; bay++) {
     rig.model.updateMatrixWorld(true)
     toTruck.copy(rig.model.matrixWorld).invert()
     const head = new THREE.Vector3()
+    const nozzle = scene.getObjectByName('PitNozzles')
+    const at = new THREE.Matrix4()
+    const tip = new THREE.Vector3()
     for (let t = 0; t < notice; t += DT) {
       crew.ready(bay)
       crew.update(DT)
@@ -76,6 +79,7 @@ for (let bay = 0; bay < 4; bay++) {
     crew.work(bay, rig)
     const off = [0, 0, 0, 0]
     let sprayed = 0
+    let pumped = 0
     const hood = new THREE.Vector3(0, 1.6, 1.35).applyMatrix4(rig.model.matrixWorld)
     let most = 0
     for (let t = DT; t < WORK - 0.001; t += DT) {
@@ -90,6 +94,13 @@ for (let bay = 0; bay < 4; bay++) {
         const along = to.dot(way)
         assert.ok(along > 1.5 && along < 3.5 && to.addScaledVector(way, -along).length() < 1.1, 'at the hood')
       }
+      // The nitro hose: its nozzle is in the truck's nose for as long as the liquid runs.
+      if (t > FUEL.from + 0.1 && t < FUEL.until - 0.05) {
+        nozzle.getMatrixAt(0, at)
+        tip.set(0, 0, 0.3).applyMatrix4(at).applyMatrix4(toTruck)
+        assert.ok(tip.z > 2.2 && tip.z < 2.55 && Math.abs(tip.x) < 0.95 && tip.y > 1.1 && tip.y < 1.7, `nozzle at ${tip.toArray().map((v) => v.toFixed(2))}`)
+        pumped += DT
+      }
       Object.values(rig.wheels).forEach((part, i) => {
         if (!isOn(part)) off[i] += DT
       })
@@ -101,6 +112,7 @@ for (let bay = 0; bay < 4; bay++) {
       }
     }
     assert.ok(sprayed > 1.2, `sprayed for ${sprayed.toFixed(2)} s`)
+    assert.ok(pumped > 2.9)
     // Out of the truck's way as it leaves.
     const last = people[bay][4]
     head.set(last.wx, 0, last.wz).applyMatrix4(toTruck)
@@ -122,17 +134,18 @@ for (let bay = 0; bay < 4; bay++) {
     assert.ok(Object.values(rig.wheels).every(isOn))
   }
 }
-// Nothing burns: the extinguisher stays at the tent, and the wheels start at once.
+// Nothing burns: no extinguisher, and the wheels start at once.
 {
-  const crew = createCrew(api, new THREE.Scene(), { geometry, material: new THREE.MeshBasicMaterial(), scale: SIZE })
+  const scene = new THREE.Scene()
+  const crew = createCrew(api, scene, { geometry, material: new THREE.MeshBasicMaterial(), scale: SIZE })
   const rig = rigAt(0)
   for (let t = 0; t < 2; t += DT) { crew.ready(0, false); crew.update(DT) }
+  assert.equal(scene.getObjectByName('PitCans').count, 0)
   crew.work(0, rig, DOUSE)
   let offAt = null
-  const helper = people[0][4]
   for (let t = DOUSE + DT; t < WORK - 0.001; t += DT) {
     crew.update(DT)
-    assert.ok(!crew.jet(0) && helper.wx === helper.x && helper.wz === helper.z, 'stays home')
+    assert.ok(!crew.jet(0), 'nothing to put out')
     if (offAt === null && !Object.values(rig.wheels).every(isOn)) offAt = t - DOUSE
   }
   assert.ok(Math.abs(offAt - PULL) < 0.05 && Object.values(rig.wheels).every(isOn))
@@ -145,5 +158,5 @@ for (const t of [PULL, SEAT - 1e-6]) {
   const now = change(t)
   assert.ok(Math.abs(now.wheel[2] * CREW_SCALE - now.back) < 0.01 && Math.abs(now.wheel[0]) < 0.01)
 }
-for (const name of ['Carry', 'Hold', 'Change', 'Cheer', 'Run', 'Fetch', 'StandBy', 'Spray']) assert.ok(clips.has(name), name)
+for (const name of ['Carry', 'Hold', 'Change', 'Cheer', 'Run', 'Fetch', 'StandBy', 'Spray', 'Plug']) assert.ok(clips.has(name), name)
 console.log('crew ok')

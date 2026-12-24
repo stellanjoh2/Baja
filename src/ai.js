@@ -1,7 +1,7 @@
 import { BRIDGE_END, BRIDGE_S, GORGE_S, JUMP_S, TRACK_HALF, TRACK_LENGTH, isOffLimits, nearestOnTrack, pointAtS, terrainHeight } from './track.js'
 import { SMOKE } from './game/damage.js'
 import { createPowerslide } from './game/powerslide.js'
-import { AIR, airControl, applyDrag, createNitro, FLOW_ARC, inPowerDrift, NITRO, placeBody, steerLock, stepNitro } from './vehicle.js'
+import { AIR, airControl, applyDrag, createNitro, fillNitro, FLOW_ARC, inPowerDrift, NITRO, placeBody, steerLock, stepNitro } from './vehicle.js'
 import { BLUE, GREEN, RED } from './palette.js'
 import { RUNS as BARRIERS } from './roadBarriers.js'
 
@@ -452,7 +452,7 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
   racer.judge = createPowerslide((good) => {
     if (!good) return
     racer.slides++
-    racer.tank.amount = 1
+    fillNitro(racer.tank, 1)
   })
   return racer
 }
@@ -914,7 +914,7 @@ export function driveRacer(racer, dt, others, phase) {
   // On Hard, AI nitro hits harder than the player's, so they keep the lead on straights.
   input.nitro = stepNitro(racer.tank, racer.nitroOn && throttle > 0.5, dt) * level.nitro
   if (input.nitro === 0 && racer.tank.cooldown <= 0) {
-    racer.tank.amount = Math.min(1, racer.tank.amount + NITRO.refill * 0.61 * dt)
+    fillNitro(racer.tank, NITRO.refill * 0.61 * dt)
   }
 
   // Stuck against something: back out, steering the other way, then try again.

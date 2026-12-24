@@ -1,6 +1,7 @@
-// Nitro earned in one go: POWERSLIDE!, STUCK IT and OVERTAKE. Fills the tank and sets off the black hole or the
+// Nitro earned in one go: POWERSLIDE!, STUCK IT, OVERTAKE and a pit stop. Fills the tank and sets off the black hole or the
 // light wave on the screen (nitroPortal.js) with its sound. The slow fill during a drift is not one of these. A new reward has to go through here.
 import { settings } from '../settings.js'
+import { fillNitro } from '../vehicle.js'
 import { game } from './state.js'
 
 // What each one pays, as a share of a full tank.
@@ -15,9 +16,10 @@ export function connectReward(made) {
   juice = made.juice
 }
 
-export function rewardNitro(car, amount) {
+// most: how far it may fill the tank.
+export function rewardNitro(car, amount, most = 1) {
   const tank = game.autoRace ? car.racer.tank : car.nitro
-  tank.amount = Math.min(1, tank.amount + amount)
+  fillNitro(tank, amount, most)
   if (game.autoRace) car.nitro.amount = tank.amount
   if (!settings.nitroPortal) return
   const bend = settings.reducedMotion ? 0 : 1

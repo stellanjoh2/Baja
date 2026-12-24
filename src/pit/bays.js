@@ -7,6 +7,8 @@ export const BAY_FWD = [-13.8, -4.6, 4.6, 13.8]
 export const BAY_LAT = -29
 export const TENT = { width: 6.4, depth: 5.6 }
 export const PLAYER_BAY = 3
+// The nitro pump of a bay: meters ahead of the tent's middle, and toward the road from it.
+export const PUMP = { f: 4.2, l: 2.9 }
 
 const origin = framePoint(0, 0)
 const ahead = framePoint(1, 0)

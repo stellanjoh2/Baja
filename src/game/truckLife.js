@@ -7,7 +7,7 @@ import { WAVE, waveAt } from '../blastWave.js'
 import { createCrew } from '../pit/crew.js'
 import { addSpareTires } from '../pit/dressing.js'
 import { BAY_FWD, BOX_LAT, ENTRY_S, fromBox, PLAYER_BAY, toFrame, TURN_OFF_S } from '../pit/bays.js'
-import { SPRAY } from '../pit/crewMoves.js'
+import { FUEL, SPRAY } from '../pit/crewMoves.js'
 import { GUNS, hammering, WHEELS } from '../pit/guns.js'
 import { createLaneDriver } from '../pit/laneDriver.js'
 import { createPitMarker } from '../pit/marker.js'
@@ -15,17 +15,20 @@ import { createPitStop } from '../pit/pitStop.js'
 import { terrainHeight, TRACK_LENGTH } from '../track.js'
 import { clamp } from '../track/math.js'
 import { setSoot, wheelPart } from '../truck.js'
-import { setShellSolid } from '../vehicle.js'
+import { DOUBLE_TANK, fillNitro, setShellSolid } from '../vehicle.js'
 import { BLUE, GREEN, RED, YELLOW } from '../palette.js'
 import { burnStep, createHealth, FIRE, hit, hitBlast, hitPeople, lastGasp, repair, resetHealth, SMOKE, smokeOf } from './damage.js'
+import { rewardNitro } from './nitroReward.js'
 import { seaAt } from './sinking.js'
 import { game } from './state.js'
 
 // A rival goes in for repairs below this health, when its engine starts to smoke.
 const TIRED = SMOKE
-// The player's truck is taken in from here (m from its box), and only if it has something to mend.
+// The player's truck is taken in from here (m from its box), if it has something to mend or has been this far (m) from
+// the finish line since the last stop: then it is worth it for the nitro alone.
 const REACH = 7.5
 const WORN = 0.97
+const AWAY = 70
 // A rival that has not found its box in this long (s) gives up and drives on.
 const LOST = 16
 // The burnt truck of a rival lies this long before it goes (s).
@@ -75,6 +78,11 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
       // How many of the wheel guns' turns (pit/guns.js) have started.
       guns: 0,
       spraying: false,
+      pumping: false,
+      // Whether it came in with something to mend.
+      worn: false,
+      // Straight from the grid or the pits: no new tank of nitro yet.
+      fresh: true,
       axes: { forward: new THREE.Vector3(), left: new THREE.Vector3(), up: new THREE.Vector3() },
     }
     // A rival drives into things until it has to stop once (ai.js).
@@ -85,6 +93,8 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
         crew.ready(bay, truck.health.burning)
         truck.guns = 0
         truck.spraying = false
+        truck.pumping = false
+        truck.worn = truck.health.health < WORN
         if (!isPlayer) return
         // GET TO THE PIT may still be waiting its turn.
         game.hud?.clearCallouts?.()
@@ -98,9 +108,13 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
         crew.done(bay)
         repair(truck.health)
         source.racer.mended = true
+        truck.fresh = true
+        if (!isPlayer) fillNitro(source.racer.tank, 1)
         juice.pit('go', truck.model.position.x, truck.model.position.z, isPlayer)
         if (isPlayer) {
-          game.hud?.callout('GOOD AS NEW', 2)
+          if (truck.worn) game.hud?.callout('GOOD AS NEW', 2)
+          game.hud?.callout('DOUBLE NITRO', 2, true)
+          rewardNitro(car, DOUBLE_TANK, DOUBLE_TANK)
           if (!game.autoRace) return
         }
         if (!source.remote) {
@@ -152,7 +166,7 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
         truck.body.setEnabled(true)
         truck.model.visible = true
       }
-      Object.assign(truck, { wantsIn: false, laneTime: 0, wreck: 0, gone: false, steam: 0, debt: {} })
+      Object.assign(truck, { wantsIn: false, laneTime: 0, wreck: 0, gone: false, steam: 0, debt: {}, fresh: true })
       truck.source.out = truck.source.gone = false
     }
     race.out = false
@@ -283,6 +297,9 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
     return truck.lane.on || true
   }
 
+  // Rivals only stop to be mended.
+  const worthIt = (truck) => truck.health.health < WORN || (truck.isPlayer && !truck.fresh)
+
   // Before world.step().
   function step(dt) {
     for (const truck of trucks) {
@@ -315,7 +332,8 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
       const sheltered = lane.on || (truck.isPlayer && car.wet) || (f.l < -7 && f.l > -36 && Math.abs(f.f) < 50)
       const driven = !truck.isPlayer || game.autoRace
       const bay = bayOf(truck)
-      const wanted = health.health < WORN && !lane.leaving && (!driven || lane.on)
+      if (Math.abs(f.f) > AWAY) truck.fresh = false
+      const wanted = worthIt(truck) && !lane.leaving && (!driven || lane.on)
       if (wanted && f.l < -7 && f.l > -36 && f.f > -48 && f.f < BAY_FWD[bay] + 4) crew.ready(bay, health.burning)
       if (wanted && fromBox(bay, p.x, p.z) < REACH) {
         lane.stop()
@@ -412,6 +430,10 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
       if (!truck.spraying) juice.pit('spray', model.position.x, model.position.z, isPlayer)
     }
     truck.spraying = jet !== null
+    if (pit.time >= FUEL.from && !truck.pumping) {
+      truck.pumping = true
+      juice.pit('pump', model.position.x, model.position.z, isPlayer)
+    }
     const at = ({ x, z }) => [model.position.x + axes.left.x * x + axes.forward.x * z, model.position.z + axes.left.z * x + axes.forward.z * z]
     for (; truck.guns < GUNS.length && GUNS[truck.guns].at <= pit.time; truck.guns++) {
       const { kind, wheel } = GUNS[truck.guns]
@@ -428,9 +450,9 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
     }
   }
 
-  // Off the road on the pits' side, not yet past its box, and with something to mend: the driver has chosen to stop.
+  // Off the road on the pits' side, not yet past its box, and with something to gain: the driver has chosen to stop.
   function turnedIn() {
-    if (race.phase !== 'racing' || player.health.out || player.health.health >= WORN) return false
+    if (race.phase !== 'racing' || player.health.out || !worthIt(player)) return false
     const { f, l } = toFrame(car.model.position.x, car.model.position.z)
     return l < -8.5 && l > -36 && f > -60 && f < BAY_FWD[bayOf(player)] + 4
   }
