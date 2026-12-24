@@ -14,6 +14,18 @@ Work by others used in this game.
 (https://sketchfab.com/ideehochzwei) is licensed under CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/).
 
+## Fishing boat
+
+- **Title:** [Fishing Boat](https://www.fab.com/listings/ecef8ba7-5115-4b72-a908-2c088caaca9b)
+- **Author:** [Charlie catling](https://www.fab.com/sellers/Charlie%20catling), on Fab
+- **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
+- **File:** `public/models/fishing_boat2.glb`
+- **Changes:** fewer triangles and parts, smaller compressed textures, resized, and the hull repainted on some boats
+
+"Fishing Boat" (https://www.fab.com/listings/ecef8ba7-5115-4b72-a908-2c088caaca9b) by Charlie catling
+(https://www.fab.com/sellers/Charlie%20catling) is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
 ## Wood texture
 
 - **Title:** [Wood019](https://ambientcg.com/view?id=Wood019)
