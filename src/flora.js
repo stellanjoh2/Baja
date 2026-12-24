@@ -39,17 +39,19 @@ import { nearParkedCar } from './parkedCars.js'
 import { nearTvVan } from './tvVan.js'
 import { nearLighthouse, SPOT as LIGHTHOUSE } from './lighthouse.js'
 import { nearBillboard } from './billboards.js'
-import { BEACH_PALMS, LOTS } from './neighbourhood.js'
+import { BEACH_PALMS, LOTS, onBeachfront, onTerrace } from './neighbourhood.js'
 import { nearVillas } from './villas.js'
-import { nearPowerLine } from './powerline.js'
+import { nearPowerLine, poleTops } from './powerline.js'
 import { MISSION_BOULDERS, MISSION_PEARS, MISSION_SAGUAROS, onMission, onMissionPaving } from './missionSite.js'
 import { nearFence } from './fences.js'
 import { nearYacht } from './yacht.js'
 import { barrierSpots } from './barriers.js'
 import { createGrass } from './grass.js'
+import { byHairpinStep } from './track/hairpinStep.js'
 import { roadBarrierSpots, ROAD_BARRIER_R } from './roadBarriers.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { markWood } from './softProps.js'
+import { createCliffs, onCliff } from './cliffs.js'
 
 // Stylized cactus pack, split by scripts/cacti_blender.py: Cactus_01/02 prickly pears (1.56 and 1.32 m at source),
 // Cactus_03/04 barrels (0.33 and 0.49 m). The scatter keeps its two groups of spots, so no random draw moves:
@@ -1935,14 +1937,20 @@ function boulderTint(p, tint, sample) {
   return tint
 }
 
-function addBoulders(drawn, parts, spots, rand) {
-  if (!spots.length) return
+// How much smaller than the boulder it replaces an outcrop is, across and in height.
+const OUTCROP = { width: 0.85, high: 0.8 }
+// One standing in the sea shows at least this many meters of itself, or it is a dark blot under the water.
+const OUTCROP_SHOWS = 1.8
+
+// The boulders are drawn by cliffs.js, all in its rock. Those on the rocky cliffs keep their shape, and a small
+// outcrop stands where each of the others was.
+function boulderRocks(parts, spots, rand) {
+  const rocky = []
   const tall = unitRock(parts)
   const dummy = new THREE.Object3D()
   const tint = new THREE.Color()
   const sample = [0, 0, 0]
-  const meshes = parts.map(({ geometry, material }) => new THREE.InstancedMesh(geometry, material, spots.length))
-  let j = 0
+  const outcrops = []
   for (const p of spots) {
     // Posed even when hidden, so the random stream and every other boulder stay put.
     const pose = boulderPose(p, rand, tall)
@@ -1952,18 +1960,18 @@ function addBoulders(drawn, parts, spots, rand) {
     dummy.rotation.set(pose.tx, pose.ty, pose.tz)
     dummy.scale.set(p.width, p.width * pose.lift, p.width)
     dummy.updateMatrix()
-    for (const mesh of meshes) {
-      mesh.setMatrixAt(j, dummy.matrix)
-      mesh.setColorAt(j, tint)
+    if (onCliff(p.x, p.z, p.width)) {
+      rocky.push({ matrix: dummy.matrix.clone(), color: tint.clone() })
+      continue
     }
-    j++
+    // A solid one (firstTurnRockSpots) fills its collider: what stops a truck has to show.
+    const solid = p.hx !== undefined
+    const width = p.width * (solid ? 1.1 : OUTCROP.width)
+    const ground = Math.min(terrainHeight(p.x, p.z), ...footprint(p.x, p.z, width * 0.3).map((q) => terrainHeight(q.x, q.z)))
+    const top = pose.y + tall * pose.lift * p.width
+    outcrops.push({ x: p.x, y: ground, z: p.z, width, high: Math.max(solid ? p.hy * 1.5 : 0, ground < WATER_LEVEL ? WATER_LEVEL + OUTCROP_SHOWS - ground : 0, (top - ground) * (solid ? 1 : OUTCROP.high)), turn: pose.ty })
   }
-  for (const mesh of meshes) {
-    mesh.count = j
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    drawn.push(mesh)
-  }
+  return { boulders: parts.map(({ geometry, material }) => ({ geometry, material, spots: rocky })), outcrops }
 }
 
 // Bare strip along the church's slab and the parking lot, for a plant's leaves or half a rock.
@@ -2032,6 +2040,8 @@ async function grassSpots(patches, avoid) {
         if (nearFoodTruck(x, z, 1) || nearParkedCar(x, z, 1) || nearTvVan(x, z, 1) || nearBillboard(x, z, 0.5)) continue
         const y = terrainHeight(x, z)
         if (y < WATER_LEVEL + 0.5) continue
+        // Not out of the rock face behind the palms by the tall bridge.
+        if (byHairpinStep(x, z, 5) && groundFace(x, z)?.ny < 0.8) continue
         groundColorAt(x, z, soil)
         spots.push({ x, y, z, cover, soil: [...soil] })
       }
@@ -2052,7 +2062,7 @@ export async function createFlora(scene, crowdSpots = [], physics = null) {
   placeGreenGroves(extraRand, nearCrowd, palms, groves, cacti)
   // Own seed, so adding rocks leaves the existing palm and cactus layout untouched.
   const rockRand = mulberry32(9137)
-  // First-turn roadside rocks use the same Megascans mesh/texture as the open-country ones.
+  // The first-turn roadside rocks are solid (buildWorld.js) and drawn with the rest.
   const boulders = [...placeBoulders(rockRand, nearCrowd, [...palms, ...cacti]), ...firstTurnRockSpots(), ...seaRockSpots()]
   // Hidden rather than dropped: the rocks and plants placed after these keep their layout.
   for (const b of boulders) b.hidden ||= Math.hypot(b.x - LIGHTHOUSE.x, b.z - LIGHTHOUSE.z) < LIGHTHOUSE_OPEN
@@ -2068,7 +2078,7 @@ export async function createFlora(scene, crowdSpots = [], physics = null) {
   ])
   const cactusKinds = new Map(cactusList.map((parts) => [parts[0].name, parts]))
   const bayRocks = bayRockSpots()
-  addBoulders(drawn, rock, [...offMission(boulders, MISSION_BOULDERS, 10), ...bayRocks], rockRand)
+  const rocks = boulderRocks(rock, [...offMission(boulders, MISSION_BOULDERS, 10), ...bayRocks], rockRand)
 
   const rockletKinds = rockletScene.children.map((o) => ({ parts: bakeParts(o), weight: ROCKLET_WEIGHT[o.name] ?? 1, spots: [] }))
   const totalWeight = rockletKinds.reduce((n, k) => n + k.weight, 0)
@@ -2266,6 +2276,22 @@ export async function createFlora(scene, crowdSpots = [], physics = null) {
   addInstances(drawn, palmKinds[leaner], overPalms, PALMS.scale, 0, overRand, PALM_STRETCH, true, true, PALM_SINK)
   addOverhangTrunks(overPalms, palmKinds[leaner].lean, physics)
   addInstanceGroups(scene, drawn, swayReach, WIND_GAIN)
-  const grassAvoid = [...taken, ...islandPalms.map((p) => ({ x: p.x, z: p.z, r: PALM_TRUNK })), ...bayTaken, ...overPalms.map((p) => ({ x: p.x, z: p.z, r: PALM_TRUNK }))]
+  // Last, with a seed of its own, so nothing above moves for it.
+  // Not `taken`: its circles allow for a boulder tipped on its side, which would fill the cliffs.
+  const inTheWay = [
+    ...poleTops().map((p) => ({ x: p.x, z: p.z, r: 2 })),
+    ...boulders.filter((b) => !b.hidden).map((b) => ({ x: b.x, z: b.z, r: b.width * 0.3 })),
+    ...[...palms, ...islandPalms, ...overPalms].map((p) => ({ x: p.x, z: p.z, r: 2 })),
+    ...crowdSpots.map((p) => ({ x: p.x, z: p.z, r: 2 })),
+    ...[...cacti, ...extraCacti, ...tankuRocks, ...roadside].map((p) => ({ x: p.x, z: p.z, r: p.r ?? 1 })),
+  ]
+  // The villas' green verge runs some way out from their lane.
+  const VERGE = 10
+  const built = [(x, z, r) => nearVillas(x, z, r + VERGE), (x, z, r) => nearVillaLane(x, z, r + VERGE), nearYacht, nearLighthouse, nearFence, nearPaddock, nearFoodTruck, nearParkedCar, nearTvVan, nearBillboard, nearPowerLine, onMission, onBeachfront, onTerrace]
+  const cliffRocks = await createCliffs(scene, {
+    ...rocks,
+    free: (x, z, r) => !grassGround(x, z) && !built.some((near) => near(x, z, r)) && inTheWay.every((c) => Math.hypot(c.x - x, c.z - z) >= c.r + r),
+  })
+  const grassAvoid = [...taken, ...cliffRocks, ...islandPalms.map((p) => ({ x: p.x, z: p.z, r: PALM_TRUNK })), ...bayTaken, ...overPalms.map((p) => ({ x: p.x, z: p.z, r: PALM_TRUNK }))]
   grassSpots(lawns, grassAvoid).then((spots) => createGrass(scene, spots, { clock: WIND_CLOCK, gain: WIND_GAIN }))
 }

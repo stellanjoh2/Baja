@@ -3,11 +3,11 @@ import { GLTFLoader } from './loaders.js'
 import { BOAT_BERTHS } from './beachfront.js'
 import { markAfloat } from './seaLight.js'
 import { WATER_LEVEL } from './track.js'
-import { RED_FADED, TEAL, YELLOW_FADED } from './palette.js'
+import { RED_FADED, YELLOW_FADED } from './palette.js'
 import { recolor } from './recolor.js'
 import { mergeProp } from './mergeProp.js'
 
-const MODEL_URL = '/models/fishing_boat.glb'
+const MODEL_URL = '/models/fishing_boat2.glb'
 
 // Bays the chase camera looks into. The villas' own boats are in BOAT_BERTHS.
 // Bow is model +Z.
@@ -18,21 +18,24 @@ const SPOTS = [
 ]
 
 // Jetskis are 3.3 m at file scale. The yacht is a 40 m hull brought up to 70 m.
-// The source boat is 6.2 m; four times that still sits under the yacht and reads from the road.
+// The boat is built at this length (scripts/fishing_boat_blender.py): under the yacht, and it reads from the road.
 const LENGTH = 24.8
-// Keel sits near y = -123, the rudder tops out near y = -5, and the deck and
-// fish-hold start near y = 55. This line runs through the middle of the hull.
-const WATERLINE = 42
+// Meters above the keel. The pivot sits 0.5 above the sea, so the sea meets the hull at 4.2, on the
+// painted stripe: the deck (5.1) is 0.9 above it and the lowest rail (6.3) 2.1.
+const WATERLINE = 4.7
 
-// Hull paint by berth `paint` id. The source hull is HULL; whites, wood and trim stay.
-const HULL = 0x0088a0
-const PAINTS = [TEAL, RED_FADED, YELLOW_FADED]
+// Hull paint by berth `paint` id; 0 is the boat's own green. HULL is that green as it sits in the
+// texture. The match is wide enough for its worn patches and stops short of the wood and the cabin.
+const HULL = 0x314322
+const HULL_MATCH = [0.18, 0.26]
+const PAINTS = [null, RED_FADED, YELLOW_FADED]
 
 function repaint(root, paint, cache) {
+  if (!PAINTS[paint]) return
   root.traverse((o) => {
-    if (!o.isMesh || !o.material.map) return
+    if (o.material?.name !== 'BoatHull') return
     const key = `${o.material.uuid}:${paint}`
-    if (!cache.has(key)) cache.set(key, recolor(o.material, HULL, PAINTS[paint]))
+    if (!cache.has(key)) cache.set(key, recolor(o.material, HULL, PAINTS[paint], ...HULL_MATCH))
     o.material = cache.get(key)
   })
 }
@@ -45,7 +48,7 @@ export async function createFishingBoats(scene) {
   const center = box.getCenter(new THREE.Vector3())
   root.traverse((o) => {
     if (!o.isMesh) return
-    o.castShadow = true
+    o.castShadow = !o.material.transparent
     o.receiveShadow = true
     const mats = Array.isArray(o.material) ? o.material : [o.material]
     for (const mat of mats) {

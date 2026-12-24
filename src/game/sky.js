@@ -16,6 +16,7 @@ import {
 } from 'three/tsl'
 import { setAmbientDust } from '../ambientDust.js'
 import { setCruiseShipBrightness } from '../cruiseShip.js'
+import { setCliffRock } from '../track/cliffRock.js'
 import { setFoliageHue, setLeafFinish, setPalmBrightness, setWind } from '../flora.js'
 import { setGrassLook } from '../grass.js'
 import { LOOK } from '../look.js'
@@ -120,7 +121,7 @@ export async function createSky({ renderer, scene, debug }) {
   let underwater = false
   // The fog and the sky while the lens is under water (cameras/sink.js); applyLook keeps the ones for above.
   const dryFog = { color: new THREE.Color(), near: 0, far: 1, opacity: 0, raw: 0 }
-  const seaFog = { color: new THREE.Color(0.012, 0.2, 0.26), near: 3, far: 34, opacity: 1, raw: 1 }
+  const seaFog = { color: new THREE.Color(0.012, 0.216, 0.25), near: 3, far: 34, opacity: 1, raw: 1 }
   function useFog() {
     const f = underwater ? seaFog : dryFog
     fogSky.value.copy(f.color)
@@ -153,6 +154,7 @@ export async function createSky({ renderer, scene, debug }) {
     setAmbientDust(s.dustMotes, s.dustClouds)
     setCruiseShipBrightness(s.cruiseShipBrightness)
     setWoodLook(s.woodBrightness, s.woodSaturation)
+    setCliffRock(s.cliffRock)
     renderer.toneMappingExposure = s.exposure
     sun.color.set(s.sunColor)
     sun.intensity = s.sunIntensity

@@ -501,7 +501,9 @@ function createGauges(chassis) {
 // Rear lamps as on a road truck: tail lamps always glow dim, the stop lamps and tail
 // lenses flare when the brake pedal is down, and the reverse lamps light in reverse.
 const TAIL_GLOW = 0.45
-const TAIL_STOP = 3.4
+const TAIL_STOP = 1.2
+// The touch of blue keeps strong red from turning orange in the tone mapping.
+const LAMP_RED = 0xff003f
 const STOP_GLOW = 6.5
 const REVERSE_GLOW = 3
 
@@ -522,8 +524,8 @@ function createLamps(model) {
     }
     return mat
   }
-  const stop = own(['BrakeLight_L', 'BrakeLight_R'], null)
-  const tail = own(['Taillight_L', 'Taillight_R'], 0xff1a0a)
+  const stop = own(['BrakeLight_L', 'BrakeLight_R'], LAMP_RED)
+  const tail = own(['Taillight_L', 'Taillight_R'], LAMP_RED)
   const reverse = own(['ReverseLight_L', 'ReverseLight_R'], 0xfff4e6)
   let brakeLevel = 0
   let reverseLevel = 0

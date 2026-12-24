@@ -1056,6 +1056,87 @@ for s, side in ((1, 'L'), (-1, 'R')):
     panel([(0.849, -2.198), (0.888, -2.117)], 0.068, 0.020, 'orange')
     p.build(f'Headlight_{side}')
 
+# ---------- tail lamps that wrap round the rear corners ----------
+# A black frame and a smoked red lens that lie on the body's skin, with raised bars: tail lamps at the top and
+# bottom, brake lamps between them, and the reverse lamp in the middle. truck.js lights each kind by its name.
+for o in [o for o in O if o.name.startswith(('Taillight', 'BrakeLight', 'ReverseLight'))]:
+    O.remove(o)
+LAMP_LOW, LAMP_HIGH = 1.352, 1.688
+
+
+def lamp_skin(z, count=64):
+    """The body's outline round the left rear corner at height z: (x, y), evenly spaced, and its length."""
+    core = V(0.70, 2.17, z)
+    pts = [V(0.689, 2.30, z)]
+    for i in range(40):  # rays that fan out from inside the corner
+        a = math.radians(88 - 118 * i / 39)
+        d = V(math.cos(a), math.sin(a), 0)
+        hit = surface(['Body'], core + d * 0.6, -d)
+        if hit and hit.x > pts[-1].x + 1e-4:
+            pts.append(hit)
+    run = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        run.append(run[-1] + (b - a).length)
+    at = np.linspace(0, run[-1], count)
+    return np.interp(at, run, [p.x for p in pts]), np.interp(at, run, [p.y for p in pts]), run[-1]
+
+
+LAMP_ROWS = [(z, *lamp_skin(z)) for z in np.linspace(LAMP_LOW, LAMP_HIGH, 9)]
+
+
+def on_lamp(s, u, z, out):
+    """The point u meters round the corner from the tailgate, at height z, `out` off the body."""
+    def at(u):
+        rows = [(np.interp(u, np.linspace(0, n, len(x)), x), np.interp(u, np.linspace(0, n, len(x)), y)) for _, x, y, n in LAMP_ROWS]
+        return [np.interp(z, [r[0] for r in LAMP_ROWS], [q[k] for q in rows]) for k in (0, 1)]
+    (x, y), (ax, ay), (bx, by) = at(u), at(max(u - 0.02, 0)), at(u + 0.02)
+    n = V(ay - by, bx - ax, 0).normalized()
+    n = n if n.y + n.x > 0 else -n
+    return V(s * (x + n.x * out), y + n.y * out, z)
+
+
+def lamp_edges(u, inset):
+    """Bottom and top of the lamp: it gets a little lower towards its front end, and its corners are cut."""
+    t = u / LAMP_LONG
+    cut = 0.020 * max(0, 1 - (u - inset) / 0.016) + 0.026 * max(0, 1 - (LAMP_LONG - inset - u) / 0.024)
+    return LAMP_LOW + 0.030 * t * t + inset + cut, LAMP_HIGH - 0.045 * t * t - inset - cut
+
+
+LAMP_LONG = 0.292
+# Close together round the corner itself, far apart where the body is nearly flat.
+LAMP_COLUMNS = (0.016, 0.06, 0.105, 0.124, 0.143, 0.162, 0.185, 0.225, LAMP_LONG - 0.024)
+for s, side in ((1, 'L'), (-1, 'R')):
+    def slab(p, us, low, high, outs, color, shade=0, mat=None):
+        """outs: (share of the height, distance off the body) from the bottom edge to the top one."""
+        p.loft([[on_lamp(s, u, low(u) + (high(u) - low(u)) * q, o) for q, o in outs] for u in us], color, shade, mat=mat)
+
+    def bar(p, low, high, first, last, out, color, shade=0, mat=None):
+        us = [first] + [u for u in LAMP_COLUMNS if first + 0.012 < u < last - 0.012] + [last]
+        # Bars lean with the lens, which gets lower towards the front.
+        share = lambda z: (z - LAMP_LOW) / (LAMP_HIGH - LAMP_LOW)
+        level = lambda z, u: LAMP_LOW + 0.030 * (u / LAMP_LONG) ** 2 + share(z) * (LAMP_HIGH - LAMP_LOW - 0.075 * (u / LAMP_LONG) ** 2)
+        slab(p, us, lambda u: level(low, u), lambda u: level(high, u), [(0, 0.012), (0.10, out), (0.90, out), (1, 0.012)], color, shade, mat)
+
+    p = Part()
+    slab(p, (0, *LAMP_COLUMNS, LAMP_LONG), lambda u: lamp_edges(u, 0)[0], lambda u: lamp_edges(u, 0)[1],
+         [(0, -0.025), (0, 0.012), (0.03, 0.018), (0.97, 0.018), (1, 0.012), (1, -0.025)], 'black', 0)
+    slab(p, (0.011, *LAMP_COLUMNS, LAMP_LONG - 0.011), lambda u: lamp_edges(u, 0.011)[0], lambda u: lamp_edges(u, 0.011)[1],
+         [(0, 0.010), (0.04, 0.023), (0.3, 0.027), (0.7, 0.027), (0.96, 0.023), (1, 0.010)], 'red', 3, 'M_Red')
+    p.build(f'TaillightHousing_{side}')
+
+    END = LAMP_LONG - 0.030
+    p = Part()
+    for low, high in ((1.632, 1.660), (1.590, 1.618), (1.422, 1.450), (1.380, 1.408)):
+        bar(p, low, high, 0.024, END, 0.034, 'red', 0, 'M_TailLight')
+    p.build(f'Taillight_{side}')
+    p = Part()
+    for low, high in ((1.548, 1.576), (1.464, 1.492)):
+        bar(p, low, high, 0.024, END, 0.034, 'red', 0, 'M_Brake')
+    p.build(f'BrakeLight_{side}')
+    p = Part()
+    bar(p, 1.504, 1.536, 0.024, 0.105, 0.034, 'white', 0, 'M_Reverse')
+    p.build(f'ReverseLight_{side}')
+
 # ---------- exhaust: one pipe a side, from the gearbox over the axle and out under the rear bumper ----------
 # The origin of each part is the middle of its mouth: truck.js lights the flames there.
 finish('M_Exhaust', 'M_Metal_Dark', 0.36, 0.9)

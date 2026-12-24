@@ -13,6 +13,7 @@ import { createRace } from './race.js'
 import { PLAYER_SLOT } from './rivals.js'
 import { gridPose, START_POINTS } from './track.js'
 import { settings } from './settings.js'
+import { createSkidmarks } from './skidmarks.js'
 import { createTuner } from './tuner.js'
 import { connectReward } from './game/nitroReward.js'
 import { actions, keys, readInput } from './game/input.js'
@@ -40,6 +41,7 @@ import { createRenderer, fallBackToWebGL } from './game/renderer.js'
 import { createFriendRace, friendRaceWanted } from './net/friendRace.js'
 import { createTruckLife } from './game/truckLife.js'
 import { createLampFlares } from './lampFlares.js'
+import { SUNK_FLARES } from './lampShafts.js'
 import { createSimulation } from './game/simulate.js'
 import { createSinking, floorAt, seaAt } from './game/sinking.js'
 import { createSky } from './game/sky.js'
@@ -109,6 +111,8 @@ async function main() {
   const sinking = createSinking({
     body: car.body,
     canSink: () => settings.crashCam,
+    viewSide: () => sinkCam.side,
+    pace: sinkCam.scale,
     onSplash: sinkCam.hit,
     onSink() {
       crashCam.endCrash()
@@ -128,9 +132,10 @@ async function main() {
   })
   rivals.connectLife(life)
   const contacts = createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion, report: life.report })
-  const visuals = createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props })
+  const skidmarks = createSkidmarks(scene, 1 + rivals.list.length)
+  const visuals = createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks })
   const sim = createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals, sinking, life })
-  if (import.meta.env.DEV) Object.assign(globalThis.__baja, { car, rivals, sinking, sinkCam, fish, life, dramaCam, victoryCam })
+  if (import.meta.env.DEV) Object.assign(globalThis.__baja, { car, rivals, skidmarks, sinking, sinkCam, fish, life, dramaCam, victoryCam })
   const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam, victoryCam })
 
   const placer = import.meta.env.DEV
@@ -311,7 +316,7 @@ async function main() {
 
     props.lensFlare.update(dt)
     if (sinkCam.under) props.lensFlare.root.visible = false
-    sky.made.lampFlares.update(camera)
+    sky.made.lampFlares.update(camera, sinkCam.under ? SUNK_FLARES : 1)
     // Radial blur and the cool tint are the driving lens. Broadcast cuts, freecam, and the start shots stay clean.
     const playerCam = !game.placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2 && !crashView && !sinkView && !dramaView && !victoryView && !menuView
     grade.portal.update(game.paused ? 0 : dt, playerCam && !game.paused)

@@ -164,7 +164,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
   let joinOrder = 0
   // peerId -> driver
   const others = new Map()
-  // Leavers who already finished, so place() can still rank them.
+  // Finish times of those who left the room, so place() can still rank them. Back in the lobby is not gone.
   const goneTimes = []
 
   const voice = createVoice((state) => game.hud.setMic(state))
@@ -697,8 +697,8 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         d.racing = false
         d.ready = false
         if (mode === 'race' && d.remote) {
-          const theirs = d.remote.finishTime ?? d.finishTime
-          if (theirs != null) goneTimes.push(theirs)
+          // Still a driver here, so place() counts this time. In goneTimes too, it would count twice.
+          d.finishTime = d.remote.finishTime ?? d.finishTime
           game.hud.callout(`${(d.name || 'FRIEND').toUpperCase()} LEFT`, 2)
           d.remote = null
           d.rival = null

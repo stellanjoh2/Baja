@@ -10,8 +10,10 @@ import { BAY_BANK, BAY_SHOULDER, COAST_BANK, COAST_SHOULDER } from './seaRoads.j
 import { fromFinish, paddockInside, PAVE_HALF, paveInside } from './paddockGround.js'
 import { gorgeFloor, riverFloor } from './rivers.js'
 import { LAKE_AT, lakeShore } from './lake.js'
+import { byHairpinStep } from './hairpinStep.js'
 import { curveLean } from './lean.js'
 import { heightFrom, reachAt, WATER_LEVEL } from './terrain.js'
+import { cornerHeight, cutAt } from './cliffCut.js'
 import { turnWear } from './racingLine.js'
 import { groundLayers, groundTint } from './surface.js'
 
@@ -34,7 +36,7 @@ function groundCellSpan(x, z) {
   const lakeR = Math.hypot(ldx, ldz)
   const lakeShoreR = lakeShore(ldx, ldz)
   const inLake = lakeShoreR >= 8 && lakeR < lakeShoreR + 36
-  if (onDeepBank(x, z, y)) return 1
+  if (onDeepBank(x, z, y) || cutAt(x, z) > 0 || byHairpinStep(x, z, 8)) return 1
   if (y < WATER_LEVEL - 0.8 && land < 0.08 && !inRiver && !inLake && q.dist > 36) return q.dist < SEABED_NEAR ? 4 : 8
   // The terrace edge and its sand and lawns need the fine grid too.
   if (onTerrace(x, z, 6) || (z > BEACHFRONT.walkZ - 10 && onBeachfront(x, z))) return 1
@@ -145,7 +147,8 @@ export function groundGrid() {
   const paint = (dst, x, z) => {
     const q = closest(x, z)
     const rim = x === x0 || x === x1 || z === z0 || z === z1
-    const h = heightFrom(x, z, q)
+    const known = cornerHeight(x, z)
+    const h = Number.isNaN(known) ? heightFrom(x, z, q) : known
     const y = rim && h < WATER_LEVEL - 3 ? SEABED_Y : h
     positions[dst * 3] = x
     positions[dst * 3 + 1] = y

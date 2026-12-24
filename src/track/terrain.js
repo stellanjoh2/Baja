@@ -47,6 +47,10 @@ import { laneGrade, setLaneGround, villaBeach, villaTerrace } from './villaGroun
 import { missionPad } from './missionGround.js'
 import { yachtBasin } from './mooring.js'
 import { digDeeps } from './deeps.js'
+import { cutWall } from './cliffWalls.js'
+import { bridgeBank } from './bridgeBanks.js'
+import { hairpinStep } from './hairpinStep.js'
+import { cutAt, cutCliffs } from './cliffCut.js'
 
 // Wide canyons push the reset line out so their floor is drivable up to the walls.
 // The beach loop pulls it in: along the park fence, so nobody cuts through, and on the outside,
@@ -164,8 +168,12 @@ export function heightFrom(x, z, q, leaning = true) {
   h = villaBeach(x, z, h)
   h = missionPad(x, z, h, q)
   h = yachtBasin(x, z, h)
-  if (leaning) h = digDeeps(x, z, h, q.dist)
-  return laneGrade(x, z, h, q)
+  if (leaning) {
+    h = bridgeBank(digDeeps(x, z, cutWall(h, q, reachAt(q), heightFrom), q.dist), q)
+    h = hairpinStep(h, x, z, q, (ax, az) => heightFrom(ax, az, closest(ax, az)))
+  }
+  h = laneGrade(x, z, h, q)
+  return leaning ? h - cutAt(x, z) : h
 }
 
 // Drivable surface: the ground, or the bridge deck where it spans the river.
@@ -176,7 +184,8 @@ export function terrainHeight(x, z) {
   return h
 }
 
-// The ground before the curves were banked (lean.js) and the sea was dug deeper (deeps.js). Only for deciding whether a seeded plant, rock or
+// The ground before the curves were banked (lean.js), the sea was dug deeper (deeps.js)
+// and the cliffs were cut (cliffWalls.js, bridgeBanks.js, hairpinStep.js, cliffCut.js). Only for deciding whether a seeded plant, rock or
 // spectator fits: a spot that flips there moves every one drawn after it. Stand them on terrainHeight.
 export function plotHeight(x, z) {
   const q = closest(x, z)
@@ -236,6 +245,7 @@ function lowestRoad() {
   return low
 }
 export const WATER_LEVEL = lowestRoad() - WATER_CLEARANCE + SEA_LIFT
+cutCliffs({ height: (x, z) => heightFrom(x, z, closest(x, z)), past: pastReach, water: WATER_LEVEL })
 
 export const TRACK_LENGTH = LENGTH
 export const TRACK_HALF = ROAD_HALF

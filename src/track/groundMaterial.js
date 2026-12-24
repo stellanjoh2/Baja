@@ -19,6 +19,7 @@ import {
   normalize,
   normalMap,
   positionWorld,
+  sign,
   sin,
   smoothstep as smoothstepNode,
   sqrt,
@@ -60,6 +61,8 @@ import {
 } from './groundCover.js'
 import { decodePackedNormal, loadGroundTexture } from './groundTextures.js'
 import { setFresnelShare } from '../seaLight.js'
+import { LEDGE_SAND, ROCK_FRESNEL, rockAt, wetNode } from './cliffRock.js'
+import { WATER_LEVEL } from './terrain.js'
 
 // Seen from straight above, a texture smears down a steep bank. Where the ground is steeper than
 // SLOPE (cosines: none of it to all of it) it is projected from the side as well, along world x and
@@ -209,7 +212,40 @@ function lawnFromPatches(world) {
   return radius
 }
 
-function groundMaterial() {
+// Cosines: all rock at the first, none at the second. Gentler than SLOPE, since these banks lie at about 35 degrees.
+const ROCKY = [0.83, 0.925]
+
+// Lays the cliff rock over the soil. Joints and hollows give way to sand first, so the rim is broken by whole blocks.
+function rockOver(soil, lobes, grassAmt) {
+  const n = normalize(slopeNormal()).toVar()
+  // The drawn triangle's own normal. Where a wall turns or meets flat ground the shared vertex normals point well
+  // off it, and rock laid on by them alone smears.
+  const drawn = normalize(cross(dFdx(positionWorld), dFdy(positionWorld)))
+  const face = drawn.mul(sign(drawn.y)).toVar()
+  const rock = rockAt(normalize(n.add(face.mul(2))), 1.5)
+  const deep = smoothstepNode(-3, -1.2, positionWorld.y.sub(WATER_LEVEL))
+  const steep = float(1).sub(smoothstepNode(ROCKY[0], ROCKY[1], mix(n.y, face.y, 0.6))).mul(attribute('cliff', 'float')).mul(deep)
+  const cover = smoothstepNode(0.4, 0.56, steep.add(rock.height.sub(0.6).mul(0.45)).add(lobes.mul(0.16)))
+    .mul(smoothstepNode(0, 0.12, steep))
+    // Grass holds on to a slope, not to a face.
+    .mul(float(1).sub(grassAmt.mul(0.8).mul(float(1).sub(smoothstepNode(0.5, 0.9, steep)))))
+    .toVar()
+  const wet = wetNode(rock.height)
+  // Sand settles on the blocks' tops.
+  const ledge = smoothstepNode(0.42, 0.8, rock.bump.y).mul(0.5)
+  const tangent = normalize(vec3(1, 0, 0).sub(n.mul(n.x)))
+  const bent = normalize(vec3(dot(rock.bump, tangent), dot(rock.bump, cross(tangent, n)), 1)).mul(0.5).add(0.5)
+  return {
+    color: mix(soil.color, mix(rock.color, LEDGE_SAND, ledge).mul(mix(1, 0.5, wet)), cover),
+    normal: mix(soil.normal, bent, cover),
+    rough: mix(soil.rough, mix(0.95, 0.55, wet), cover),
+    cover,
+  }
+}
+
+// rocky: the ground of the cliffs. It has no asphalt, whose three textures make room for the rock's two (all 16
+// are taken otherwise), and whose `road` attribute makes room for `cliff` (cliffMap.js).
+function groundMaterial(rocky = false) {
   const luma = vec3(0.2126, 0.7152, 0.0722)
   const weights = attribute('layers', 'vec4')
   const world = uv()
@@ -266,7 +302,7 @@ function groundMaterial() {
   const dust = float(1).sub(smoothstepNode(3, 16, min(endReach, sideReach))).mul(0.22)
   const cover = clampNode(max(max(tongue, drift), dust), 0, 1)
   // Soft fade at the rim so asphalt does not hard-cut into sand; past the edge line sand wins.
-  const paved = float(1).sub(cover).mul(smoothstepNode(0, 1.4, road.w)).mul(smoothstepNode(0, 1.4, road.z))
+  const paved = rocky ? float(0) : float(1).sub(cover).mul(smoothstepNode(0, 1.4, road.w)).mul(smoothstepNode(0, 1.4, road.z))
 
   const soil = w[0].add(w[1])
   const gravel = samplePacked(world, GRAVEL, luma, soil)
@@ -305,6 +341,17 @@ function groundMaterial() {
   const baseRough = mix(blend('rough').mul(0.15).add(0.83), worn.rough, wearAmt)
   const soilRough = mix(mix(baseRough, gravel.rough, gravelAmt), grass.rough, grassAmt)
 
+  if (rocky) {
+    const tint = attribute('color', 'vec3').mul(variation)
+    const ground = rockOver({ color: soilColor.mul(tint), normal: soilNormal, rough: soilRough }, lobes, grassAmt)
+    const material = new THREE.MeshPhysicalNodeMaterial({ metalness: 0 })
+    material.colorNode = ground.color
+    material.normalNode = normalMap(ground.normal)
+    material.roughnessNode = ground.rough
+    setFresnelShare(material, mix(float(1).sub(grassAmt), ROCK_FRESNEL, ground.cover))
+    return material
+  }
+
   const material = new THREE.MeshPhysicalNodeMaterial({ metalness: 0 })
   material.colorNode = mix(mix(soilColor, asphalt.color, paved), roadRocks.color, roadAmt)
     .mul(attribute('color', 'vec3'))
@@ -323,3 +370,5 @@ export function terrainMaterial() {
   if (!sharedTerrain) sharedTerrain = groundMaterial()
   return sharedTerrain
 }
+
+export const rockyTerrainMaterial = () => groundMaterial(true)

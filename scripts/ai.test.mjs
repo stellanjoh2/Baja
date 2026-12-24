@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { DIFFICULTY, DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from '../src/ai.js'
 import { TRACK_HALF, TRACK_LENGTH, addBridgeCollider, addGroundCollider, gridPose, groundGrid } from '../src/track.js'
 import { createBarrierGlide } from '../src/barrierGlide.js'
+import { addHairpinCollider } from '../src/track/hairpinWall.js'
 import { hitCost } from '../src/game/damage.js'
 import { createTruckBody, createVehicle, forEachShellContact } from '../src/vehicle.js'
 
@@ -36,6 +37,7 @@ world.timestep = DT
 const { positions, indices } = groundGrid()
 addGroundCollider(world, RAPIER, positions, indices)
 addBridgeCollider(world, RAPIER)
+addHairpinCollider(world, RAPIER)
 
 const random = rng(seed)
 const specs = solo ? [DRIVERS[0]] : [...DRIVERS, { name: 'Player', pace: 0.9, nitroChance: 0.5, bias: 0, isPlayer: true }].map((d) => (calm ? { ...d, wild: 0 } : d))

@@ -24,18 +24,26 @@ dependency order: each may import only from files above it.
 | `rivers.js` | river beds and the gorge | 77 |
 | `lake.js` | lake shore, bowl and banks | 139 |
 | `villaGround.js` | villa terrace, beach and lane | 124 |
-| `terrain.js` | `terrainHeight`, `onPavement`, `isOffLimits`, `WATER_LEVEL` | 247 |
+| `terrain.js` | `terrainHeight`, `onPavement`, `isOffLimits`, `WATER_LEVEL` | 275 |
 | `racingLine.js` | turn curvature and wear | 71 |
 | `surface.js` | ground tint, beach cover, layer weights | 174 |
-| `groundMesh.js` | ground grid and collider | 300 |
+| `groundMesh.js` | ground grid and collider | 331 |
 | `deeps.js` | deeper sea floor where trucks go in | 76 |
 | `asphalt.js` | asphalt shader helpers | 56 |
 | `groundCover.js` | grass, gravel, forest patches, `groundColorAt` | 255 |
 | `groundTextures.js` | the ground textures | 24 |
-| `groundMaterial.js` | the terrain shader | 322 |
+| `cliffWalls.js` | banks beside the road made sheer: the headland's lagoon side and the one below the church | 78 |
+| `cliffCut.js` | makes all other cliffs steeper below their brinks; used by `terrain.js` | 197 |
+| `cliffMap.js` | finds the cliffs: tall steep banks out of a truck's reach | 92 |
+| `cliffRock.js` | the cliff rock (the ground's `desert` texture) and its on/off switch; `src/cliffs.js` stands ledges, blocks and outcrops in it, `src/cliffEdge.js` lays the rock edge along the brinks | 143 |
+| `rockStrip.js` | chipped rock surfaces through rows of points | 34 |
+| `hairpinStep.js` | the rock step between the legs of the last hairpin: level road above, a face down to the lower one | 122 |
+| `hairpinWall.js` | holds trucks off that face; `scripts/hairpin-wall.test.mjs` drives at it | 73 |
+| `bridgeBanks.js` | level ground and rock faces at the corners of both bridges | 50 |
+| `groundMaterial.js` | the terrain shader | 374 |
 | `bridgeDeck.js` | the bridge deck shader | 97 |
 | `startArch.js` | the start arch | 97 |
-| `buildWorld.js` | puts it all in the scene | 199 |
+| `buildWorld.js` | puts it all in the scene | 273 |
 
 ## `src/game/` and `src/cameras/`
 
@@ -69,6 +77,7 @@ dependency order: each may import only from files above it.
 | `cameras/sink.js` | the sinking scene: slow motion, the lens going under, splash, water on the glass | 270 |
 | `cameras/drama.js` | the pit stop shots, and the slow orbit round the exploded truck | 173 |
 | `cameras/victory.js` | after the finish: slow-motion photo finish, then cuts between the truck, the helicopter and the island (`SHOTS`) | 291 |
+| `skidmarks.js` | the marks tires leave while braking or drifting, black on asphalt and brown on dirt: one draw, faded by the shader. `scripts/skidmarks.test.mjs` checks they stay on the ground | 333 |
 | `curiousFish.js` | the fish that gather round the truck in the sinking scene; models from `scripts/fish_blender.py` | 311 |
 | `cameras/fps.js` | driver view, head bob, gaze on the truck ahead | 178 |
 | `cameras/replay.js` | auto-race cuts, helicopter, drone and crowd shots | 190 |

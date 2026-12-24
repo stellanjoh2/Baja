@@ -8,6 +8,11 @@ import { clamp } from '../track/math.js'
 import { setShellSolid } from '../vehicle.js'
 import { swellAt } from '../water.js'
 
+const smooth01 = (t) => {
+  const k = clamp(t, 0, 1)
+  return k * k * (3 - 2 * k)
+}
+
 // The roof stands 2.65 m over the body's foot, which rests half a meter off the bed: in this much water the
 // whole truck goes under.
 export const UNDER_DEPTH = 3.2
@@ -35,9 +40,30 @@ const SOLID_AFTER = 0.3
 const HOLD_Y = 2.6
 const HOLD_TURN = 1.4
 const FLOAT = 0.74
-// Going under, the engine pulls the nose down and it rolls a little (rad/s²).
-const NOSE_DOWN = 0.75
-const ROLL = 0.3
+// Two tons in water, after tests that sank real cars (reviewed by McDonald and Giesbrecht, Aviat Space Environ Med
+// 2013): the engine end goes down and the angle only grows, one that came in on its side or roof rights itself, air
+// leaves through the trunk, and it meets the bed nose first and settles on its wheels. So: slow to start turning,
+// slow to stop, never back and forth, and the pitch the one thing that keeps moving. The roof leans a little toward
+// the lens, so the scene never shows its belly. Radians and seconds; the dampings are high enough to stop any rebound.
+const LEAN = 0.12
+const RIGHTING = 40
+const RIGHTING_HOLD = 12.6
+const NOSE_FROM = 0.05
+const NOSE_MOST = 0.72
+const NOSE_TIME = 3.8
+const AIR_OUT = 2.1
+const PITCHING = 7
+const PITCHING_HOLD = 5.6
+const TURN_HOLD = 2.5
+const MOST_SPIN = 12
+// It sinks this fast on the screen (m/s), and takes about 1 / SINK_GRIP seconds to get there. Both in real time, so it
+// goes down at one steady speed through slow motion and out of it again. Its pose keeps time the same way.
+const SINK_SPEED = 0.95
+// Rolled over it has its broad side to the water and the cab still full of air, and goes down at this share of that.
+const SINK_ROLLED = 0.3
+// Nose down it also slides forward, the way it points: this fast at 45 degrees.
+const GLIDE = 1.1
+const SINK_GRIP = 3.5
 
 // The bed, or the ground, without the bridge decks that stand over it.
 export function bedAt(x, z) {
@@ -71,14 +97,17 @@ export function headedForWater(p, v) {
   return false
 }
 
-// canSink(): whether the sinking scene may run. onSplash(at, velocity, sinks) and onSink() as each starts.
-export function createSinking({ body, canSink, onSplash, onSink }) {
+// canSink(): whether the sinking scene may run. viewSide(): which of the truck's sides the lens is on, 1 for its own +X.
+// pace(): how fast the world runs, under 1 in slow motion. onSplash(at, velocity, sinks) and onSink() as each starts.
+export function createSinking({ body, canSink, viewSide = () => 1, pace = () => 1, onSplash, onSink }) {
   // 'dry', 'splash' (shown, then reset) or 'sink' (the scene runs until finish()).
   let state = 'dry'
   let time = 0
+  // Seconds under water as the player sees them, slow motion or not.
+  let screen = 0
+  let paced = 1
   let headed = 0
   let over = false
-  let roll = 1
   let solid = false
 
   // Will it go under before the water has stopped it?
@@ -94,6 +123,8 @@ export function createSinking({ body, canSink, onSplash, onSink }) {
   function reset() {
     state = 'dry'
     time = 0
+    screen = 0
+    paced = 1
     headed = 0
     over = false
     if (solid) setShellSolid(body, false)
@@ -122,23 +153,57 @@ export function createSinking({ body, canSink, onSplash, onSink }) {
       grip = leaving ? HOLD_BANK : HOLD_DEEP * under
     }
     const along = Math.exp(-grip * dt)
-    body.setLinvel({ x: v.x * along + pullX, y: v.y * Math.exp(-HOLD_Y * under * dt), z: v.z * along + pullZ }, true)
-    body.setGravityScale(1 - FLOAT * under, true)
+    const sinks = state === 'sink'
+    const speed = pace()
+    if (sinks && grip === HOLD_DEEP * under) {
+      const q = body.rotation()
+      const down = Math.max(0, 2 * (q.w * q.x - q.y * q.z))
+      const slide = (GLIDE * 1.41 * down * (1 - along)) / speed
+      pullX += 2 * (q.x * q.z + q.w * q.y) * slide
+      pullZ += (1 - 2 * (q.x * q.x + q.y * q.y)) * slide
+    }
+    // Slow motion begins or ends: the same speed and spin on the screen, or it would lunge as time picks up.
+    const change = sinks ? paced / speed : 1
+    paced = speed
+    const turned = body.rotation()
+    const upright = clamp((1 - 2 * (turned.x * turned.x + turned.z * turned.z)) / 0.75, 0, 1)
+    const fall = (-SINK_SPEED * (SINK_ROLLED + (1 - SINK_ROLLED) * upright)) / speed
+    let vy = sinks ? fall + (v.y * change - fall) * Math.exp((-SINK_GRIP / speed) * under * dt) : v.y * Math.exp(-HOLD_Y * under * dt)
+    // Once the splash is over nothing throws it about, a knock on the bed included.
+    if (sinks && screen > 0.6) vy = clamp(vy, (-2 * SINK_SPEED) / speed, SINK_SPEED / speed)
+    body.setLinvel({ x: v.x * along + pullX, y: vy, z: v.z * along + pullZ }, true)
+    body.setGravityScale(1 - (sinks ? 1 : FLOAT) * under, true)
     const w = body.angvel()
-    const turn = Math.exp(-HOLD_TURN * under * dt)
+    const turn = Math.exp(-HOLD_TURN * under * dt) * Math.min(change, MOST_SPIN / Math.max(0.01, Math.hypot(w.x, w.y, w.z)))
     let x = w.x * turn
     let y = w.y * turn
     let z = w.z * turn
-    if (state === 'sink') {
+    if (sinks) {
       const q = body.rotation()
       const fx = 2 * (q.x * q.z + q.w * q.y)
       const fy = 2 * (q.y * q.z - q.w * q.x)
       const fz = 1 - 2 * (q.x * q.x + q.y * q.y)
-      // Positive turn about the truck's own x is nose down. Eases off as it gets steep.
-      const dive = NOSE_DOWN * under * clamp((fy + 0.6) / 0.4, 0, 1) * dt
-      x += (1 - 2 * (q.y * q.y + q.z * q.z)) * dive + fx * ROLL * roll * under * dt
-      y += 2 * (q.x * q.y + q.w * q.z) * dive + fy * ROLL * roll * under * dt
-      z += 2 * (q.x * q.z - q.w * q.y) * dive + fz * ROLL * roll * under * dt
+      const rx = 1 - 2 * (q.y * q.y + q.z * q.z)
+      const ry = 2 * (q.x * q.y + q.w * q.z)
+      const rz = 2 * (q.x * q.z - q.w * q.y)
+      const step = dt / speed
+      screen += step * under
+      // On the bed the tail comes down after the nose, and it lies as the bed has it once it is the right way up.
+      const clear = clamp((p.y - floorAt(p.x, p.z) - 0.3) / 1.2, 0, 1)
+      const free = under * Math.max(1 - upright, 0.35 + 0.65 * clear)
+      const side = viewSide()
+      // Turned this much by a spring and its damping in one step, as seen on the screen.
+      const push = (off, rate, spring, hold) => ((spring * off) / speed - hold * rate) * step * free
+      // How far it has rolled about its own length: 0 upright, positive with +X up.
+      const rolled = Math.atan2(ry, 1 - 2 * (q.x * q.x + q.z * q.z))
+      const roll = push(clamp(-LEAN * side - rolled, -1.2, 1.2), x * fx + y * fy + z * fz, RIGHTING, RIGHTING_HOLD)
+      // Positive about the truck's own x is nose down.
+      const nose = -(NOSE_FROM + (NOSE_MOST - NOSE_FROM) * smooth01(screen / NOSE_TIME)) * clear
+      const dive = push(clamp(Math.asin(clamp(fy, -1, 1)) - nose, -0.9, 0.9), x * rx + y * ry + z * rz, PITCHING, PITCHING_HOLD)
+      const swing = push(0, y, 0, TURN_HOLD)
+      x += rx * dive + fx * roll
+      y += ry * dive + fy * roll + swing
+      z += rz * dive + fz * roll
     }
     body.setAngvel({ x, y, z }, true)
   }
@@ -154,7 +219,6 @@ export function createSinking({ body, canSink, onSplash, onSink }) {
         const sinks = canSink() && sinksFrom(p, v)
         state = sinks ? 'sink' : 'splash'
         time = 0
-        roll = Math.random() < 0.5 ? -1 : 1
         onSplash(p, v, sinks)
         if (sinks) onSink()
         return 'wait'
@@ -189,6 +253,8 @@ export function createSinking({ body, canSink, onSplash, onSink }) {
     reset,
     // The scene has played out.
     finish() { over = true },
+    // Seconds since the last big air left the cab, as seen on the screen. Negative before.
+    get aired() { return state === 'sink' ? screen - AIR_OUT : -1 },
     get wet() { return state !== 'dry' },
     get sinking() { return state === 'sink' },
   }

@@ -9,7 +9,7 @@ import { previewRumbleOn, updateRumble } from './rumble.js'
 import { game } from './state.js'
 import { settings } from '../settings.js'
 
-export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props }) {
+export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks }) {
   const { model, truck, body, vehicle, nitro, velocity, forward } = car
   const { crowd, heli } = props
   const wheels = truck.wheels
@@ -87,6 +87,12 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       contact.paved = onPavement(contact.x, contact.y, contact.z)
       groundColorAt(contact.x, contact.z, contact.color)
     })
+    skidmarks.lay(simDt, 0, { contacts: tireContacts, velocity, heading: forward, brake: vehicle.brakePedal, handbrake: car.input.handbrake })
+    rivals.list.forEach((r, i) => {
+      if (r.gone) return
+      skidmarks.lay(simDt, i + 1, { contacts: r.contacts, velocity: r.velocity, heading: r.heading, brake: r.vehicle.brakePedal, handbrake: r.racer.input.handbrake })
+    })
+    skidmarks.update(simDt)
     juice.rotorWash(simDt, heli)
     camera.getWorldDirection(hearDir)
     const replayHear = game.autoRace && !game.placeMode && !document.body.classList.contains('hud-free')

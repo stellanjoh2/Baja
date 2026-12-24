@@ -2,9 +2,10 @@
 // It is made to feel good, not to be exact. There is no solid wall: that caught the truck on the
 // blocks or tipped it over. A truck that reaches the face loses only its speed into it, its nose is
 // eased along the wall, and nothing ever rolls it. A really hard, square hit hops over.
-// The stone walls of the bridges work the same way, but nothing goes over those.
+// The stone walls of the bridges and the rock wall in the hairpin work the same way, but nothing goes over those.
 import { roadBarrierFaces } from './roadBarriers.js'
 import { bridgeWallFaces } from './track/bridges.js'
+import { hairpinWallFaces } from './track/hairpinWall.js'
 import { clamp } from './track/math.js'
 
 // Corners of the visible truck, seen from above.
@@ -63,7 +64,7 @@ const SCRAPE_MOST = 3
 const REDIRECT = 0.3
 
 export function createBarrierGlide() {
-  const faces = [...roadBarrierFaces().map((points) => ({ points, solid: false })), ...bridgeWallFaces()].map(({ points, solid }) => {
+  const faces = [...roadBarrierFaces().map((points) => ({ points, solid: false })), ...bridgeWallFaces(), ...hairpinWallFaces()].map(({ points, solid }) => {
     const x = points.reduce((sum, p) => sum + p.x, 0) / points.length
     const z = points.reduce((sum, p) => sum + p.z, 0) / points.length
     return { points, solid, x, z, r: Math.max(...points.map((p) => Math.hypot(p.x - x, p.z - z))) + 4 }
@@ -167,7 +168,7 @@ export function createBarrierGlide() {
     const v = body.linvel()
     if (face.solid) {
       // Behind the stone, under the bridge or flying over it: its colliders are enough.
-      const up = pos.y - face.points[0].y
+      const up = pos.y - (middle.p ?? face.points[0]).y
       if (middle.d < 0 || up < -SOLID_BELOW || up > SOLID_HEIGHT) {
         state.scraping = 0
         return state

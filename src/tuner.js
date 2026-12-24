@@ -172,6 +172,11 @@ const ENV = [
       ['grassHue', 'Hue', -180, 180, 1],
     ]],
   ]],
+  ['Cliffs', [
+    ['', [
+      ['cliffRock', 'Rocky cliffs', true],
+    ]],
+  ]],
   ['Objects', [
     ['', [
       ['carBrightness', 'Car brightness', 0.25, 2.5, 0.01],

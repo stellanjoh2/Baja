@@ -46,7 +46,7 @@ MODELS = {
     'models/jetski_red_low_poly_cel_shaded.glb': 2048,
     'models/cacti.glb': 1024,
     'models/canyon_boulder.glb': 1024,
-    'models/fishing_boat.glb': 1024,
+    'models/fishing_boat2.glb': 1024,
     'models/yacht.glb': 1024,
     'models/rocks_small.glb': 1024,
     'models/tanku_rocks.glb': 1024,

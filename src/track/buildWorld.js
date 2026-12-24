@@ -21,12 +21,15 @@ import {
 import { terrainHeight } from './terrain.js'
 import { addGroundCollider, groundGrid } from './groundMesh.js'
 import { deepShade } from './deeps.js'
-import { terrainMaterial } from './groundMaterial.js'
+import { rockyTerrainMaterial, terrainMaterial } from './groundMaterial.js'
+import { addLedgeRock, findCliffs, keepCliffs } from './cliffMap.js'
+import { addCliffPair } from './cliffRock.js'
+import { addHairpinCollider } from './hairpinWall.js'
 import { bridgeDeckMaterial } from './bridgeDeck.js'
 import { buildStartArch, fixedBox } from './startArch.js'
 
 // Left of the first turn: footprint matches the old dodecahedron placeholders. Visuals are the
-// Megascans boulder instances in flora.js (same texture); these half-extents are for colliders.
+// outcrops flora.js hands to cliffs.js; these half-extents are for colliders.
 export function firstTurnRockSpots() {
   const placeholder = new THREE.DodecahedronGeometry(1)
   placeholder.computeBoundingBox()
@@ -97,7 +100,8 @@ async function addBridges(scene) {
     const root = roots[i]
     root.traverse((o) => {
       if (!o.isMesh) return
-      o.castShadow = true
+      // The stonework casts for the deck too. A deck that casts draws fine lines on itself and on the sand over its ends.
+      o.castShadow = o.material.name !== 'BridgeDeck'
       o.receiveShadow = true
       const material = materials[o.material.name]
       o.material = material.name === 'BridgeDeck' ? bridgeDeckMaterial(material, bridge) : material
@@ -183,6 +187,32 @@ function levelDeepNormals(geometry) {
   }
 }
 
+// Splits the triangles in two: the rocky cliffs', and all the others. Both keep using the same vertices.
+function cutOutCliffs(mask, indices) {
+  const cliffs = []
+  const rest = []
+  for (let t = 0; t < indices.length; t += 3) {
+    const out = mask[indices[t]] + mask[indices[t + 1]] + mask[indices[t + 2]] > 0 ? cliffs : rest
+    out.push(indices[t], indices[t + 1], indices[t + 2])
+  }
+  return [new Uint32Array(cliffs), new Uint32Array(rest)]
+}
+
+function cliffGround(geometry, index, material) {
+  const piece = new THREE.BufferGeometry()
+  for (const [name, attribute] of Object.entries(geometry.attributes)) piece.setAttribute(name, attribute)
+  piece.setIndex(index)
+  // Its own bounds, not those of every vertex it shares.
+  const box = new THREE.Box3()
+  const corner = new THREE.Vector3()
+  for (const i of index.array) box.expandByPoint(corner.fromBufferAttribute(geometry.attributes.position, i))
+  piece.boundingBox = box
+  piece.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+  const mesh = new THREE.Mesh(piece, material)
+  mesh.receiveShadow = true
+  return mesh
+}
+
 export function buildWorld(world, scene, RAPIER) {
   const { positions, colors, layers, uvs, road, wear, indices } = groundGrid()
   const geometry = new THREE.BufferGeometry()
@@ -203,6 +233,17 @@ export function buildWorld(world, scene, RAPIER) {
   levelDeepNormals(geometry)
   levelMouthNormals(geometry)
   geometry.computeTangents()
+  const cliff = findCliffs({ positions, indices, road })
+  keepCliffs(positions, cliff)
+  addLedgeRock(cliff, { positions, road })
+  geometry.setAttribute('cliff', new THREE.BufferAttribute(cliff, 1))
+  const [cliffs, rest] = cutOutCliffs(cliff, indices)
+  geometry.setIndex(new THREE.BufferAttribute(rest, 1))
+  const cliffIndex = new THREE.BufferAttribute(cliffs, 1)
+  const rocky = cliffGround(geometry, cliffIndex, rockyTerrainMaterial())
+  const plain = cliffGround(geometry, cliffIndex, terrainMaterial())
+  scene.add(rocky, plain)
+  addCliffPair(rocky, plain)
   const ground = new THREE.Mesh(geometry, terrainMaterial())
   ground.receiveShadow = true
   scene.add(ground)
@@ -212,8 +253,9 @@ export function buildWorld(world, scene, RAPIER) {
 
   addBridgeCollider(world, RAPIER)
   addBridges(scene)
+  addHairpinCollider(world, RAPIER)
 
-  // Colliders only — meshes are Megascans instances in flora.js so they share one texture.
+  // Colliders only: cliffs.js draws the rocks.
   for (const p of firstTurnRockSpots()) {
     if (p.hidden) continue
     const y = terrainHeight(p.x, p.z) + p.hy * 0.45

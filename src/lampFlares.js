@@ -74,8 +74,8 @@ export function createLampFlares(scene, rigs) {
 
   return {
     mesh,
-    // After the last camera of the frame has its place.
-    update(camera) {
+    // After the last camera of the frame has its place. boost: how much stronger the lamps that shine ahead are.
+    update(camera, boost = 1) {
       let n = 0
       let last = null
       let shown = false
@@ -92,7 +92,7 @@ export function createLampFlares(scene, rigs) {
           }
           if (!shown) continue
           const brake = light.kind === 'brake'
-          const lit = brake ? rig.lamps.brake : 1
+          const lit = brake ? rig.lamps.brake : boost
           if (lit < 0.02) continue
           world.copy(light.at).applyMatrix4(rig.chassis.matrixWorld)
           const dx = camera.position.x - world.x

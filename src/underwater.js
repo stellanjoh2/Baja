@@ -4,8 +4,8 @@ import * as THREE from 'three/webgpu'
 import { cameraPosition, cos, exp, float, Fn, instancedDynamicBufferAttribute, length, mix, positionWorld, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { aoNoReceive, aoVeil } from './aoMarks.js'
 
-const BUBBLES = 180
-const DEEP = [0.01, 0.2, 0.26]
+const BUBBLES = 270
+const DEEP = [0.01, 0.216, 0.25] // the fog's color under water (game/sky.js)
 const BRIGHT = [0.5, 1.5, 1.45]
 
 export function createUnderwater(scene) {
@@ -67,7 +67,8 @@ export function createUnderwater(scene) {
     const m = motes[cursor]
     cursor = (cursor + 1) % BUBBLES
     // Out of the cab, the engine bay and the wheel arches.
-    spot.set((Math.random() - 0.5) * 1.9, 0.5 + Math.random() * 1.6, (Math.random() - 0.5) * 4.4)
+    // Mostly the tail, which is the high end.
+    spot.set((Math.random() - 0.5) * 1.9, 0.5 + Math.random() * 1.6, 1.8 - Math.random() ** 0.6 * 4)
     spot.applyQuaternion(model.quaternion).add(model.position)
     m.x = spot.x
     m.y = spot.y
@@ -77,7 +78,7 @@ export function createUnderwater(scene) {
     m.vz = velocity.z * 0.5 + (Math.random() - 0.5) * 1.4
     m.life = 3.5
     // Mostly small ones.
-    m.size = 0.05 + Math.random() ** 3 * 0.34
+    m.size = 0.025 + Math.random() ** 3 * 0.17
     m.phase = Math.random() * 6.3
   }
 
