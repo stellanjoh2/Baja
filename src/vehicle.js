@@ -111,6 +111,13 @@ const KEEN_STEER = 0.35
 // It goes again as the truck slides sideways (rad) or gets very fast (m/s): that much grip would trip it over.
 const KEEN_SLIDE = [0.15, 0.35]
 const KEEN_FAST = [24, 32]
+// Asphalt grips a little more than sand for a person driving: a higher side limit, a quicker bite (the front
+// most, so it turns in tighter) and shorter braking. Sand is the feel everything above is tuned for.
+// Slides keep their own grip, and launches too: more drive grip there lifts the front wheels.
+const PAVED_SIDE = 0.08
+const PAVED_BITE_F = 0.14
+const PAVED_BITE_R = 0.1
+const PAVED_BRAKE = 0.1
 const LONG_STIFF = 10.5
 const MU_LAT = 1.12
 const MU_LONG = 1.05
@@ -456,7 +463,8 @@ function setChassisMass(body, scale) {
   )
 }
 
-export function createVehicle(world, body, corners) {
+// paveAt(x, y, z): how much of the ground there is asphalt, 0 to 1. Without it, everything drives like sand.
+export function createVehicle(world, body, corners, paveAt = null) {
   const spec = symmetrize(corners)
   const wheels = spec.map((wheel) => ({
     ...wheel,
@@ -851,6 +859,11 @@ export function createVehicle(world, body, corners) {
     }
     grounded = 0
     let scrub = 0
+    let paved = 0
+    if (paveAt && !input.steady) {
+      const at = body.translation()
+      paved = paveAt(at.x, at.y, at.z) * (1 - drift) * (1 - flow)
+    }
     const hold = 1 - LOOSE_GRIP * clamp(input.loose ?? 0, 0, 1)
     const fade = (v, [from, to]) => 1 - clamp((v - from) / (to - from), 0, 1)
     const keen = input.steady ? 0 : (1 - flow) * Math.min(1, Math.abs(steerCmd) / KEEN_STEER) * fade(beta, KEEN_SLIDE) * fade(ground, KEEN_FAST)
@@ -895,9 +908,11 @@ export function createVehicle(world, body, corners) {
       let muLong = MU_LONG * sens * hold
       if (!wheel.front || frontDriven) muLong *= grip
       const turn = 1 + (TURN + (wheel.front ? DRIVER_TURN_F : DRIVER_TURN_R) * keen) * (1 - drift)
-      muLat *= turn
+      muLat *= turn * (1 + PAVED_SIDE * paved)
+      muLong *= 1 + PAVED_BRAKE * paved * brakeIn
       let corner = (wheel.front ? CORNER_F : CORNER_R) * load * turn
       corner *= 1 + (wheel.front ? LOW_CORNER_F : LOW_CORNER_R) * bite * (1 - drift)
+      corner *= 1 + (wheel.front ? PAVED_BITE_F : PAVED_BITE_R) * paved
       if (!wheel.front) {
         muLat *= 1 - DRIFT_REAR_GRIP * drift
         corner *= (1 - 0.4 * drift) * carve

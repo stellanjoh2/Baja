@@ -18,6 +18,7 @@ export {
   terrainHeight,
   plotHeight,
   onPavement,
+  pavedShare,
   isOffLimits,
   pastReach,
   roadDistance,

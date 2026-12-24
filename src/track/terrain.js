@@ -204,6 +204,16 @@ export function onPavement(x, y, z) {
   return bridgeAlong(q) < BRIDGE_END - DECK_SAND && Math.abs(q.lateral) < BRIDGE_INNER && y > bridgeOf(q).h - 1
 }
 
+// How much of the ground here is asphalt, 0 to 1, for the tires' grip. Eases in over the same stretch as the
+// drawn sand-to-asphalt blend, so the grip never steps.
+export function pavedShare(x, y, z) {
+  const q = closest(x, z)
+  const [end, edge] = paveInside(q)
+  const road = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
+  if (road === 1 || Math.abs(q.lateral) >= BRIDGE_INNER || y <= bridgeOf(q).h - 1) return road
+  return Math.max(road, smoothstep((BRIDGE_END - DECK_SAND - bridgeAlong(q)) / 6))
+}
+
 // slack: meters past the reset line that still count as in. A drop or the water never gets any.
 export function isOffLimits(x, y, z, slack = 0) {
   const q = closest(x, z)

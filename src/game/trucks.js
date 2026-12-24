@@ -6,6 +6,7 @@ import { createProgress, createRacer } from '../ai.js'
 import { seatDrivers } from '../driver.js'
 import { BLUE, GREEN, RED, YELLOW } from '../palette.js'
 import { createRivals, PLAYER_SLOT } from '../rivals.js'
+import { pavedShare } from '../track.js'
 import { paintTruck, rigTruck, setTruckBrightness } from '../truck.js'
 import { createNitro, createTruckBody, createVehicle } from '../vehicle.js'
 
@@ -25,7 +26,7 @@ export async function createTrucks({ world, scene, sky, tuner }) {
   const driverEyes = driverActor?.getObjectByName('Eyes') ?? null
 
   const body = createTruckBody(world)
-  const vehicle = createVehicle(world, body, truck.corners)
+  const vehicle = createVehicle(world, body, truck.corners, pavedShare)
   const truckBodies = [body, ...rivals.list.map((r) => r.body)]
   const nitro = createNitro(1)
   const playerRacer = createRacer(world, body, vehicle, {

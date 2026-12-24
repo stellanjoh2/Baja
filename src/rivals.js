@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { DIFFICULTY, DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from './ai.js'
 import { createSinking, depthAt, seaAt } from './game/sinking.js'
-import { gridPose, groundColorAt, onPavement } from './track.js'
+import { gridPose, groundColorAt, onPavement, pavedShare } from './track.js'
 import { CORNERS, paintTruck, poseWheels, rigTruck } from './truck.js'
 import { applyDrag, createTruckBody, createVehicle } from './vehicle.js'
 
@@ -21,7 +21,7 @@ export function createRivals(world, scene, template) {
     scene.add(model)
     const rig = rigTruck(model)
     const body = createTruckBody(world)
-    const vehicle = createVehicle(world, body, rig.corners)
+    const vehicle = createVehicle(world, body, rig.corners, pavedShare)
     const racer = createRacer(world, body, vehicle, spec)
     return {
       spec,
