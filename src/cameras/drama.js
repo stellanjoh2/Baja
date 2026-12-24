@@ -1,6 +1,7 @@
 // The two shots about the state of the truck: the pit stop, and the truck blowing up. The lens leaves the live camera
 // and comes back to it, as in crash.js, except after the end: then it circles the wreck until the race is started again.
 import * as THREE from 'three/webgpu'
+import { seaAt } from '../game/sinking.js'
 import { game } from '../game/state.js'
 import { BAY_FWD, BAY_LAT, TENT, toFrame } from '../pit/bays.js'
 import { WORK } from '../pit/pitStop.js'
@@ -132,7 +133,8 @@ export function createDramaCam({ car, camera, heli }) {
   function filmOut(dt) {
     const follow = 1 - Math.exp(-4 * dt)
     shot.x += (model.position.x - shot.x) * follow
-    shot.y += (model.position.y + 1 - shot.y) * follow
+    // A wreck that sinks leaves the lens on the surface.
+    shot.y += (Math.max(model.position.y, seaAt(model.position.x, model.position.z)) + 1 - shot.y) * follow
     shot.z += (model.position.z - shot.z) * follow
     shot.angle += OUT_TURN * motionShare() * dt
     const radius = OUT_RADIUS[0] + (OUT_RADIUS[1] - OUT_RADIUS[0]) * smooth01(shot.t / 6)

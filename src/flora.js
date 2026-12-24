@@ -98,6 +98,12 @@ const PALM_CROWN = 2
 const PALM_FOOT = 0.37
 // Every palm's crown { x, z, top } in world space, for the helicopter to clear. Filled as they are planted.
 export const PALM_TOPS = []
+// Every palm's trunk is solid: the driver may run some way past the reset line (OFF_SLACK in
+// game/simulate.js), in among them. An upright post, as thick as the trunk just above its flared foot (r, source
+// meters), standing where the trunk is at the height a truck's hull meets it (at, meters).
+const TRUNK_POST = { r: 0.22, h: 3.4, at: 0.85 }
+// { x, y, z, r } of each post, y at the ground. Filled as the palms are planted.
+const trunkPosts = []
 // Rule for every palm cluster: the middle of a green patch holds the most water, so the tallest palms
 // stand there and they get smaller toward the sand. Scale at the sand's edge and in the middle.
 // The top matches PALMS.scale, which PALM_NEAR's trunk clearance is worked out from.
@@ -128,9 +134,8 @@ const GARDEN_PLANT_STRETCH = 0.05
 const STAND_GAP = 0.5
 // Palms at the foot of the bluff on the ocean drive's waterfront, leaning out over the road so trucks on
 // the inland lane pass under the fronds (asked for on 2026-12-21). t is where the sea runs beside the road
-// and the bluff rises on the other side. They stand inside the trucks' reach, so each trunk gets a
-// collider. Placed last, with their own seed, clear of everything already standing, so nothing placed
-// before them moves.
+// and the bluff rises on the other side. They stand inside the trucks' reach. Placed last,
+// with their own seed, clear of everything already standing, so nothing placed before them moves.
 const OVERHANG = {
   t: [0.4484, 0.4731],
   step: [6.5, 9],
@@ -149,7 +154,6 @@ const OVERHANG = {
   spacing: 5.5,
   // Meters clear of a spectator's feet. Tighter than CROWD_CLEAR: these stand right behind the shore crowd.
   people: 1.6,
-  trunk: { r: 0.5, h: 3.4 },
 }
 
 function placeOverhangPalms(rand, crowdSpots, standing) {
@@ -181,23 +185,20 @@ function placeOverhangPalms(rand, crowdSpots, standing) {
   return placed
 }
 
-// A trunk collider for each, up the trunk's first meters as it leans and tips.
-function addOverhangTrunks(palms, lean, physics) {
+// One fixed body carries them all.
+function addTrunkPosts(physics) {
   if (!physics) return
   const { world, RAPIER } = physics
-  const { r, h } = OVERHANG.trunk
-  for (const p of palms) {
-    const stem = lean.stemAt(h / 2 / p.size)
-    const out = Math.hypot(stem.x, stem.z) * p.size + Math.sin(p.tip) * (h / 2)
-    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
-    const trunk = world.createCollider(
-      RAPIER.ColliderDesc.cylinder(h / 2, r)
-        .setTranslation(p.x + Math.cos(p.heading) * out, terrainHeight(p.x, p.z) + h / 2 - 0.3, p.z + Math.sin(p.heading) * out)
+  const { h } = TRUNK_POST
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
+  for (const p of trunkPosts) {
+    markWood(world.createCollider(
+      RAPIER.ColliderDesc.cylinder(h / 2, p.r)
+        .setTranslation(p.x, p.y + h / 2 - 0.3, p.z)
         .setFriction(0.6)
         .setCollisionGroups(WORLD_GROUPS),
       body,
-    )
-    markWood(trunk)
+    ))
   }
 }
 
@@ -358,7 +359,8 @@ const GROVE_DEPTH = 4.5
 const GROVE_GAP = 30
 const PALM_SPACING = 3.4
 // Meters past the reset line. A truck's center stops at the line; its far corner reaches 2.8 m
-// past it, and the widest scaled trunk is 0.92 m in radius, so nothing can touch a palm.
+// past it, and the widest scaled trunk is 0.92 m in radius, so a truck in bounds can't touch a palm. One in
+// the slack past the line can, and meets its trunk (TRUNK_POST).
 const PALM_NEAR = 3.75
 
 // Megascans canyon sandstone boulder, ~1 m across at source; blown up to outcrop size so its 625 tris pay their way.
@@ -422,7 +424,7 @@ const LIGHTHOUSE_PATH = 2.2
 const LIGHTHOUSE_OPEN = 48
 
 const GROUND = { x0: -250, x1: 250, z0: -190, z1: 190 }
-// Past the reset line so trucks never reach them, but close enough to frame the road.
+// Past the reset line so trucks in bounds don't reach them, but close enough to frame the road.
 const NEAR = 2.5
 // Within a patch the plants stand a few meters apart; patches themselves stay separate.
 const CACTUS_SPACING = 4.8
@@ -1872,6 +1874,12 @@ function addInstances(drawn, parts, spots, range, tilt, rand, stretch = 0, castS
         crown.z += Math.sin(p.heading) * Math.sin(p.tip) * palmHeight * scale
       }
       PALM_TOPS.push({ x: crown.x, z: crown.z, top: dummy.position.y + palmHeight * dummy.scale.y })
+      if (!p.hidden) {
+        const y = TRUNK_POST.at / scale
+        const stem = lean ? lean.stemAt(y) : { x: 0, z: 0 }
+        const at = new THREE.Vector3(stem.x, y, stem.z).applyMatrix4(dummy.matrix)
+        trunkPosts.push({ x: at.x, y: face?.y ?? terrainHeight(p.x, p.z), z: at.z, r: TRUNK_POST.r * scale })
+      }
     }
     if (p.hidden) dummy.matrix.makeScale(0, 0, 0).setPosition(dummy.position)
     for (const mesh of meshes) mesh.setMatrixAt(j, dummy.matrix)
@@ -2050,10 +2058,12 @@ async function grassSpots(patches, avoid) {
   return spots
 }
 
-export async function createFlora(scene, crowdSpots = [], physics = null) {
+// looseCacti: from looseCacti.js. The cacti go there instead of into the scenery, since trucks throw them about.
+export async function createFlora(scene, crowdSpots = [], physics = null, looseCacti = null) {
   const rand = mulberry32(4242)
   // Whole-island meshes, one per kind and scatter. They reach the scene cut into groups, as the last step.
   const drawn = []
+  const cactusDrawn = looseCacti ? [] : drawn
   const nearCrowd = crowdGrid(crowdSpots)
   const { palms, groves } = placePalms(rand, nearCrowd)
   const cacti = placeCacti(CACTI.groups.reduce((n, g) => n + g.count, 0), rand, nearCrowd, palms)
@@ -2127,7 +2137,7 @@ export async function createFlora(scene, crowdSpots = [], physics = null) {
   const cactusHome = (spots, g) => offMission(spots, g ? MISSION_PEARS : MISSION_SAGUAROS, 4)
   const cactusSets = []
   for (const [name, spots] of cactusSpots(cacti, cactusHome)) {
-    cactusSets.push({ spots, meshes: addInstances(drawn, cactusKinds.get(name), spots, CACTUS_SCALE[name], 0, rand, CACTUS_STRETCH, true, true) })
+    cactusSets.push({ name, spots, meshes: addInstances(cactusDrawn, cactusKinds.get(name), spots, CACTUS_SCALE[name], 0, rand, CACTUS_STRETCH, true, true) })
   }
 
   const plantRand = mulberry32(7721)
@@ -2237,9 +2247,8 @@ export async function createFlora(scene, crowdSpots = [], physics = null) {
     !nearGrass(x, z) && !onMission(x, z, 4) && !onMissionPaving(x, z, PAVING_GAP) && standing.every((c) => Math.hypot(c.x - x, c.z - z) >= c.r + CACTUS_ROOM)
   const extraCactusRand = mulberry32(3343)
   const extraCacti = placeCacti(EXTRA_CACTI, extraCactusRand, nearCrowd, palms, sandRoom, EXTRA_CACTUS_DEPTH, 1)
-  CACTUS_KINDS.forEach((name, k) => {
-    addInstances(drawn, cactusKinds.get(name), extraCacti.filter((_, j) => j % CACTUS_KINDS.length === k), CACTUS_SCALE[name], 0, extraCactusRand, CACTUS_STRETCH, true, true)
-  })
+  const extraSets = CACTUS_KINDS.map((name, k) => addInstances(cactusDrawn, cactusKinds.get(name), extraCacti.filter((_, j) => j % CACTUS_KINDS.length === k), CACTUS_SCALE[name], 0, extraCactusRand, CACTUS_STRETCH, true, true))
+  CACTUS_KINDS.forEach((name, k) => looseCacti?.add([...cactusSets.filter((set) => set.name === name).map((set) => set.meshes), extraSets[k]]))
   // Rule: green leafy plants and bushes only grow on grass. The patches above try to cover every
   // stem, but the shader keeps grass off sand (outside yards) and pavement, and drops patches past
   // its slot limit, so each stem is checked against what the ground actually paints.
@@ -2274,7 +2283,7 @@ export async function createFlora(scene, crowdSpots = [], physics = null) {
     p.heading = Math.atan2(road.z - p.z, road.x - p.x) + (overRand() * 2 - 1) * OVERHANG.swing
   }
   addInstances(drawn, palmKinds[leaner], overPalms, PALMS.scale, 0, overRand, PALM_STRETCH, true, true, PALM_SINK)
-  addOverhangTrunks(overPalms, palmKinds[leaner].lean, physics)
+  addTrunkPosts(physics)
   addInstanceGroups(scene, drawn, swayReach, WIND_GAIN)
   // Last, with a seed of its own, so nothing above moves for it.
   // Not `taken`: its circles allow for a boulder tipped on its side, which would fill the cliffs.

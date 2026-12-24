@@ -91,6 +91,11 @@ export async function createTrucks({ world, scene, sky, tuner }) {
     // The pedals and steering of the last physics step.
     input: null,
     steerAngle: 0,
+    // The front wheels as drawn in the sinking scene, where the player may still turn them (cameras/sink.js). Null outside it.
+    sunkSteer: null,
+    // There the pedals spin the drawn wheels: each one's angle (radians, null outside it), and how hard now, -1 to 1.
+    sunkSpins: null,
+    sunkDrive: 0,
     grounded: 0,
     airTime: 0,
     // In water that will put it back on the road (sinking.js).

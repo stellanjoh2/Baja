@@ -321,7 +321,8 @@ function groundMaterial(rocky = false) {
     0.45,
   )
   const gravelAmt = fray(
-    worldGravelPatch(world, lobes).mul(soil).mul(float(1).sub(paved)).mul(WORLD_GRAVEL_WEIGHT),
+    // None on the deep sea floor: a patch would end in a straight line where the mesh does.
+    worldGravelPatch(world, lobes).mul(soil).mul(float(1).sub(paved)).mul(smoothstepNode(-12, -4, positionWorld.y)).mul(WORLD_GRAVEL_WEIGHT),
     gravel.height,
     blend('height'),
   )

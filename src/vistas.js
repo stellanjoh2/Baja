@@ -29,6 +29,7 @@ import {
 import { hazeAmount, hazeColor } from './haze.js'
 import { CREAM, ORANGE_FADED, STUCCO, TEAL_FADED } from './palette.js'
 import { GRASS, GRAVEL, GROUND_LAYERS, WATER_LEVEL, decodePackedNormal, loadGroundTexture } from './track.js'
+import { SEABED_Y } from './track/deeps.js'
 import { villaMassing } from './villas.js'
 import { WOOD_FLAT } from './wood.js'
 
@@ -143,8 +144,16 @@ const ISLANDS = [
 
 // ---------------------------------------------------------------- shape
 
-// Everything below the water is cut off here; the seabed quad takes over.
-const SKIRT = -7
+// The flat floor of the open sea (water.js), from the waterline. The land ends where it reaches it.
+const SEABED = SEABED_Y - WATER_LEVEL
+// Under water: a shallow shelf this many meters wide, then a drop at this slope, so no island's
+// foot reaches under ours.
+const SHELF = 9
+const DROP_OFF = 0.9
+// The slope runs on this far under the floor, so the cut along it is clean.
+const UNDER = 12
+// The rock's color down there, to match the floor it stands on: groundTint() at SEABED_Y.
+const DEEP_TINT = [0.82, 0.614, 0.539]
 
 function plan(spec) {
   const { rx, south, north, seed } = spec
@@ -181,7 +190,7 @@ function plan(spec) {
 
   const height = (x, z) => {
     const d = shore(x, z)
-    if (d < 0) return Math.max(-9, d * 0.17)
+    if (d < 0) return Math.max(SEABED - UNDER, d * 0.17 + Math.min(0, d + SHELF) * DROP_OFF)
     // A long low beach, then a plain that keeps climbing a little.
     const apron = 4.2 * (1 - Math.exp(-d / 34)) + Math.max(0, d - 40) * 0.02
     let hills = 0
@@ -236,7 +245,9 @@ function plan(spec) {
     const dry = 1 - beach
     rock *= dry * (1 - town * (1 - cliff))
     grass *= dry * (1 - town * 0.65) * (1 - rock)
-    return { h, d, slope, hollow, rock, grass, beach, town: town * dry * (1 - grass) }
+    // Down the drop the sand gives way to the rock of the sea floor.
+    const deep = smoothstep((-2.5 - h) / 7)
+    return { h, d, slope, hollow, rock: lerp(rock, 1, deep), grass, beach: beach * (1 - deep), town: town * dry * (1 - grass) }
   }
 
   return { ...spec, shore, height, ground, towns, groves }
@@ -308,9 +319,10 @@ function landMaterial(skyAt) {
   albedo = mix(albedo, rockColor, rock)
   albedo = mix(albedo, grassColor, grass.mul(0.86).mul(float(1).sub(smoothstepNode(0.45, 0.6, float(1).sub(n.y)))))
   albedo = mix(albedo, sandColor, beach)
-  // Wet sand at the waterline.
+  // Wet sand at the waterline, then the sea floor's own tone further down.
   const damp = float(1).sub(smoothstepNode(0.1, 0.9, p.y.sub(WATER_LEVEL).add(fine.mul(0.3))))
-  albedo = albedo.mul(mix(float(1), float(0.62), damp))
+  const deep = smoothstepNode(2, 10, float(WATER_LEVEL).sub(p.y))
+  albedo = albedo.mul(mix(mix(vec3(1), vec3(0.62), damp), vec3(...DEEP_TINT), deep))
 
   // Both maps are packed normals; the detail leans the shared vertex normal sideways.
   const lean = (uv) => decodePackedNormal(texture(loadGroundTexture('desert_nr', false), uv).rgb).xy.mul(2).sub(1)
@@ -416,11 +428,30 @@ function buildLand(island, place, material) {
     }
     indices.push(v.index)
   }
+  // What of a face stands above the sea floor: all of it, a piece or nothing.
+  const cuts = new Map()
+  const cutBetween = (a, b) => {
+    if (a.x > b.x || (a.x === b.x && a.z > b.z)) [a, b] = [b, a]
+    if (!cuts.has(a)) cuts.set(a, new Map())
+    const from = cuts.get(a)
+    if (!from.has(b)) {
+      const t = (SEABED - a.h) / (b.h - a.h)
+      from.set(b, { x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), h: SEABED, index: -1 })
+    }
+    return from.get(b)
+  }
+  const aboveSeabed = (face) => face.flatMap((v, n) => {
+    const next = face[(n + 1) % 3]
+    const kept = v.h > SEABED ? [v] : []
+    return v.h > SEABED === next.h > SEABED ? kept : [...kept, cutBetween(v, next)]
+  })
   for (let j = -half; j < half; j++) {
     for (let i = -half; i < half; i++) {
       const corners = split(i, j)
-      if (corners.every((v) => v.h < SKIRT)) continue
-      for (const v of corners) add(v)
+      for (let k = 0; k < 6; k += 3) {
+        const face = aboveSeabed(corners.slice(k, k + 3))
+        for (let n = 2; n < face.length; n++) for (const v of [face[0], face[n - 1], face[n]]) add(v)
+      }
     }
   }
 

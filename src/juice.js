@@ -7,6 +7,7 @@ import { createGravelSpray } from './gravelSpray.js'
 import { createSparks } from './sparks.js'
 import { createSplinters } from './splinters.js'
 import { createTireVoice, sliding } from './tireSound.js'
+import { createSunkMotor } from './sunkSound.js'
 import { createWoodThuds } from './woodSound.js'
 import { createWheelGuns } from './wheelGunSound.js'
 import { assetUrl } from './assetUrl.js'
@@ -1528,6 +1529,25 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  // The pedals used under water (sunkSound.js). drive: how hard the tires spin, 0 to 1. Null once that is over.
+  let sunkMotor = null
+  function driveSunk(drive) {
+    if (!nodes || !ctx || (drive == null && !sunkMotor)) return
+    try {
+      const now = ctx.currentTime
+      if (drive == null) {
+        sunkMotor.stop(now)
+        sunkMotor = null
+        return
+      }
+      if (!sunkMotor) {
+        sunkMotor = createSunkMotor(ctx, nodes.noise)
+        sunkMotor.out.connect(nodes.buses.engine)
+      }
+      sunkMotor.update(now, drive)
+    } catch (err) {}
+  }
+
   // Start light tone: short and low for each red, long and high for green.
   function beep(go) {
     if (!nodes || muted) return
@@ -1916,6 +1936,7 @@ export function createJuice(scene) {
     splash,
     cutSplash,
     gurgle,
+    driveSunk,
     explode,
     pit,
     wheelGun,

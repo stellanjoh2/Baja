@@ -27,8 +27,8 @@ dependency order: each may import only from files above it.
 | `terrain.js` | `terrainHeight`, `onPavement`, `isOffLimits`, `WATER_LEVEL` | 275 |
 | `racingLine.js` | turn curvature and wear | 71 |
 | `surface.js` | ground tint, beach cover, layer weights | 174 |
-| `groundMesh.js` | ground grid and collider | 331 |
-| `deeps.js` | deeper sea floor where trucks go in | 76 |
+| `groundMesh.js` | ground grid and collider | 330 |
+| `deeps.js` | the depth of the open sea floor (`SEABED_Y`), and the deeper stretches where trucks go in | 80 |
 | `asphalt.js` | asphalt shader helpers | 56 |
 | `groundCover.js` | grass, gravel, forest patches, `groundColorAt` | 255 |
 | `groundTextures.js` | the ground textures | 24 |
@@ -102,13 +102,16 @@ who holds a truck. Nothing else decides about health. Tests: `scripts/damage.tes
 | `wheelGunSound.js` | the procedural wheel guns | 138 |
 | `exhaustLights.js` | the light behind each truck, cyan on nitro and orange when the exhaust pops, part of the sky light (`seaLight.js`) | 77 |
 | `groundSound.js` | procedural tire sound on sand, gravel and grass, by the ground under each wheel. Listen at `/sounds.html` | 324 |
+| `sunkSound.js` | procedural drowned engine and tire wash, while the pedals are used in the sinking scene | 91 |
 | `pit/marker.js` | the arrows in team color that show the player the way in, once it turns in or burns | 132 |
 | `fire/index.js` | what the game asks for: engine smoke and fire, extinguisher, wheel guns, explosion | 168 |
 | `fire/flight.js` | particles the graphics card flies by itself | 95 |
 | `fire/blobs.js` | the cartoon flames and fireball | 73 |
 | `fire/puffs.js` | smoke, glow and sparks | 105 |
 | `fire/groundBurst.js` | the burning star, the shock wave, the swirl ring and the light on the ground | 157 |
+| `blastWave.js` | the shockwave: how far and how hard an explosion throws people, cones, cacti, fences, start barriers and trucks (`WAVE`). `scripts/blast.test.mjs` | 50 |
 | `blastLight.js` | the light an explosion throws on everything lit, carried by the sky light in `seaLight.js` | 60 |
+| `skyMap.js` | the sky picture in a lighter format, and a half-size copy for the light | 77 |
 
 ## Keep in mind when editing
 

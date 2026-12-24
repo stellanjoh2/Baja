@@ -530,6 +530,8 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
     if (!truck || !props) return
     const cones = Array.isArray(data.cones) ? data.cones : []
     for (const i of cones) if (Number.isInteger(i)) props.cones.knock(i, truck)
+    const cacti = Array.isArray(data.cacti) ? data.cacti : []
+    for (const i of cacti) if (Number.isInteger(i)) props.looseCacti.knock(i, truck)
     props.fences.applyRemote({
       sections: Array.isArray(data.sections) ? data.sections : [],
       posts: Array.isArray(data.posts) ? data.posts : [],
@@ -543,14 +545,16 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
   function sendKnocks() {
     if (!props) return
     const cones = props.cones.takeKnocks()
+    const cacti = props.looseCacti.takeKnocks()
     const fences = props.fences.takeKnocks()
     const crowd = props.crowd.takeKnocks()
     if (mode !== 'race' || !room) return
-    if (!cones.length && !fences.sections.length && !fences.posts.length && !crowd.length) return
+    if (!cones.length && !cacti.length && !fences.sections.length && !fences.posts.length && !crowd.length) return
     const v = car.body.linvel()
     room.say({
       type: 'knock',
       cones,
+      cacti,
       sections: fences.sections,
       posts: fences.posts,
       crowd,

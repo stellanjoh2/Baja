@@ -1,6 +1,6 @@
 // The damage rules (src/game/damage.js): what hits cost, when an engine smokes and burns, and when a truck is out.
 import assert from 'node:assert/strict'
-import { burnStep, createHealth, DAMAGE, FIRE, hit, hitCost, hitPeople, HITS, repair, SMOKE, smokeOf } from '../src/game/damage.js'
+import { burnStep, createHealth, DAMAGE, FIRE, hit, hitCost, hitPeople, HITS, lastGasp, repair, SMOKE, smokeOf } from '../src/game/damage.js'
 
 const DT = 1 / 60
 const wait = (s, seconds) => { for (let t = 0; t < seconds; t += DT) burnStep(s, DT) }
@@ -45,6 +45,16 @@ for (const toPit of [0, 300, 900, 1424]) {
   wait(s, 200)
   assert.ok(s.out)
 }
+// Water sets it off only at the very end: not when healthy, not when it has just caught fire.
+s = createHealth()
+assert.ok(!lastGasp(s))
+s.health = 0.12
+hit(s, 'wall', 8, 900)
+assert.ok(s.burning && !lastGasp(s))
+while (!lastGasp(s)) burnStep(s, DT)
+assert.ok(!s.out && s.health > 0 && s.health < 0.03)
+wait(s, 200)
+assert.ok(lastGasp(s))
 // Sheltered in the pits it waits.
 s = createHealth()
 s.health = 0.12

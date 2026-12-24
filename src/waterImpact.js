@@ -32,6 +32,26 @@ const HITS = 3
 const EDGE = 13
 const SEEN = 160
 
+// People knocked into the sea: the same in small, and a cheaper sum (round, no trench, no foam). They share the patch,
+// and a truck's splash may take it from them.
+const BODIES = 6
+const BODY_LIFE = 2.8
+const BODY_SETTLE = 1.6
+const BODY_HOLE = 0.75
+const BODY_HOLE_WIDTH = 0.85
+const BODY_FILLED = 0.3
+// The patch's vertices stand 0.31 m apart, so much shorter waves would break up.
+const BODY_RING = 0.27
+const BODY_RING_LENGTH = 1.6
+const BODY_RING_FROM = 0.9
+const BODY_RING_SPEED = 3
+const BODY_EDGE = 10
+const BODY_SEEN = 90
+// Shallower than this it gets no waves. Two landing this close together (m, s) share one, or their holes would add up.
+const BODY_DEPTH = 0.3
+const BODY_NEAR = 1.5
+const BODY_SOON = 0.4
+
 const smooth = THREE.MathUtils.smoothstep
 
 // cell: the sheet's cell size. amountAt(x, z): how much of the swell there is at a spot of the sheet.
@@ -54,6 +74,14 @@ export function createWaterImpact(cell, amountAt) {
     ringWide: uniform(1),
     foam: uniform(0),
     foamWide: uniform(1),
+  }))
+  // spot: where, how deep the hole is and how high the ring. ring: how far out it is and how wide.
+  const bodies = Array.from({ length: BODIES }, () => ({
+    age: BODY_LIFE,
+    deepest: 0,
+    highest: 0,
+    spot: uniform(new THREE.Vector4()),
+    ring: uniform(new THREE.Vector2(0, 1)),
   }))
 
   const position = new Float32Array(count * count * 3)
@@ -79,6 +107,14 @@ export function createWaterImpact(cell, amountAt) {
     const k = clamp(dot(off, along).div(max(dot(along, along), 0.0001)), 0, 1)
     return length(off.sub(along.mul(k))).add(sin(p.x.mul(0.83).add(seed)).mul(sin(p.y.mul(0.71).sub(seed))).mul(UNEVEN))
   }
+  const bodyLift = (p, { spot, ring }) => {
+    const d = length(p.sub(spot.xy))
+    const q = d.div(BODY_HOLE_WIDTH)
+    const r = d.sub(ring.x)
+    const s = r.div(ring.y)
+    return cos(r.mul((Math.PI * 2) / BODY_RING_LENGTH)).mul(exp(s.mul(s).negate())).mul(spot.w)
+      .sub(exp(q.mul(q).negate()).mul(spot.z))
+  }
   const lift = (p) => {
     const local = abs(p.sub(origin))
     const rim = smoothstep(half - 9, half - 1, max(local.x, local.y)).oneMinus()
@@ -89,7 +125,7 @@ export function createWaterImpact(cell, amountAt) {
       const s = r.div(hit.ringWide)
       return cos(r.mul((Math.PI * 2) / RING_LENGTH)).mul(exp(s.mul(s).negate())).mul(hit.ring)
         .sub(exp(q.mul(q).negate()).mul(hit.hole))
-    }).reduce((sum, one) => sum.add(one)).mul(rim)
+    }).concat(bodies.map((body) => bodyLift(p, body))).reduce((sum, one) => sum.add(one)).mul(rim)
   }
 
   // At a spot of the sea: lift in meters, slope along x and z, and how churned the water is.
@@ -145,7 +181,8 @@ export function createWaterImpact(cell, amountAt) {
     cut = open ? origin.value.clone() : null
   }
 
-  const live = () => hits.some((hit) => hit.age < LIFE)
+  const truckLive = () => hits.some((hit) => hit.age < LIFE)
+  const live = () => truckLive() || bodies.some((body) => body.age < BODY_LIFE)
 
   function close() {
     if (cut) setSheet(false)
@@ -163,6 +200,26 @@ export function createWaterImpact(cell, amountAt) {
     hit.ringWide.value = 2 + 3 * age
     hit.foam.value = 0.85 * Math.min(1, age / 0.08) * (1 - smooth(age, 0.15, 1.5))
     hit.foamWide.value = 2.6 + 2.6 * (1 - Math.exp(-age * 1.6))
+  }
+
+  function poseBody(body) {
+    const { age } = body
+    const settle = 1 - smooth(age, BODY_SETTLE, BODY_LIFE)
+    body.spot.value.z = body.deepest * (1 - Math.exp(-age / 0.04)) * Math.cos((age * Math.PI) / 2 / BODY_FILLED) * Math.exp(-age / 0.45) * settle
+    body.spot.value.w = body.highest * (1 - Math.exp(-age / 0.07)) * Math.exp(-age / 1.3) * settle
+    body.ring.value.set(BODY_RING_FROM + BODY_RING_SPEED * age, 0.9 + 1.4 * age)
+  }
+
+  // All still at once, before the patch goes elsewhere.
+  function clear() {
+    for (const hit of hits) {
+      hit.age = LIFE
+      pose(hit)
+    }
+    for (const body of bodies) {
+      body.age = BODY_LIFE
+      poseBody(body)
+    }
   }
 
   // How far from the patch's middle, the longer way.
@@ -206,11 +263,8 @@ export function createWaterImpact(cell, amountAt) {
       if (lens && Math.hypot(at.x - lens.x, at.z - lens.z) > SEEN) return
       if (!live()) open(at)
       else if (fromMiddle(at.x, at.z) > half - EDGE) {
-        if (lens) return
-        for (const old of hits) {
-          old.age = LIFE
-          pose(old)
-        }
+        if (lens && truckLive()) return
+        clear()
         open(at)
       }
       const hit = hits.reduce((oldest, one) => (one.age > oldest.age ? one : oldest))
@@ -225,6 +279,24 @@ export function createWaterImpact(cell, amountAt) {
       hit.age = 0
       pose(hit)
     },
+    // A person falling in at x, z. speed: how hard (m/s). lens: where the camera is.
+    // Returns whether the water moves for them; if not, the caller shows it some other way.
+    hitBody(x, z, speed, depth, lens) {
+      if (depth < BODY_DEPTH || Math.hypot(x - lens.x, z - lens.z) > BODY_SEEN) return false
+      if (!live()) open({ x, z })
+      else if (fromMiddle(x, z) > half - BODY_EDGE) return false
+      if (bodies.some(({ age, spot }) => age < BODY_SOON && Math.hypot(x - spot.value.x, z - spot.value.y) < BODY_NEAR)) return true
+      // One still running high would vanish in one frame.
+      const body = bodies.reduce((oldest, one) => (one.age > oldest.age ? one : oldest))
+      if (body.age < BODY_SETTLE) return false
+      const size = Math.min(1.3, Math.max(0.6, speed / 9))
+      body.deepest = Math.min(BODY_HOLE * size, depth * 0.6)
+      body.highest = Math.min(BODY_RING * size, depth * 0.35)
+      body.spot.value.set(x, z, 0, 0)
+      body.age = 0
+      poseBody(body)
+      return true
+    },
     // dt: world time. Before anything asks shapeAt(), or the lens is a frame behind the wave.
     update(dt) {
       for (const hit of hits) {
@@ -232,6 +304,11 @@ export function createWaterImpact(cell, amountAt) {
         hit.age = Math.min(LIFE, hit.age + dt)
         if (hit.age < DRAG_SECONDS) hit.along.value.set(hit.truck.x - hit.from.value.x, hit.truck.z - hit.from.value.y).clampLength(0, DRAG_MOST)
         pose(hit)
+      }
+      for (const body of bodies) {
+        if (body.age >= BODY_LIFE) continue
+        body.age = Math.min(BODY_LIFE, body.age + dt)
+        poseBody(body)
       }
       // Visible until now, so the loading screen built its shader.
       if (!live() && (cut || patch.visible)) close()
@@ -258,6 +335,13 @@ export function createWaterImpact(cell, amountAt) {
         const r = d - ringAt.value
         sum += Math.cos((r * Math.PI * 2) / RING_LENGTH) * Math.exp(-((r / ringWide.value) ** 2)) * ring.value
           - Math.exp(-((d / HOLE_WIDTH) ** 2)) * hole.value
+      }
+      for (const { age, spot: { value: at }, ring: { value: ring } } of bodies) {
+        if (age >= BODY_LIFE) continue
+        const d = Math.hypot(x - at.x, z - at.y)
+        const r = d - ring.x
+        sum += Math.cos((r * Math.PI * 2) / BODY_RING_LENGTH) * Math.exp(-((r / ring.y) ** 2)) * at.w
+          - Math.exp(-((d / BODY_HOLE_WIDTH) ** 2)) * at.z
       }
       return sum * (1 - smooth(edge, half - 9, half - 1))
     },

@@ -2,7 +2,7 @@
 import { BEACHFRONT, onBeachfront, onTerrace } from '../neighbourhood.js'
 import { WORLD_GROUPS } from '../vehicle.js'
 import { inBay, inCoast } from './detours.js'
-import { onDeepBank } from './deeps.js'
+import { onDeepBank, SEABED_Y } from './deeps.js'
 import { closest } from './nearest.js'
 import { BANK_WIDTH, SHOULDER } from './profile.js'
 import { islandMask } from './landform.js'
@@ -19,9 +19,8 @@ import { groundLayers, groundTint } from './surface.js'
 
 // The open sea's floor is meshed too, out to the edge of the grid, so a sunk truck has something to land on:
 // quads of 8 m where one can get to, 16 m further out. Past the grid lies the flat seabed quad (water.js),
-// and the last row of corners comes down or up to it.
+// and the last row of corners comes down to it.
 const SEABED_NEAR = 100
-export const SEABED_Y = -7.5
 
 // How many 2 m cells a quad may span.
 function groundCellSpan(x, z) {

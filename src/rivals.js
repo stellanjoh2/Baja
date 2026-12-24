@@ -62,7 +62,10 @@ export function createRivals(world, scene, template) {
       body: r.body,
       canSink: () => false,
       splashSeconds: SPLASH_SECONDS,
-      onSplash: (at, v) => onWater?.(at, v, r.model.position),
+      onSplash(at, v) {
+        onWater?.(at, v, r.model.position)
+        life?.hitWater(r.racer)
+      },
     })
   }
 

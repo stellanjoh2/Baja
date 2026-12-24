@@ -107,13 +107,17 @@ async function main() {
   const replay = createReplay({ race, car, crowd: props.crowd, heli: props.heli, drone: props.drone, camera })
   const crashCam = createCrashCam({ race, car, rivals, truckBodies, crowd: props.crowd, heli: props.heli, camera })
   const fish = await createCuriousFish(scene, { floorAt, seaAt })
-  const sinkCam = createSinkCam({ scene, car, camera, sky, grade, juice, heli: props.heli, fish })
+  const sinkCam = createSinkCam({ scene, car, camera, sky, grade, juice, heli: props.heli, fish, controls: () => (game.autoRace ? null : readInput()) })
   const sinking = createSinking({
     body: car.body,
-    canSink: () => settings.crashCam,
+    // A truck about to blow up does so on the surface instead.
+    canSink: () => settings.crashCam && !life.doomed(),
     viewSide: () => sinkCam.side,
     pace: sinkCam.scale,
-    onSplash: sinkCam.hit,
+    onSplash(...hit) {
+      sinkCam.hit(...hit)
+      life.hitWater()
+    },
     onSink() {
       crashCam.endCrash()
       sinkCam.start()
@@ -124,7 +128,7 @@ async function main() {
   const dramaCam = createDramaCam({ car, camera, heli: props.heli })
   const victoryCam = createVictoryCam({ world, race, car, crowd: props.crowd, heli: props.heli, plane: props.plane, balloons: props.balloons, camera })
   const life = createTruckLife({
-    scene, race, car, rivals, truckBodies, crowd: props.crowd, juice, chase,
+    scene, race, car, rivals, truckBodies, props, juice, chase, sinking,
     fire: createFire(scene),
     onCinema(name, truck) {
       crashCam.endCrash()
@@ -221,6 +225,7 @@ async function main() {
         if (slowMo) {
           props.startBarriers.rememberStep()
           props.cones.rememberStep()
+          props.looseCacti.rememberStep()
           props.fences.rememberStep()
         }
         game.online?.beginStep(now - (accumulator - 1 / 60) * 1000)
@@ -243,6 +248,7 @@ async function main() {
     const propAlpha = slowMo ? stepAlpha : null
     props.startBarriers.sync(propAlpha)
     props.cones.sync(propAlpha)
+    props.looseCacti.sync(propAlpha)
     props.fences.sync(propAlpha)
     // F3 holds the race but not the scenery, so its animation can be watched up close.
     const hudFree = document.body.classList.contains('hud-free')

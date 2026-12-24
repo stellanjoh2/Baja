@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu'
 import { cameraPosition, cos, exp, float, Fn, instancedDynamicBufferAttribute, length, mix, positionGeometry, positionWorld, sin, smoothstep, uniform, uv, varying, vec2, vec3 } from 'three/tsl'
 import { aoNoReceive, aoVeil } from './aoMarks.js'
 
-const BUBBLES = 540
+const BUBBLES = 2750
 const DEEP = [0.01, 0.216, 0.25] // the fog's color under water (game/sky.js)
 const BRIGHT = [0.5, 1.5, 1.45]
 // The surface: fine cells (m) out to FINE from its middle, where the splash's waves run, then one long one to HALF.
@@ -95,11 +95,12 @@ export function createUnderwater(scene, impact) {
   sprite.renderOrder = 5
   scene.add(sprite)
 
-  const motes = Array.from({ length: BUBBLES }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0, phase: 0 }))
+  const motes = Array.from({ length: BUBBLES }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, jetX: 0, jetY: 0, jetZ: 0, size: 0, phase: 0 }))
   let cursor = 0
   let owed = 0
   let live = false
   const spot = new THREE.Vector3()
+  const push = new THREE.Vector3()
 
   // force: 1 as the truck slams in, 0 once it only sinks. It throws the bubbles out from the truck.
   function blow(model, velocity, force) {
@@ -121,16 +122,52 @@ export function createUnderwater(scene, impact) {
     m.vx = outX + velocity.x * 0.5 + (Math.random() - 0.5) * 1.4
     m.vy = 0.4 + Math.random()
     m.vz = outZ + velocity.z * 0.5 + (Math.random() - 0.5) * 1.4
+    m.jetX = m.jetY = m.jetZ = 0
     m.life = 3.5
     // Mostly small ones.
     m.size = 0.025 + Math.random() ** 3 * 0.17
     m.phase = Math.random() * 6.3
   }
 
+  // A tire moving under water sheds bubbles off its tread. at, facing: its middle and which way it points.
+  // turning: 1 steered left, -1 right, 0 not. spin: how hard it paddles, -1 to 1, forward over 0.
+  // They leave far harder than the air drifting off the truck, and on the screen's clock (m/s), or slow motion would
+  // take the force out of them.
+  function churn(at, facing, radius, { turning = 0, spin = 0 }, velocity, count) {
+    for (let n = 0; n < count; n++) {
+      const m = motes[cursor]
+      cursor = (cursor + 1) % BUBBLES
+      const round = Math.random() * 6.3
+      spot.set((Math.random() - 0.5) * 0.36, Math.cos(round) * radius, Math.sin(round) * radius)
+      // Swept along by the tread, the way that end of the tire swings.
+      push.set(turning * spot.z * (4 + Math.random() * 6) + (Math.random() - 0.5) * 2.2, 0, spot.z * 1.5)
+      // Or carried round with it, and thrown out behind like a paddle wheel's wash.
+      if (spin) {
+        push.y -= spin * spot.z * 7.5
+        push.z += spin * (spot.y * 5 - 5 - Math.random() * 10)
+      }
+      push.applyQuaternion(facing)
+      spot.applyQuaternion(facing).add(at)
+      m.x = spot.x
+      m.y = spot.y
+      m.z = spot.z
+      m.vx = velocity.x * 0.5
+      m.vy = 0.3 + Math.random() * 0.8
+      m.vz = velocity.z * 0.5
+      m.jetX = push.x
+      m.jetY = push.y
+      m.jetZ = push.z
+      m.life = 3
+      m.size = 0.025 + Math.random() ** 2.5 * 0.13
+      m.phase = Math.random() * 6.3
+    }
+  }
+
   return {
+    churn,
     // show: the lens is under water. sea: the surface's height there. rate: bubbles a second.
-    // force: how hard the truck is hitting the water, 0 to 1.
-    update(dt, { show, sea = 0, rate = 0, force = 0, camera, model, velocity }) {
+    // force: how hard the truck is hitting the water, 0 to 1. live: real seconds, where dt is the slowed world's.
+    update(dt, { show, live: real = dt, sea = 0, rate = 0, force = 0, camera, model, velocity }) {
       ceiling.visible = sprite.visible = show
       if (!show && !rate) {
         if (live) for (const m of motes) m.life = 0
@@ -145,6 +182,7 @@ export function createUnderwater(scene, impact) {
       owed = Math.min(owed + rate * dt, 80)
       for (; owed >= 1; owed--) blow(model, velocity, force)
       const slow = Math.exp(-2.2 * dt)
+      const spent = Math.exp(-3 * real)
       motes.forEach((m, i) => {
         m.life -= dt
         if (m.life <= 0 || m.y > sea - 0.05) {
@@ -157,9 +195,12 @@ export function createUnderwater(scene, impact) {
         m.vz *= slow
         m.vy += (1.1 + m.size * 5 - m.vy) * (1 - slow)
         m.phase += dt * 7
-        m.x += (m.vx + Math.sin(m.phase) * 0.3) * dt
-        m.y += m.vy * dt
-        m.z += (m.vz + Math.cos(m.phase * 0.8) * 0.3) * dt
+        m.x += (m.vx + Math.sin(m.phase) * 0.3) * dt + m.jetX * real
+        m.y += m.vy * dt + m.jetY * real
+        m.z += (m.vz + Math.cos(m.phase * 0.8) * 0.3) * dt + m.jetZ * real
+        m.jetX *= spent
+        m.jetY *= spent
+        m.jetZ *= spent
         offset[i * 3] = m.x
         offset[i * 3 + 1] = m.y
         offset[i * 3 + 2] = m.z

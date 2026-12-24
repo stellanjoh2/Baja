@@ -3,6 +3,7 @@
 // the crew (pit/crew.js) and the fire (fire/index.js). simulate.js and contacts.js only report what happened to whom.
 import * as THREE from 'three/webgpu'
 import { RACE_DISTANCE, trackRacer } from '../ai.js'
+import { WAVE, waveAt } from '../blastWave.js'
 import { createCrew } from '../pit/crew.js'
 import { addSpareTires } from '../pit/dressing.js'
 import { BAY_FWD, BOX_LAT, ENTRY_S, fromBox, PLAYER_BAY, toFrame, TURN_OFF_S } from '../pit/bays.js'
@@ -15,7 +16,8 @@ import { clamp } from '../track/math.js'
 import { setSoot, wheelPart } from '../truck.js'
 import { setShellSolid } from '../vehicle.js'
 import { BLUE, GREEN, RED, YELLOW } from '../palette.js'
-import { burnStep, createHealth, FIRE, hit, hitBlast, hitPeople, repair, resetHealth, SMOKE, smokeOf } from './damage.js'
+import { burnStep, createHealth, FIRE, hit, hitBlast, hitPeople, lastGasp, repair, resetHealth, SMOKE, smokeOf } from './damage.js'
+import { seaAt } from './sinking.js'
 import { game } from './state.js'
 
 // A rival goes in for repairs below this health, when its engine starts to smoke.
@@ -27,11 +29,14 @@ const WORN = 0.97
 const LOST = 16
 // The burnt truck of a rival lies this long before it goes (s).
 const WRECK = 4.5
-// How the blast throws the truck, and how far it reaches the others.
+// How the blast throws the truck itself. What it does to everything else is in blastWave.js.
 const THROW = 7.4
+// It costs the other trucks health this close (m). They are pushed from farther away.
 const BLAST = 11
-const BLAST_PUSH = 5
 const DROWNED = -60
+// A burning wreck going under steams this long (s), straight up from the surface.
+const STEAM = 2.2
+const LEVEL = { forward: { x: 0, y: 0, z: 0 }, left: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 } }
 // The pit prompt shows from here (m before the lane).
 const PROMPT = 300
 
@@ -39,7 +44,8 @@ const PAINT_BAY = new Map([[BLUE, 0], [GREEN, 1], [RED, 2], [YELLOW, PLAYER_BAY]
 const wrap = (s) => ((s % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH
 
 // onCinema(name, truck): 'pit', 'out' as each starts, for the camera.
-export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, juice, fire, chase, onCinema }) {
+export function createTruckLife({ scene, race, car, rivals, truckBodies, props, juice, fire, chase, sinking, onCinema }) {
+  const { crowd, cones, looseCacti, fences, startBarriers } = props
   const wheel = wheelPart(rivals.list[0].rig)
   const crew = createCrew(crowd.crew, scene, wheel)
   addSpareTires(scene, wheel)
@@ -53,12 +59,16 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, 
       vehicle: source.vehicle,
       racer: source.racer,
       model: source.model,
+      // What water does to it (sinking.js).
+      water: isPlayer ? sinking : source.racer.water,
       health: createHealth(),
       debt: {},
       wantsIn: false,
       laneTime: 0,
       wreck: 0,
       gone: false,
+      // Seconds since its fire went under water.
+      steam: 0,
       // How many of the wheel guns' turns (pit/guns.js) have started.
       guns: 0,
       axes: { forward: new THREE.Vector3(), left: new THREE.Vector3(), up: new THREE.Vector3() },
@@ -134,7 +144,7 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, 
         truck.body.setEnabled(true)
         truck.model.visible = true
       }
-      Object.assign(truck, { wantsIn: false, laneTime: 0, wreck: 0, gone: false, debt: {} })
+      Object.assign(truck, { wantsIn: false, laneTime: 0, wreck: 0, gone: false, steam: 0, debt: {} })
       truck.source.out = truck.source.gone = false
     }
     race.out = false
@@ -156,7 +166,8 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, 
   function blowUp(truck) {
     const p = truck.body.translation()
     const v = truck.body.linvel()
-    const floor = terrainHeight(p.x, p.z)
+    // Over water the surface is the floor.
+    const floor = Math.max(terrainHeight(p.x, p.z), seaAt(p.x, p.z))
     truck.pit.cancel()
     truck.lane.stop()
     truck.health.out = true
@@ -166,18 +177,27 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, 
     setSoot(truck.model, 1)
     fire.explode(p.x, Math.max(p.y, floor), p.z, v, floor)
     juice.explode(p.x, p.z, truck.isPlayer)
-    crowd.blast(p, 7, 9)
+    // The ground under the truck, so one that blows up in the air still throws what stands below it.
+    const at = { x: p.x, y: Math.max(floor, p.y - 2), z: p.z }
+    crowd.blast(at)
+    cones.blast(at, truck.body)
+    looseCacti.blast(at, truck.body)
+    fences.blast(at)
+    startBarriers.blast(at)
     for (const other of trucks) {
       if (other === truck || other.gone || other.source.remote) continue
       const o = other.body.translation()
-      const far = Math.hypot(o.x - p.x, o.z - p.z)
-      if (far > BLAST || other.pit.on) continue
-      const near = 1 - far / BLAST
+      const wave = other.pit.on ? null : waveAt(at, o, WAVE.trucks, 0)
+      if (!wave) continue
       const ov = other.body.linvel()
-      const push = (BLAST_PUSH * near) / (far || 1)
-      other.body.setLinvel({ x: ov.x + (o.x - p.x) * push, y: ov.y + 1.6 * near, z: ov.z + (o.z - p.z) * push }, true)
-      if (other.isPlayer) chase.kick(near * 1.2, Math.random() < 0.5 ? -1 : 1)
-      if (live(other)) settle(other, hitBlast(other.health, near, toPit(other)))
+      const oa = other.body.angvel()
+      other.body.setLinvel({ x: ov.x + wave.x, y: ov.y + wave.y, z: ov.z + wave.z }, true)
+      // The near side is lifted first, so it leans away.
+      const lean = 1.3 * wave.power
+      other.body.setAngvel({ x: oa.x + wave.dz * lean, y: oa.y, z: oa.z - wave.dx * lean }, true)
+      if (other.isPlayer) chase.kick(wave.power * 1.3, Math.random() < 0.5 ? -1 : 1)
+      const near = 1 - Math.hypot(o.x - p.x, o.z - p.z) / BLAST
+      if (near > 0 && live(other)) settle(other, hitBlast(other.health, near, toPit(other)))
     }
     if (!truck.source.remote) {
       setShellSolid(truck.body, true)
@@ -192,10 +212,20 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, 
     onCinema('out', truck)
   }
 
+  // About to blow up anyway: then water is the end of it, on the surface, and not a dip it comes back from.
+  const doomed = (truck) => truck.health.out || (live(truck) && lastGasp(truck.health))
+  function hitWater(truck) {
+    if (!truck.health.out && doomed(truck)) blowUp(truck)
+  }
+  const underSea = (truck) => {
+    const { x, y, z } = truck.model.position
+    return y + 1.7 * truck.axes.up.y < seaAt(x, z)
+  }
+
   // A rival's burnt truck goes in a last puff. It is parked under the world, so nothing meets it or looks at it.
   function remove(truck) {
     const p = truck.body.translation()
-    for (let i = 0; i < 3; i++) fire.douse(truck.debt, 0.12, truck.model.position, truck.axes)
+    if (!underSea(truck)) for (let i = 0; i < 3; i++) fire.douse(truck.debt, 0.12, truck.model.position, truck.axes)
     truck.gone = truck.source.gone = true
     truck.model.visible = false
     truck.racer.progress.value = -1e6
@@ -257,6 +287,11 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, 
       if (health.out) {
         truck.wreck += dt
         if (truck.wreck > WRECK && !truck.isPlayer) remove(truck)
+        else {
+          // It may come down in water, and there it sinks.
+          truck.water.step(dt, false)
+          truck.water.hold(dt)
+        }
         continue
       }
       if (pit.on) {
@@ -334,6 +369,12 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, 
       axes.forward.set(0, 0, 1).applyQuaternion(model.quaternion)
       axes.left.set(1, 0, 0).applyQuaternion(model.quaternion)
       axes.up.set(0, 1, 0).applyQuaternion(model.quaternion)
+      if (health.out && underSea(truck)) {
+        truck.steam += simDt
+        const { x, z } = model.position
+        if (truck.steam < STEAM) fire.douse(truck.debt, simDt, { x, y: seaAt(x, z) - 1.6, z }, LEVEL)
+        continue
+      }
       const v = truck.isPlayer ? car.velocity : truck.source.velocity
       const flames = health.out ? clamp(1.3 - truck.wreck * 0.09, 0.45, 1.2) : health.burning ? 0.75 + 0.25 * (1 - health.health / FIRE) : 0
       fire.engine(truck.debt, simDt, model.position, axes, pit.on ? zero : v, smoke, flames)
@@ -344,7 +385,7 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, 
     const { health } = player
     game.hud?.setHealth?.(health.health, health.burning, needsPit() ? Math.round((toTent() ?? toPit(player)) / 10) * 10 : null)
     marker.update(simDt, (needsPit() || turnedIn()) && !player.pit.on, bayOf(player), car.model.position)
-    juice.fire?.(health.burning && race.phase === 'racing' && !game.paused ? 1 : health.out && !game.paused ? 0.5 : 0)
+    juice.fire?.(health.burning && race.phase === 'racing' && !game.paused ? 1 : health.out && !game.paused && !underSea(player) ? 0.5 : 0)
   }
 
   // Extinguisher first, and the wheel guns by their list, with sparks while they hammer.
@@ -379,6 +420,8 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, crowd, 
 
   return {
     reset, step, drive, update, report, player, trucks, nameOf, blowUp,
+    doomed: () => doomed(player),
+    hitWater: (racer) => hitWater(racer ? byBody.get(racer.body.handle) : player),
     // The pits or the wreck have the truck: nobody else may move it or put it back on the road.
     holds: (who) => {
       const truck = of(who)

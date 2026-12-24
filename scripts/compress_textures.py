@@ -34,8 +34,8 @@ KTX = os.environ.get('KTX', 'ktx')
 JOBS = 4
 
 # Model, and the longest side its textures may have in pixels.
-# Left out on purpose: leaf cut-outs (palms, plants) and the parked cars, which are recolored by
-# matching exact texture colors.
+# Left out on purpose: the plane (its picture changes too much) and the parked cars, which are recolored by matching exact
+# texture colors and share one set of pictures (src/parkedCars.js).
 MODELS = {
     'baja_truck.glb': 4096,
     'models/start_arch.glb': 4096,
@@ -52,11 +52,21 @@ MODELS = {
     'models/tanku_rocks.glb': 1024,
     'models/lighthouse.glb': 1024,
     'models/butterflies.glb': 1024,
+    'models/palms.glb': 1024,
+    'models/plants.glb': 1024,
+    'models/seagulls_animated.glb': 1024,
+    'models/beach_kit.glb': 1024,
+    'models/hot_air_balloon_low_poly.glb': 1024,
 }
+# Images in them that stay plain, by number: the leaf cut-outs, whose edges and colors suffer, and the leaves' normals.
+PLAIN = {'models/palms.glb': {1}, 'models/plants.glb': {0, 1, 4}}
+# Averaged down as shrink_textures.py does it, so they look as they did before they were compressed.
+BOX = {'models/palms.glb', 'models/plants.glb', 'models/seagulls_animated.glb', 'models/beach_kit.glb',
+       'models/hot_air_balloon_low_poly.glb'}
 LOOSE = ['ground/*.jpg', 'mission/*.jpg', 'roof/*.jpg', 'wood_color.jpg', 'water/waternormals.jpg']
 
 
-def encode(picture, srgb):
+def encode(picture, srgb, box=False):
     if any(s % 4 for s in picture.size):
         raise SystemExit(f'{picture.size}: sides must be multiples of 4')
     with tempfile.TemporaryDirectory() as tmp:
@@ -65,7 +75,7 @@ def encode(picture, srgb):
         subprocess.run([
             KTX, 'create', '--format', 'R8G8B8_SRGB' if srgb else 'R8G8B8_UNORM',
             '--assign-tf', 'srgb' if srgb else 'linear', '--assign-primaries', 'bt709' if srgb else 'none',
-            '--generate-mipmap', '--mipmap-wrap', 'wrap',
+            '--generate-mipmap', '--mipmap-wrap', 'wrap', *(['--mipmap-filter', 'box'] if box else []),
             '--encode', 'uastc', '--uastc-quality', '2', '--zstd', '19', png, ktx,
         ], check=True)
         return open(ktx, 'rb').read()
@@ -108,20 +118,24 @@ def model(pool, name, limit):
         if max(picture.size) > limit:
             scale = limit / max(picture.size)
             picture = picture.convert('RGB').resize([round(s * scale) for s in picture.size], Image.LANCZOS)
-        return encode(picture, i in colors)
+        return encode(picture, i in colors, name in BOX)
 
-    results = [pool.submit(convert, i, image) for i, image in enumerate(gltf['images'])]
+    plain = PLAIN.get(name, set())
+    results = {i: pool.submit(convert, i, image) for i, image in enumerate(gltf['images']) if i not in plain}
 
     def finish():
-        for image, result in zip(gltf['images'], results):
-            views[image['bufferView']] = result.result()
-            image['mimeType'] = 'image/ktx2'
+        for i, result in results.items():
+            views[gltf['images'][i]['bufferView']] = result.result()
+            gltf['images'][i]['mimeType'] = 'image/ktx2'
         for texture in gltf['textures']:
             index = texture_source(texture)
+            if index in plain:
+                continue
             texture.pop('source', None)
             texture['extensions'] = {'KHR_texture_basisu': {'source': index}}
+        webp = any('EXT_texture_webp' in t.get('extensions', {}) for t in gltf['textures'])
         for key in ('extensionsUsed', 'extensionsRequired'):
-            gltf[key] = [e for e in gltf.get(key, []) if e != 'EXT_texture_webp'] + ['KHR_texture_basisu']
+            gltf[key] = [e for e in gltf.get(key, []) if webp or e != 'EXT_texture_webp'] + ['KHR_texture_basisu']
         packed = bytearray()
         for view, chunk in zip(gltf['bufferViews'], views):
             packed += b'\0' * (-len(packed) % 4)

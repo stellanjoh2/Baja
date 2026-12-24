@@ -6,9 +6,11 @@ import { clamp, lerp, smoothstep } from './math.js'
 // The floor is dug from this height down, 2 m under the sea. Not worked out from WATER_LEVEL, which
 // itself comes from the ground height.
 const FROM = -0.7
-// The flat seabed outside the grid stays put, so the floor comes back up to it over the last meters.
-// Kept in step with GROUND in groundMesh.js.
-const EDGE = { x: 260, z: 200, from: 2, over: 24 }
+// The flat floor of the open sea, outside the grid. Ours slopes down to it over the last meters, so it never
+// climbs back up into a trench: at most `steep` meters down for each one it already lies under FROM.
+// x and z are kept in step with GROUND in groundMesh.js.
+export const SEABED_Y = -14
+const EDGE = { x: 260, z: 200, from: 2, over: 40, steep: 1.5 }
 // Near a bridge the floor stays above the feet of its piers, or they would hang in the water.
 const PIERS = { clear: 19, ease: 8 }
 
@@ -42,11 +44,12 @@ function fromPath(path, x, z) {
   return near
 }
 
+// 1 at the edge of the grid, 0 inside.
+const nearEdge = (x, z) => 1 - smoothstep((Math.min(EDGE.x - Math.abs(x), EDGE.z - Math.abs(z)) - EDGE.from) / EDGE.over)
+
 // h: the ground so far. roadDist: meters from the middle of the road.
 export function digDeeps(x, z, h, roadDist) {
   if (h >= FROM) return h
-  const edge = smoothstep((Math.min(EDGE.x - Math.abs(x), EDGE.z - Math.abs(z)) - EDGE.from) / EDGE.over)
-  if (edge === 0) return h
   let down = 0
   for (const deep of DEEPS) {
     const off = fromPath(deep.path, x, z) - deep.radius
@@ -56,7 +59,8 @@ export function digDeeps(x, z, h, roadDist) {
     down = Math.max(down, dig * (1 - smoothstep(off / deep.ease)))
   }
   for (const rock of ROCKS.at) down *= smoothstep((Math.hypot(x - rock.x, z - rock.z) - rock.radius) / ROCKS.ease)
-  return h - down * edge
+  const seaward = clamp(h - SEABED_Y, 0, (FROM - h) * EDGE.steep)
+  return h - lerp(down, seaward, nearEdge(x, z))
 }
 
 function inDeeps(x, z) {
@@ -72,5 +76,5 @@ export function onDeepBank(x, z, h) {
 // How much the floor there is shaded as if it lay flat, 0 to 1, for the same reason.
 export function deepShade(x, z, y) {
   const flat = smoothstep((FROM - 1.5 - y) / 3)
-  return flat > 0 && inDeeps(x, z) ? flat : 0
+  return flat > 0 && (nearEdge(x, z) > 0 || inDeeps(x, z)) ? flat : 0
 }

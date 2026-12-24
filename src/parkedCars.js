@@ -70,12 +70,19 @@ export function nearParkedCar(x, z, pad = 0) {
   return false
 }
 
+// Every model brings the same two pictures along, one per material name. The first of each does for all of them.
+const pictures = new Map()
+
 function paint(mat, model) {
   if (!mat || mat.userData.parked) return mat?.userData.parked
   // The atlas omits metallicFactor, so glTF's default of 1 would chrome them.
   mat.metalness = 0
   mat.roughness = mat.name?.includes('Bloom') ? 0.28 : 0.72
-  if (mat.map) mat.map.anisotropy = 8
+  if (mat.map) {
+    if (!pictures.has(mat.name)) pictures.set(mat.name, mat.map)
+    mat.map = pictures.get(mat.name)
+    mat.map.anisotropy = 8
+  }
   mat.userData.parked =
     mat.name === 'Color' && model.to !== undefined ? recolor(mat, model.from, model.to, model.near, model.far) : mat
   return mat.userData.parked

@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { WAVE, waveAt } from './blastWave.js'
 import { GLTFLoader } from './loaders.js'
 import { attribute, clamp, cos, float, floor, fract, int, ivec2, mix, mod, select, sin, step, texture, textureLoad, transformNormalToView, uniform, userData, uv, varying, vec2, vec3 } from 'three/tsl'
 import { CROWD_BEHIND } from './barriers.js'
@@ -176,6 +177,7 @@ const PERSON_HALF = 0.3
 const GRAVITY = 9.81
 const DOWN_TIME = 8
 const HIT_CELL = 4
+const STILL = { x: 0, y: 0, z: 0 }
 const GROUND = { x0: -255, x1: 255, z0: -195, z1: 195 }
 
 // Instance buffer layout, in floats.
@@ -926,7 +928,8 @@ function createFlashes(scene) {
   }
 }
 
-export async function createCrowd(scene) {
+// waves(x, z, speed, depth): makes the sea give way where someone falls in, and returns whether it did.
+export async function createCrowd(scene, waves = () => false) {
   const baked = await bakeCharacter()
   const time = uniform(0)
   const material = crowdMaterial(baked, time)
@@ -1123,6 +1126,20 @@ export async function createCrowd(scene) {
     if (person.cluster.airborne++ === 0) person.cluster.mesh.frustumCulled = false
   }
 
+  function blow(person, at, x, y, z) {
+    const wave = waveAt(at, { x, y, z }, WAVE.people, 0.25)
+    if (!wave) return
+    launch(person, at, STILL, null)
+    person.vx = wave.x
+    person.vy = wave.y
+    person.vz = wave.z
+    // Feet just clear the ground, or the landing clamp eats the lift of someone lying down.
+    person.py += 0.05
+    person.spin = (Math.random() - 0.5) * 12 * wave.power
+    person.tumble = (Math.random() < 0.5 ? -1 : 1) * (3 + 7 * wave.power)
+    cheer.ouch(x, z)
+  }
+
   function land(person) {
     flying.delete(person)
     thrown.delete(person)
@@ -1259,7 +1276,10 @@ export async function createCrowd(scene) {
       if (!person.wet) {
         person.wet = true
         const impact = fall + Math.hypot(person.vx, person.vz) * 0.35
-        if (impact > 1.5) splash.burst(person.px, person.pz, impact)
+        if (impact > 1.5) {
+          const waved = waves(person.px, person.pz, impact, WATER_LEVEL - ground)
+          splash.burst(person.px, person.pz, impact, WATER_LEVEL, null, !waved)
+        }
       }
     } else if (lowest > WATER_LEVEL + 0.8) {
       person.wet = false
@@ -1513,21 +1533,17 @@ export async function createCrowd(scene) {
     takeKnocks() {
       return knocks.splice(0, knocks.length)
     },
-    // An explosion throws everyone near it outward. at: {x, y, z}. push: m/s right beside it.
-    blast(at, radius, push) {
-      const cells = Math.ceil(radius / HIT_CELL)
+    // An explosion throws everyone near it, those already in the air or lying on the ground too.
+    blast(at) {
+      const { reach } = WAVE.people
+      const cells = Math.ceil(reach / HIT_CELL)
       const cx = Math.floor(at.x / HIT_CELL)
       const cz = Math.floor(at.z / HIT_CELL)
+      for (const person of [...flying]) blow(person, at, person.px, person.py, person.pz)
       for (let dx = -cells; dx <= cells; dx++) {
         for (let dz = -cells; dz <= cells; dz++) {
           for (const person of grid.get(`${cx + dx},${cz + dz}`) ?? []) {
-            const ox = person.x - at.x
-            const oz = person.z - at.z
-            const far = Math.hypot(ox, oz)
-            if (far > radius || person.busy || flying.has(person)) continue
-            const speed = push * (1 - (far / radius) * 0.6)
-            launch(person, at, { x: (ox / (far || 1)) * speed, z: (oz / (far || 1)) * speed }, null)
-            cheer.ouch(person.x, person.z)
+            if (!person.busy && !flying.has(person)) blow(person, at, person.x, person.y, person.z)
           }
         }
       }

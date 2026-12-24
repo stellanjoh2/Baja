@@ -4,6 +4,7 @@ import { groundFace, pointAtS, terrainHeight, TRACK_HALF } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { markSoft } from './softProps.js'
 import { makeStepBlend } from './stepBlend.js'
+import { throwBody, WAVE, waveAt } from './blastWave.js'
 
 // Road cone from models/source/RoadCone.obj. The MTL had no texture, so the
 // glb is a 0.92 m cone with an orange body and a white band. SCALE lifts that
@@ -162,7 +163,7 @@ function addBodies(world, RAPIER, spots) {
       body,
     )
     markSoft(collider)
-    bodies.push({ body, collider, ignore: null })
+    bodies.push({ body, collider, ignore: null, home: { p: center.clone(), q: q.clone() } })
   }
   return bodies
 }
@@ -270,6 +271,30 @@ export function addCones(world, scene, RAPIER) {
     return out
   }
 
+  // An explosion throws every cone near it. from: the truck that blew up, which may be on top of one.
+  function blast(at, from) {
+    for (const cone of bodies) {
+      const wave = waveAt(at, cone.body.translation(), WAVE.cones)
+      if (!wave) continue
+      throwBody(cone.body, wave, 14)
+      cone.collider.setCollisionGroups(FLYING_GROUPS)
+      cone.ignore = from
+    }
+  }
+
+  // Every cone back in its row, for a new race.
+  function reset() {
+    for (const { body, collider, home } of bodies) {
+      body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+      body.setTranslation(home.p, true)
+      body.setRotation(home.q, true)
+      collider.setCollisionGroups(WORLD_GROUPS)
+    }
+    for (const cone of bodies) cone.ignore = null
+    knocks.length = 0
+  }
+
   // Before each physics step in slow motion, so sync(alpha) can blend.
   function rememberStep() {
     blend.remember(bodies, pickBody)
@@ -301,5 +326,5 @@ export function addCones(world, scene, RAPIER) {
     }
     sync()
   })
-  return { sync, rememberStep, hit, knock, takeKnocks }
+  return { sync, rememberStep, hit, knock, takeKnocks, blast, reset }
 }

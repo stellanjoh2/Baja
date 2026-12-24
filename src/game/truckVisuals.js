@@ -46,7 +46,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     model.position.lerpVectors(prevPos, currPos, alpha)
     model.quaternion.slerpQuaternions(prevQuat, currQuat, alpha)
     velocity.lerpVectors(prevVel, currVel, alpha)
-    poseWheels(truck, vehicle, steerVisual)
+    poseWheels(truck, vehicle, steerVisual, null, car.sunkSpins)
   }
 
   // Called before every physics step, so there is something to blend from.
@@ -57,7 +57,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
   function update(dt, simDt, ambientDt, alpha) {
     truck.cargo.update(game.paused ? 0 : simDt, body)
     truck.antenna.update(game.paused ? 0 : simDt, body)
-    syncVisuals(car.steerAngle, alpha)
+    syncVisuals(car.sunkSteer ?? car.steerAngle, alpha)
     rivals.sync(alpha, simDt, juice)
     driverHeads.forEach((head, i) => {
       if (racers[i]) head.update(simDt, racers[i], racers)

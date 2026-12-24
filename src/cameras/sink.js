@@ -8,6 +8,8 @@ import { createTruckSplash } from '../truckSplash.js'
 import { createUnderwater } from '../underwater.js'
 import { terrainHeight, WATER_LEVEL } from '../track.js'
 import { floorAt, seaAt } from '../game/sinking.js'
+import { CORNERS } from '../truck.js'
+import { SUSPENSION } from '../vehicle.js'
 import { game } from '../game/state.js'
 import { clamp } from '../track/math.js'
 import { motionShare, smooth01 } from './spring.js'
@@ -56,9 +58,27 @@ const OUTLINE = [
 // Meters over a splash's waves that already count as under them.
 const LAP = 0.15
 
+// The player can still turn the front wheels, for fun: only the drawn wheels move, not the truck. How far
+// (radians), how quickly they follow (1/s, real time), and the bubbles each tire sheds per radian.
+const WHEEL_LOCK = 0.7
+const WHEEL_RATE = 7
+const WHEEL_BUBBLES = 70
+// The pedals spin all four, against the water: slow to wind up, and backwards slower. Radians and bubbles a second
+// at full, for each tire. The truck itself hardly moves (PADDLE in game/sinking.js).
+const SPIN = 24
+const SPIN_BACK = 0.6
+const SPIN_UP = 3
+const SPIN_DOWN = 1.6
+const SPIN_BUBBLES = 150
+// Hands off, all four turn at this one slow speed (radians a second), a hint that they are live.
+const SPIN_IDLE = 0.5
+const FRONTS = ['FL', 'FR']
+const HANDS_OFF = { steer: 0, throttle: 0, brake: 0 }
+
 const turnTo = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from))
 
-export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fish }) {
+// controls(): the player's steering (-1 left to 1 right) and pedals now, or null when nobody drives.
+export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fish, controls = () => null }) {
   const { model, velocity, driverActor, truck } = car
   const { impact } = sky.water
   const splash = createTruckSplash(scene, seaAt)
@@ -73,6 +93,11 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
   let under = false
   let nextGurgle = 0
   let bubbles = 0
+  // Bubbles the turning and the spinning wheels still owe.
+  let churned = 0
+  let paddled = 0
+  // The drowned engine and tires are being heard.
+  let motor = false
 
   const basePos = new THREE.Vector3()
   const baseQuat = new THREE.Quaternion()
@@ -81,6 +106,8 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
   const quat = new THREE.Quaternion()
   const nose = new THREE.Vector3()
   const up = new THREE.Vector3()
+  const hubAt = new THREE.Vector3()
+  const hubFacing = new THREE.Quaternion()
 
   // at: the truck. v: how it came. sinks: the scene follows, so the glass is wet later instead.
   function hit(at, v, sinks) {
@@ -107,12 +134,21 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     shot.dive = 0
     shot.turning = 0
     shot.aimAt = 0
+    churned = 0
+    paddled = 0
+    car.sunkSteer = car.steerAngle ?? 0
+    // From here the drawn wheels turn together, whatever each was doing on the way in.
+    car.sunkSpins = CORNERS.map((_, i) => car.vehicle?.wheelRotation(i) ?? 0)
+    car.sunkDrive = 0
     under = false
   }
 
   function stop() {
     if (!shot.on) return
     shot.on = false
+    car.sunkSteer = null
+    car.sunkSpins = null
+    car.sunkDrive = 0
     // The road again, with the sea still running off the glass.
     if (under) wash = 1
     under = false
@@ -250,6 +286,55 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     }
   }
 
+  function shed(corners, how, count) {
+    for (const corner of corners) {
+      const { hub, radius } = truck.wheels[corner]
+      hub.getWorldPosition(hubAt)
+      hub.getWorldQuaternion(hubFacing)
+      underwater.churn(hubAt, hubFacing, radius, how, velocity, count)
+    }
+  }
+
+  // Moves the drawn wheels on the real clock, so they answer at once in slow motion too.
+  function moveWheels(dt) {
+    // Null once the truck is back on the road.
+    if (car.sunkSteer == null) return
+    const { steer, throttle, brake } = controls() ?? HANDS_OFF
+    turnWheels(dt, steer)
+    spinWheels(dt, throttle - brake * SPIN_BACK)
+  }
+
+  function spinWheels(dt, pedal) {
+    const rate = Math.abs(pedal) > 0.02 ? SPIN_UP : SPIN_DOWN
+    car.sunkDrive += (pedal - car.sunkDrive) * (1 - Math.exp(-rate * dt))
+    if (Math.abs(car.sunkDrive) < 0.01) car.sunkDrive = 0
+    const turned = (car.sunkDrive * SPIN + SPIN_IDLE) * dt
+    for (let i = 0; i < car.sunkSpins.length; i++) car.sunkSpins[i] += turned
+    paddled += Math.abs(car.sunkDrive) * SPIN_BUBBLES * dt
+    const count = Math.floor(paddled)
+    paddled -= count
+    if (count) shed(CORNERS, { spin: car.sunkDrive }, count)
+  }
+
+  function turnWheels(dt, steer) {
+    const was = car.sunkSteer
+    let angle = was + (-steer * WHEEL_LOCK - was) * (1 - Math.exp(-WHEEL_RATE * dt))
+    if (Math.abs(angle) < 1e-4) angle = 0
+    // A tire pushed up into its arch on the seabed has less room to turn.
+    if (angle) {
+      const { restLength, tireRoom } = SUSPENSION
+      const rise = restLength - Math.min(car.vehicle.wheelSuspensionLength(0), car.vehicle.wheelSuspensionLength(1))
+      while (Math.abs(angle) > 0.02 && tireRoom(angle) < rise) angle -= Math.sign(angle) * 0.02
+    }
+    car.sunkSteer = angle
+    const turned = angle - was
+    churned += Math.abs(turned) * WHEEL_BUBBLES
+    const count = Math.floor(churned)
+    if (!count) return
+    churned -= count
+    shed(FRONTS, { turning: Math.sign(turned) }, count)
+  }
+
   // Before the world moves. dt: real time. Tells the truck's side when it is over.
   function advance(dt, sinking) {
     if (!shot.on) return
@@ -264,6 +349,7 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
       if (sunk) shot.turning += dt
       shot.deep = sunk && (over > 0 || shot.turning > TURN_WAIT)
     }
+    moveWheels(dt)
     shot.t += dt
     if (shot.t >= LENGTH) sinking.finish()
   }
@@ -295,17 +381,25 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     }
     const live = game.paused ? 0 : dt
     if (under) {
-      nextGurgle -= live
+      // Thrashing tires bubble faster.
+      nextGurgle -= live * (1 + 1.5 * Math.abs(car.sunkDrive ?? 0))
       if (nextGurgle <= 0) {
         juice.gurgle()
         nextGurgle = 0.03 + Math.random() * 0.16
       }
     }
+    if (under && car.sunkDrive) {
+      motor = true
+      juice.driveSunk(game.paused ? 0 : Math.abs(car.sunkDrive))
+    } else if (motor) {
+      motor = false
+      juice.driveSunk(null)
+    }
     shafts.update(simDt, { show: under, level: sea })
     // The slam churns up a cloud of bubbles, then a trickle, and one last rush as the cab fills.
     const breath = sinking.aired >= 0 ? 510 * Math.exp(-sinking.aired * 2.5) : 0
     bubbles = shot.on && !hudFree ? 72 + 450 * Math.exp(-shot.t * 0.9) + breath : 0
-    underwater.update(simDt, { show: under, sea: calm, rate: game.paused ? 0 : bubbles, force: Math.exp(-shot.t * 0.9), camera, model, velocity })
+    underwater.update(simDt, { live, show: under, sea: calm, rate: game.paused ? 0 : bubbles, force: Math.exp(-shot.t * 0.9), camera, model, velocity })
     fish.update(simDt, { on: shot.on, show: under, model, camera })
     splash.update(simDt)
     for (const one of rivalSplashes) one.update(simDt)

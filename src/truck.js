@@ -549,7 +549,8 @@ function createLamps(model) {
 }
 
 // Suspension, steering and spin on the visual wheels. Writes 0..1 travel per corner into `travels`.
-export function poseWheels(rig, vehicle, steer, travels) {
+// spins: each wheel's angle (radians) in place of what it has really rolled.
+export function poseWheels(rig, vehicle, steer, travels, spins = null) {
   CORNERS.forEach((corner, i) => {
     const spec = rig.wheels[corner]
     const length = vehicle.wheelSuspensionLength(i) ?? SUSPENSION.restLength
@@ -557,7 +558,7 @@ export function poseWheels(rig, vehicle, steer, travels) {
     spec.hub.position.copy(spec.rest)
     spec.hub.position.y += delta
     spec.hub.rotation.set(0, spec.front ? steer : 0, 0)
-    const spin = vehicle.wheelRotation(i) ?? 0
+    const spin = spins?.[i] ?? vehicle.wheelRotation(i) ?? 0
     spec.wheel.rotation.set(0, 0, 0)
     spec.wheel.rotation[spec.axle] = spin
 

@@ -48,7 +48,8 @@ export function createSplash(scene, { rings: RING_POOL = 12, columns: COLUMN_POO
     return aoVeil(mat)
   }
 
-  function columnMaterial(alpha) {
+  // soft: 1 where waves rise round the foot, or they would cut the cards off in a hard star.
+  function columnMaterial(alpha, soft) {
     const mat = new THREE.MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
@@ -59,7 +60,8 @@ export function createSplash(scene, { rings: RING_POOL = 12, columns: COLUMN_POO
     const y = uv().y
     const sheet = smoothstep(float(1), float(0.02), x).mul(smoothstep(float(1), float(0.0), y))
     mat.colorNode = vec3(0.95, 0.98, 1)
-    mat.opacityNode = sheet.mul(alpha).clamp(0, 1)
+    const foot = smoothstep(float(0.08), float(0.34), y).oneMinus().mul(soft).oneMinus()
+    mat.opacityNode = sheet.mul(foot).mul(alpha).clamp(0, 1)
     return aoVeil(mat)
   }
 
@@ -78,12 +80,13 @@ export function createSplash(scene, { rings: RING_POOL = 12, columns: COLUMN_POO
   const columns = []
   for (let i = 0; i < COLUMN_POOL; i++) {
     const alpha = uniform(0)
-    const mesh = new THREE.Mesh(columnGeo, columnMaterial(alpha))
+    const soft = uniform(0)
+    const mesh = new THREE.Mesh(columnGeo, columnMaterial(alpha, soft))
     mesh.position.y = -999 // visible until the first update, so the loading screen builds its shader
     mesh.frustumCulled = false
     mesh.renderOrder = 3
     scene.add(mesh)
-    columns.push({ mesh, alpha, life: 1e-6, max: 1, height: 1, width: 1, peak: 1, vx: 0, vz: 0 })
+    columns.push({ mesh, alpha, soft, life: 1e-6, max: 1, height: 1, width: 1, peak: 1, vx: 0, vz: 0 })
   }
 
   const dropOff = new Float32Array(DROP_POOL * 3)
@@ -126,7 +129,7 @@ export function createSplash(scene, { rings: RING_POOL = 12, columns: COLUMN_POO
     ring.mesh.visible = true
   }
 
-  function spawnColumn(x, z, k, level, move) {
+  function spawnColumn(x, z, k, level, move, soft) {
     const col = columns[columnCursor]
     columnCursor = (columnCursor + 1) % columns.length
     col.life = 0.7
@@ -136,6 +139,7 @@ export function createSplash(scene, { rings: RING_POOL = 12, columns: COLUMN_POO
     col.vx = move?.x ?? 0
     col.vz = move?.z ?? 0
     col.peak = 0.92
+    col.soft.value = soft ? 1 : 0
     col.mesh.position.set(x, level + 0.02, z)
     col.mesh.rotation.y = Math.random() * Math.PI
     col.mesh.visible = true
@@ -161,14 +165,15 @@ export function createSplash(scene, { rings: RING_POOL = 12, columns: COLUMN_POO
 
   // move, for something that lands at speed: the way the water is thrown (x, z in m/s), and how tall and
   // wide the sheet is against a body's. sheet: false leaves it out. A pool of no rings makes none.
-  function burst(x, z, speed, level = WATER_LEVEL, move = null) {
+  // ringed: false where the sea itself makes the rings (waterImpact.js).
+  function burst(x, z, speed, level = WATER_LEVEL, move = null, ringed = true) {
     const k = Math.min(1.4, Math.max(0.5, speed / 9))
     // Tight ripple, then the wide wake. Width is the plane, and the rim sits on its edge.
-    if (RING_POOL) {
+    if (RING_POOL && ringed) {
       spawnRing(x, z, 0.55, 1.5 + 1.15 * k, 0.7, 0.85, level + 0.05)
       spawnRing(x, z, 0.8, 3.4 + 3.2 * k, 1.15, 1, level + 0.08)
     }
-    if (move?.sheet !== false) spawnColumn(x, z, k, level, move)
+    if (move?.sheet !== false) spawnColumn(x, z, k, level, move, !ringed)
     for (let i = 0; i < 5; i++) {
       const a = Math.random() * Math.PI * 2
       const c = Math.cos(a)

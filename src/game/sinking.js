@@ -1,7 +1,8 @@
 // The truck in water: what lets it get there past the reset line, how water holds it, and what happens then.
 // Shallow: a splash, a moment to see it, and back on the road. Deep enough to go under: the sinking scene
 // (cameras/sink.js), which says when it is over.
-import { groundFace, SEABED_Y } from '../track/groundMesh.js'
+import { SEABED_Y } from '../track/deeps.js'
+import { groundFace } from '../track/groundMesh.js'
 import { closest } from '../track/nearest.js'
 import { heightFrom, isOffLimits, WATER_LEVEL } from '../track/terrain.js'
 import { clamp } from '../track/math.js'
@@ -63,6 +64,8 @@ const SINK_SPEED = 0.95
 const SINK_ROLLED = 0.3
 // Nose down it also slides forward, the way it points: this fast at 45 degrees.
 const GLIDE = 1.1
+// Tires spinning at full pull it forward no faster than this (m/s on the screen): all show, hardly any go.
+const PADDLE = 0.45
 const SINK_GRIP = 3.5
 
 // The bed, or the ground, without the bridge decks that stand over it.
@@ -131,8 +134,8 @@ export function createSinking({ body, canSink, viewSide = () => 1, pace = () => 
     solid = false
   }
 
-  // Water on the body, before the world steps.
-  function hold(dt) {
+  // Water on the body, before the world steps. drive: how hard the tires paddle, -1 to 1.
+  function hold(dt, drive = 0) {
     const p = body.translation()
     const under = clamp((seaAt(p.x, p.z) - p.y) / 2, 0, 1)
     const v = body.linvel()
@@ -158,7 +161,7 @@ export function createSinking({ body, canSink, viewSide = () => 1, pace = () => 
     if (sinks && grip === HOLD_DEEP * under) {
       const q = body.rotation()
       const down = Math.max(0, 2 * (q.w * q.x - q.y * q.z))
-      const slide = (GLIDE * 1.41 * down * (1 - along)) / speed
+      const slide = ((GLIDE * 1.41 * down + PADDLE * drive) * (1 - along)) / speed
       pullX += 2 * (q.x * q.z + q.w * q.y) * slide
       pullZ += (1 - 2 * (q.x * q.x + q.y * q.y)) * slide
     }

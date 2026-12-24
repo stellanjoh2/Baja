@@ -13,6 +13,7 @@ import {
   vec3,
 } from 'three/tsl'
 import { WATER_LEVEL, terrainHeight } from './track.js'
+import { SEABED_Y } from './track/deeps.js'
 import { SHORE_RANGE, WaterMesh, sceneDepth } from './WaterMesh.js'
 import { createWaterImpact } from './waterImpact.js'
 
@@ -20,8 +21,6 @@ import { createWaterImpact } from './waterImpact.js'
 // grid so the basins at the map edge read as open water fading into the fog.
 // Body runs from mint at the beach through a turquoise lagoon to deep blue (LOOK.waterColor); the sky tint is the pale aqua you see looking across the surface.
 const BED_SIZE = 8000
-// Mean of the open-sea bed in heightFrom. The grid edge sits on this, give or take the slow swell.
-const BED_Y = -7.5
 
 // Meters from the nearest dry ground. Depth alone dies in a few meters on a steep bank,
 // so the cyan shallows never read from the chase camera.
@@ -182,15 +181,15 @@ function createSeabed(scene) {
   const albedo = texture(desert, world.div(11.5)).rgb
   const macroUv = vec2(world.x.mul(0.8).add(world.y.mul(0.6)), world.y.mul(0.8).sub(world.x.mul(0.6))).div(61)
   const macro = dot(texture(desert, macroUv).rgb, vec3(0.2126, 0.7152, 0.0722)).div(0.111)
-  // Desert layer tint times groundTint() at BED_Y, so the quad meets the meshed bed.
-  material.colorNode = albedo.mul(vec3(0.961, 0.867, 0.919)).mul(mix(float(1), macro, 0.3))
+  // Desert layer tint times groundTint() at SEABED_Y, so the quad meets the meshed bed.
+  material.colorNode = albedo.mul(vec3(0.904, 0.798, 0.835)).mul(mix(float(1), macro, 0.3))
   const sceneZ = perspectiveDepthToViewZ(sceneDepth, cameraNear, cameraFar)
   material.maskNode = sceneZ.lessThan(cameraFar.negate().add(1))
 
   const bed = new THREE.Mesh(new THREE.PlaneGeometry(BED_SIZE, BED_SIZE), material)
   bed.name = 'Seabed'
   bed.rotation.x = -Math.PI / 2
-  bed.position.y = BED_Y
+  bed.position.y = SEABED_Y
   // After the island mesh, so the mask sees its depth. Before the water, so it shows through.
   // Keep it the last opaque thing drawn: the water shares the depth copied here (sceneDepth).
   bed.renderOrder = 1

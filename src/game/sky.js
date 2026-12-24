@@ -1,6 +1,5 @@
 // Sky, fog, sun and shadows, and applyLook, which puts the tuner's settings into all of them.
 import * as THREE from 'three/webgpu'
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import {
   equirectUV,
   float,
@@ -24,6 +23,7 @@ import { LOOK } from '../look.js'
 import { SeaHemisphereLight, setFresnel } from '../seaLight.js'
 import { setAsphaltSun, terrainHeight } from '../track.js'
 import { setTruckBrightness, SHADOW_LAYER } from '../truck.js'
+import { loadSkyMap } from '../skyMap.js'
 import { createWater } from '../water.js'
 import { setWoodLook } from '../wood.js'
 import { playerLook } from './applySettings.js'
@@ -37,31 +37,8 @@ const SKY_GAIN = 0.18 * 0.21
 const ENV_GAIN = 0.28 * 0.21
 const HDRI_TURN = -39
 
-// Cosine-weighted mean radiance of the upper hemisphere of an equirect HDRI.
-// Times environmentIntensity, this is what an upward-facing Lambert surface gets per unit albedo.
-// HDRLoader keeps row 0 at the zenith. EXRLoader keeps row 0 at the nadir (flipY off).
-function upwardDiffuse(hdri, step = 4) {
-  const { data, width, height } = hdri.image
-  const read = data instanceof Uint16Array ? THREE.DataUtils.fromHalfFloat : (v) => v
-  const rowOf = hdri.flipY === false ? (y) => height - 1 - y : (y) => y
-  const sum = [0, 0, 0]
-  let weight = 0
-  for (let y = 0; y < height / 2; y += step) {
-    const elev = Math.PI / 2 - ((y + 0.5) / height) * Math.PI
-    const w = Math.sin(elev) * Math.cos(elev)
-    const row = rowOf(y)
-    for (let x = 0; x < width; x += step) {
-      const i = (row * width + x) * 4
-      for (let c = 0; c < 3; c++) sum[c] += read(data[i + c]) * w
-      weight += w
-    }
-  }
-  return sum.map((v) => v / weight)
-}
-
 export async function createSky({ renderer, scene, debug }) {
-  const hdri = await new HDRLoader().loadAsync(HDRI_URL)
-  hdri.mapping = THREE.EquirectangularReflectionMapping
+  const { sky: hdri, light, diffuse: skyDiffuse } = await loadSkyMap(HDRI_URL)
   // scene.background skips fog — blend the HDRI into fog color toward the horizon.
   // Opacity scales that blend and the mesh fog, so 0 is clear and 1 is the full haze.
   // In the shared group: a plain material on something that stands still never hears of a change otherwise,
@@ -87,9 +64,8 @@ export async function createSky({ renderer, scene, debug }) {
   }
   scene.backgroundNode = mix(mix(fogSky, skySample, mix(float(1), skyClear, fogOpacity)), rawBg, rawMix)
   scene.backgroundIntensity = 1
-  scene.environment = hdri
+  scene.environment = light
   scene.environmentIntensity = LOOK.hdriBrightness * ENV_GAIN
-  const skyDiffuse = upwardDiffuse(hdri)
 
   // The ranges sit past the old clip, still short of where the fog hides them.
   const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 900)

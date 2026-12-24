@@ -6,6 +6,7 @@ import { markWood } from './softProps.js'
 import { aoOff } from './aoMarks.js'
 import { dressWood } from './wood.js'
 import { makeStepBlend } from './stepBlend.js'
+import { WAVE, throwBody, waveAt } from './blastWave.js'
 
 // Wooden farm fences around the center chicane's mesa (the farm zone) and the park
 // inside the beach loop, from fence_kit.glb (scripts/fence_blender.py). The wood is wood.js.
@@ -665,6 +666,28 @@ export function addFences(world, scene, RAPIER) {
     })
   }
 
+  // An explosion pulls up every post near it, tears off the rails, and throws what already lies about.
+  function blast(at) {
+    if (!ready) return
+    for (const list of [loose, loosePosts]) {
+      for (const { body } of list) {
+        const wave = waveAt(at, body.translation(), WAVE.fences)
+        if (wave) throwBody(body, wave, 8)
+      }
+    }
+    for (const stake of stakes) {
+      if (!stake.standing) continue
+      const wave = waveAt(at, stake.post, WAVE.fences)
+      if (wave) throwPost(stake, wave, at)
+    }
+    // A rail whose posts are both just out of reach.
+    for (const state of states) {
+      if (state.broken) continue
+      const wave = waveAt(at, { x: state.x, y: state.section.a.y, z: state.z }, WAVE.fences)
+      if (wave) breakSection(state, wave, 0.5)
+    }
+  }
+
   const blend = makeStepBlend()
   // Before each physics step in slow motion, so sync(alpha) can blend.
   function rememberStep() {
@@ -780,5 +803,5 @@ export function addFences(world, scene, RAPIER) {
     ready = true
     for (const msg of pending.splice(0)) applyRemote(msg)
   })
-  return { hit, sync, rememberStep, reset, applyRemote, takeKnocks }
+  return { hit, blast, sync, rememberStep, reset, applyRemote, takeKnocks }
 }

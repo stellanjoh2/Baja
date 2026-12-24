@@ -36,6 +36,9 @@ const BURN_SPARE = 14
 const BURN_LEAST = 30
 // Nothing can touch it for this long (s) after it catches fire, or the same crash would finish it off.
 const GRACE = 1.5
+// As good as gone: this little health, or this many seconds of fire, left. Water then sets it off (truckLife.js).
+const LAST_HEALTH = 0.02
+const LAST_SECONDS = 12
 
 export function createHealth() {
   return { health: 1, burning: false, burn: 0, out: false, shield: 0, clock: 0, last: {} }
@@ -98,6 +101,12 @@ export function burnStep(state, dt, sheltered = false) {
   if (state.health > 0) return null
   state.out = true
   return 'out'
+}
+
+// About to blow up, or already has.
+export function lastGasp(state) {
+  if (state.out) return true
+  return state.burning && (state.health <= LAST_HEALTH || state.health < state.burn * LAST_SECONDS)
 }
 
 // Good as new, and untouchable for `shield` seconds.

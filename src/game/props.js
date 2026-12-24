@@ -20,6 +20,7 @@ import { updateGrass } from '../grass.js'
 import { createHelicopter } from '../helicopter.js'
 import { createJetskis } from '../jetski.js'
 import { createSunLensFlare } from '../lensFlare.js'
+import { createLooseCacti } from '../looseCacti.js'
 import { createLighthouse } from '../lighthouse.js'
 import { addMission } from '../mission.js'
 import { addPaddock } from '../paddock.js'
@@ -56,12 +57,13 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   const fences = addFences(world, scene, RAPIER)
   const cones = addCones(world, scene, RAPIER)
   showLoading('Placing crowd')
-  const crowd = await createCrowd(scene)
+  const crowd = await createCrowd(scene, (x, z, speed, depth) => water.impact.hitBody(x, z, speed, depth, camera.position))
   showLoading('Planting')
-  createFlora(scene, crowd.spots, { world, RAPIER })
+  const looseCacti = createLooseCacti(world, RAPIER, scene)
+  createFlora(scene, crowd.spots, { world, RAPIER }, looseCacti)
   showLoading('Loading props')
   const heli = await createHelicopter(scene, skyAt)
-  if (import.meta.env.DEV) globalThis.__baja.heli = heli
+  if (import.meta.env.DEV) Object.assign(globalThis.__baja, { heli, looseCacti, crowd, water })
   const drone = await createDrone(scene)
   const plane = await createPlane(scene)
   const balloons = await createBalloons(scene)
@@ -197,5 +199,5 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     })
   }
 
-  return { startBarriers, fences, cones, crowd, heli, drone, plane, balloons, lensFlare: sky.made.lensFlare, updateShore, updateAir, updateDrone }
+  return { startBarriers, fences, cones, looseCacti, crowd, heli, drone, plane, balloons, lensFlare: sky.made.lensFlare, updateShore, updateAir, updateDrone }
 }

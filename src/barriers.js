@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { pointAtS, pointAtT, terrainHeight } from './track.js'
 import { WORLD_GROUPS } from './vehicle.js'
 import { makeStepBlend } from './stepBlend.js'
+import { throwBody, WAVE, waveAt } from './blastWave.js'
 import { RED, YELLOW } from './palette.js'
 import { aoOff } from './aoMarks.js'
 
@@ -191,6 +192,25 @@ export function addStartBarriers(world, scene, RAPIER) {
     bodies.push(body)
   })
 
+  const homes = bodies.map((body) => ({ p: { ...body.translation() }, q: { ...body.rotation() } }))
+
+  function blast(at) {
+    for (const body of bodies) {
+      const wave = waveAt(at, body.translation(), WAVE.gates)
+      if (wave) throwBody(body, wave, 5)
+    }
+  }
+
+  // Every barrier back in its row, for a new race.
+  function reset() {
+    bodies.forEach((body, i) => {
+      body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+      body.setTranslation(homes[i].p, true)
+      body.setRotation(homes[i].q, true)
+    })
+  }
+
   const blend = makeStepBlend()
   // Before each physics step in slow motion, so sync(alpha) can blend.
   function rememberStep() {
@@ -221,5 +241,5 @@ export function addStartBarriers(world, scene, RAPIER) {
     group.add(mesh)
   }
   scene.add(group)
-  return { sync, rememberStep }
+  return { sync, rememberStep, blast, reset }
 }

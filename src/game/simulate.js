@@ -77,7 +77,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   const playerRacer = car.racer
   const playerView = car.view
   const playerProgress = car.progress
-  const { fences, crowd, cones } = props
+  const { fences, crowd, cones, looseCacti } = props
   const { landCam, kick: kickCam } = chase
   const { detectBumps, noteFenceBreak, noteScrape, noteCrash } = contacts
   const barrierGlide = createBarrierGlide()
@@ -146,6 +146,9 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     car.grounded = 0
     car.airTime = 0
     car.steerAngle = 0
+    car.sunkSteer = null
+    car.sunkSpins = null
+    car.sunkDrive = 0
     upsideTime = 0
     stuckTime = 0
     offTime = 0
@@ -265,7 +268,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
         body.setGravityScale(1, true)
       }
       if (sinking.wet) {
-        sinking.hold(dt)
+        sinking.hold(dt, car.sunkDrive)
         car.airTime = 0
         axleInAir.fill(false)
       }
@@ -348,8 +351,13 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       if (!sinking.wet) crashCam.noteCrowdHit(n, who, contacts.clock)
     })
     cones.hit(truckBodies)
+    looseCacti.hit(truckBodies, (who, speed, x, z) => {
+      juice.bump(speed * 0.4, x, z, who === 0)
+      if (who === 0) kickCam(clamp(speed / 60, 0.1, 0.5), Math.random() < 0.5 ? -1 : 1)
+    })
     if (!game.online) {
       cones.takeKnocks()
+      looseCacti.takeKnocks()
       fences.takeKnocks()
       crowd.takeKnocks()
     }

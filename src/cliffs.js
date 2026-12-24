@@ -34,6 +34,21 @@ const REACH = 4
 // Each place has its own, so that one can change without moving the other's.
 const SEEDS = { island: 2718, coast: 1618 }
 
+// Rocks and pieces on the headland that no spot on the road shows, or only as a speck: behind the bigger rocks or
+// down the sea side. They keep their places in the scatter and are just not drawn. World meters, [x, z].
+// Found by sight lines from the low chase camera all round the lap; look again if the road or the big rocks move.
+const UNSEEN = [
+  // Boulders
+  [-228.1, 103.7], [-195.1, 134.4], [-229.9, 73.3], [-210, 119.1], [-215.7, 132.5], [-188, 40],
+  [-239.7, 73.8], [-237.8, 47.2], [-176, 140.8], [-220.2, 55.7], [-193.2, 107.3],
+  // Fallen blocks
+  [-180.2, 150.4], [-220.9, 123], [-230.1, 120], [-185.2, 148], [-199.9, 143.5], [-223.2, 128.5], [-167.9, 153.2], [-216.8, 125.6],
+  [-211.2, 130.3], [-206.6, 132.9], [-240, 100], [-120, -2], [-242, 62], [-242, 82], [-234, 34], [-246, 78],
+  // Ledges and crags
+  [-218.5, 115.8], [-238, 92], [-240, 56], [-183.9, 130.8], [-236, 66],
+]
+const unseen = (x, z) => UNSEEN.some(([ux, uz]) => Math.hypot(ux - x, uz - z) < 0.5)
+
 function random(seed) {
   let s = seed
   return () => {
@@ -101,7 +116,7 @@ function cragGeometry(boulder) {
   return geometry
 }
 
-// Returns the ground its pieces cover: [{ x, z, r }].
+// Returns the ground its pieces cover, undrawn ones too, so that the grass keeps its layout: [{ x, z, r }].
 // boulders: { geometry, material, spots: [{ matrix, color }] } of the cliffs, as they looked before.
 // outcrops: [{ x, y, z, width, high, turn }] standing free elsewhere: y is the ground, high the top above it. deep: its other width, if not the same.
 export async function createCliffs(scene, { boulders, outcrops, free }) {
@@ -126,7 +141,7 @@ export async function createCliffs(scene, { boulders, outcrops, free }) {
   const pose = new THREE.Object3D()
   const spots = placeCliffs(free)
   const stand = (geometry, name) => {
-    const mine = spots.filter((p) => p.name === name).map((p) => {
+    const mine = spots.filter((p) => p.name === name && !unseen(p.x, p.z)).map((p) => {
       pose.position.set(p.x, p.y, p.z)
       pose.rotation.set(0, p.yaw, 0)
       pose.scale.set(p.width, p.width * p.tall, p.width * p.deep)
@@ -153,7 +168,8 @@ export async function createCliffs(scene, { boulders, outcrops, free }) {
     if (mine.length) standing(shape.geometry, rock, mine, shape.name)
   })
   if (boulders.length) stand(cragGeometry(boulders[0].geometry), 'Cliff_Crag')
-  for (const { geometry, material, spots: old } of boulders) {
+  for (const { geometry, material, spots: all } of boulders) {
+    const old = all.filter(({ matrix: { elements: e } }) => !unseen(e[12], e[14]))
     const matrices = old.map((s) => s.matrix)
     if (!matrices.length) continue
     const plain = standing(geometry, material, matrices, 'CliffBouldersPlain')
