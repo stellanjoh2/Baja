@@ -39,6 +39,7 @@ import { createRaceFlow } from './game/raceFlow.js'
 import { createRenderer, fallBackToWebGL } from './game/renderer.js'
 import { createFriendRace, friendRaceWanted } from './net/friendRace.js'
 import { createTruckLife } from './game/truckLife.js'
+import { createLampFlares } from './lampFlares.js'
 import { createSimulation } from './game/simulate.js'
 import { createSinking, floorAt, seaAt } from './game/sinking.js'
 import { createSky } from './game/sky.js'
@@ -88,6 +89,8 @@ async function main() {
   showLoading('Loading truck')
   const { car, rivals, racers, truckBodies, driverHeads } = await createTrucks({ world, scene, sky, tuner })
   const { model, forward } = car
+  sky.made.lampFlares = createLampFlares(scene, [car.truck, ...rivals.list.map((r) => r.rig)])
+  applyLook(tuner.settings)
   const race = createRace()
   game.hud = createHud(START_POINTS.map((p) => p.name))
 
@@ -308,6 +311,7 @@ async function main() {
 
     props.lensFlare.update(dt)
     if (sinkCam.under) props.lensFlare.root.visible = false
+    sky.made.lampFlares.update(camera)
     // Radial blur and the cool tint are the driving lens. Broadcast cuts, freecam, and the start shots stay clean.
     const playerCam = !game.placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2 && !crashView && !sinkView && !dramaView && !victoryView && !menuView
     grade.portal.update(game.paused ? 0 : dt, playerCam && !game.paused)

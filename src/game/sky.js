@@ -140,7 +140,7 @@ export async function createSky({ renderer, scene, debug }) {
   }
 
   // Filled in by whoever makes them. applyLook skips what isn't there yet.
-  const made = { juice: null, grade: null, lensFlare: null, truckModel: null, vistas: null }
+  const made = { juice: null, grade: null, lensFlare: null, lampFlares: null, truckModel: null, vistas: null }
   // s: the tuner's look. The player's settings (brightness, effects switched off) go on top of it.
   function applyLook(tunerLook) {
     const s = playerLook(tunerLook)
@@ -163,6 +163,7 @@ export async function createSky({ renderer, scene, debug }) {
       made.lensFlare.scale = s.flareScale
       made.lensFlare.enabled = !debug.raw
     }
+    made.lampFlares?.apply(s, !debug.raw)
     SUN_OFFSET.setFromSphericalCoords(
       SUN_DISTANCE,
       THREE.MathUtils.degToRad(90 - s.sunElevation),

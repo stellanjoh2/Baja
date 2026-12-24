@@ -15,7 +15,7 @@ are inside `prototype/`; run commands from there. Lessons are in
 
 - Ground: `src/track/groundMaterial.js`, `src/track/groundMesh.js`, `src/track/groundCover.js`,
   `src/track/groundTextures.js`, `src/track/surface.js`, `src/track/asphalt.js`, `src/track/bridgeDeck.js`
-- Water and light: `src/WaterMesh.js`, `src/water.js`, `src/seaLight.js`, `src/game/sky.js`, `src/lensFlare.js`,
+- Water and light: `src/WaterMesh.js`, `src/water.js`, `src/seaLight.js`, `src/game/sky.js`, `src/lensFlare.js`, `src/lampFlares.js`,
   `src/sunMeter.js`
 - Picture: `src/grade.js`, `src/ao.js`, `src/aoMarks.js`, `src/game/renderer.js`, `src/game/debugView.js`,
   `src/tuner.js`

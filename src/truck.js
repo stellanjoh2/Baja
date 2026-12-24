@@ -112,6 +112,7 @@ export function rigTruck(model) {
   const antenna = createAntenna(chassis)
   const gauges = createGauges(chassis)
   lightRoof(model)
+  const lights = findLights(model, chassis)
   const rig = {
     model,
     chassis,
@@ -121,6 +122,7 @@ export function rigTruck(model) {
     cargo,
     antenna,
     gauges,
+    lights,
     flame: createFlame(model),
     lamps: createLamps(model),
     steeringWheel,
@@ -444,6 +446,21 @@ const ROOF_GLOW = 1.1
 // Material name: color and strength of its steady light. The dials are backlit to read in the shade.
 const LIT = { M_LightBar: [0xffeccc, ROOF_GLOW], M_Dial_Mark: [0xfff2dc, 0.45], M_Dial_Red: [0xff2a1c, 0.8] }
 
+// Where the lamps that shine ahead are, in the chassis' own space, for their flares (lampFlares.js).
+function findLights(model, chassis) {
+  const lights = []
+  const toChassis = chassis.matrixWorld.clone().invert()
+  model.traverse((o) => {
+    if (!o.isMesh || !['M_LightBar', 'M_Headlight'].includes(o.material.name)) return
+    const box = new THREE.Box3().setFromObject(o).applyMatrix4(toChassis)
+    const at = box.getCenter(new THREE.Vector3()).setZ(box.max.z)
+    // The bar in the bumper is the one wide, flat lamp.
+    const kind = o.material.name === 'M_Headlight' ? 'head' : box.max.x - box.min.x > 0.5 ? 'bar' : 'roof'
+    lights.push({ kind, at })
+  })
+  return lights
+}
+
 function lightRoof(model) {
   model.traverse((object) => {
     const lit = object.isMesh && LIT[object.material.name]
@@ -483,8 +500,8 @@ function createGauges(chassis) {
 // Rear lamps as on a road truck: tail lamps always glow dim, the stop lamps and tail
 // lenses flare when the brake pedal is down, and the reverse lamps light in reverse.
 const TAIL_GLOW = 0.45
-const TAIL_STOP = 2.6
-const STOP_GLOW = 5
+const TAIL_STOP = 3.4
+const STOP_GLOW = 6.5
 const REVERSE_GLOW = 3
 
 function createLamps(model) {
