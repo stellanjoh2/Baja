@@ -161,6 +161,7 @@ export function createRivals(world, scene, template) {
         r.model.updateMatrixWorld()
         r.rig.cargo.update(dt, r.body)
         r.rig.antenna.update(dt, r.body)
+        r.rig.tires.update(dt, r.vehicle)
         poseWheels(r.rig, r.vehicle, r.vehicle.steerAngle, null)
         const v = r.body.linvel()
         r.velocity.set(v.x, v.y, v.z)
@@ -181,7 +182,7 @@ export function createRivals(world, scene, template) {
           const wheel = r.rig.wheels[CORNERS[i]]
           wheel.wheel.getWorldPosition(tmp)
           c.x = tmp.x
-          c.y = tmp.y - wheel.radius
+          c.y = tmp.y - wheel.radius + r.rig.tires.drop(i)
           c.z = tmp.z
           c.grounded = r.vehicle.wheelIsInContact(i)
           c.slip = r.vehicle.wheelSlip(i)
@@ -216,8 +217,9 @@ export function createRivals(world, scene, template) {
       for (const r of list) if (r.racer.progress.value >= RACE_DISTANCE) n++
       return n
     },
-    markers() {
-      return list.filter((r) => !r.out).map((r) => {
+    // except: the one drawn as the player's own, if any.
+    markers(except = null) {
+      return list.filter((r) => !r.out && r !== except).map((r) => {
         const hex = r.paint ?? r.spec.color
         return { x: r.model.position.x, z: r.model.position.z, color: `#${hex.toString(16).padStart(6, '0')}` }
       })

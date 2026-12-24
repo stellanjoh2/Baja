@@ -147,6 +147,11 @@ const BILLBOARD_REACH = 15
 const PALM_REACH = 11
 const VILLA_REACH = 9
 
+// Round the player's burning wreck, like a news helicopter: meters off it and over it, and his speed along the circle.
+const WRECK_ORBIT = { radius: 25, alt: 24, speed: 8 }
+// Where he flies to: this far (radians) round the circle from where he is.
+const WRECK_LEAD = 0.2
+
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
 }
@@ -252,6 +257,8 @@ export async function createHelicopter(scene, skyAt) {
   let stayHigh = false
   let flybyOrder = [0, 1]
   let shoreLap = -1
+  // Which way round the wreck he flies: 1, -1, or 0 until there is one.
+  let wreckSide = 0
   // The curve he takes down to the water, from where he was.
   let shoreIn = null
   let passClock = 0
@@ -878,16 +885,7 @@ export async function createHelicopter(scene, skyAt) {
     const skimY = Math.max(groundAhead(SKIM_ALT, 2), eyeY + 6)
     let ty = normalY + (Math.min(skimY, normalY) - normalY) * skim
     if (arch) ty = Math.max(ty, terrainHeight(px, pz) + ARCH_CLEAR)
-    for (const t of [0, 1.5, 3, 4.5]) {
-      const ax = px + pvx * t
-      const az = pz + pvz * t
-      ty = Math.max(ty, sightHeight(ax, az, sample.carX, eyeY, sample.carZ))
-      // The church stands inside a hairpin, so cutting the corner low would take him into its tower.
-      for (const p of MISSION_TOPS) ty = Math.max(ty, hop(ax, az, p, VILLA_REACH, 12))
-      for (const p of tallPoles) ty = Math.max(ty, hop(ax, az, p, POLE_REACH, 10))
-      for (const p of PALM_TOPS) ty = Math.max(ty, hop(ax, az, p, PALM_REACH + 2, 8) + 1.5)
-      for (const p of tallSigns) ty = Math.max(ty, hop(ax, az, p, BILLBOARD_REACH, 10))
-    }
+    ty = seeOver(ty, [0, 1.5, 3, 4.5], sample.carX, eyeY, sample.carZ)
     flyHeight(ty, CLIMB_RATE, SINK_RATE, CLIMB_ACCEL, dt)
     // Safety net if a fast arrival still has him low inside the arch.
     if (nearStartArch(px, pz)) py = Math.max(py, terrainHeight(px, pz) + ARCH_CLEAR)
@@ -895,6 +893,44 @@ export async function createHelicopter(scene, skyAt) {
 
     flyAttitude(course.a, dt)
     if (Number.isFinite(sample.s)) s = sample.s
+  }
+
+  // ty, or as much higher as it takes to clear what is tall, and see the truck, at these times (s) from now.
+  function seeOver(ty, times, carX, carY, carZ) {
+    for (const t of times) {
+      const ax = px + pvx * t
+      const az = pz + pvz * t
+      ty = Math.max(ty, sightHeight(ax, az, carX, carY, carZ))
+      // The church stands inside a hairpin, so cutting the corner low would take him into its tower.
+      for (const p of MISSION_TOPS) ty = Math.max(ty, hop(ax, az, p, VILLA_REACH, 12))
+      for (const p of tallPoles) ty = Math.max(ty, hop(ax, az, p, POLE_REACH, 10))
+      for (const p of PALM_TOPS) ty = Math.max(ty, hop(ax, az, p, PALM_REACH + 2, 8) + 1.5)
+      for (const p of tallSigns) ty = Math.max(ty, hop(ax, az, p, BILLBOARD_REACH, 10))
+    }
+    return ty
+  }
+
+  // The player's truck has blown up: he breaks off whatever he was at and circles it.
+  function flyWreck(sample, dt) {
+    const { carX, carZ } = sample
+    flyby = null
+    settleLow(dt)
+    if (!wreckSide) {
+      // The way he is already going round it.
+      wreckSide = Math.sign((pz - carZ) * pvx - (px - carX) * pvz) || 1
+      eyeY = sample.carY
+      aimX = aimZ = 0
+    }
+    eyeY += (sample.carY - eyeY) * (1 - Math.exp(-0.7 * dt))
+    const a = Math.atan2(px - carX, pz - carZ) + wreckSide * WRECK_LEAD
+    const wayX = Math.cos(a) * wreckSide
+    const wayZ = -Math.sin(a) * wreckSide
+    const { radius, alt, speed } = WRECK_ORBIT
+    pursue(carX + Math.sin(a) * radius, carZ + Math.cos(a) * radius, wayX * speed, wayZ * speed, STATION_OMEGA, REJOIN_ACCEL, dt)
+    flyHeight(seeOver(Math.max(eyeY + alt, groundAhead(12)), [0, 1, 2, 3], carX, eyeY, carZ), CLIMB_RATE, SINK_RATE, CLIMB_ACCEL, dt)
+    if (nearStartArch(px, pz)) py = Math.max(py, terrainHeight(px, pz) + ARCH_CLEAR)
+    root.position.set(px, py, pz)
+    flyAttitude(Math.atan2(wayX, wayZ), dt)
   }
 
   // Idle circuit before a race so the desert still has air traffic.
@@ -925,6 +961,7 @@ export async function createHelicopter(scene, skyAt) {
       stayHigh = false
       // A different running order every race.
       shoreLap = -1
+      wreckSide = 0
       flybyOrder = [0, 1].map((i) => [Math.random(), i]).sort((a, b) => a[0] - b[0]).map((e) => e[1])
       passClock = 0
       place.ready = false
@@ -971,7 +1008,7 @@ export async function createHelicopter(scene, skyAt) {
         if (sample.racing) armedCine = false
         // Steady read of the truck's speed, so a bump or a burst doesn't jerk him.
         carSpeed += ((sample.speed || 0) - carSpeed) * (1 - Math.exp(-1.2 * step))
-        const start = flyby ? null : wantFlyby(sample)
+        const start = flyby || sample.wreck ? null : wantFlyby(sample)
         if (start) {
           flyby = start
           aimX = aimZ = 0
@@ -980,7 +1017,8 @@ export async function createHelicopter(scene, skyAt) {
           if (!flyby) aimX = aimZ = 0
           flyby = { part: 'shore', t: 0, at: shoreIn.from, rate: shoreIn.pace }
         }
-        if (flyby?.part === 'shore') flyShore(sample, step)
+        if (sample.wreck) flyWreck(sample, step)
+        else if (flyby?.part === 'shore') flyShore(sample, step)
         else if (flyby) flyFlyby(sample, step)
         else followCar(sample, step)
       } else {
@@ -1029,6 +1067,24 @@ export async function createHelicopter(scene, skyAt) {
     },
     // The camera under his nose: where it aims, and where its glass is.
     gimbal,
+    wreckOrbit: WRECK_ORBIT,
+    // Puts him on his circle round a wreck at `angle`, already flying. Only for a cut to his own camera, while no
+    // one sees him: he may have been far off when it blew up.
+    placeOverWreck(x, y, z, angle) {
+      wreckSide ||= 1
+      const { radius, alt, speed } = WRECK_ORBIT
+      px = x + Math.sin(angle) * radius
+      pz = z + Math.cos(angle) * radius
+      pvx = Math.cos(angle) * wreckSide * speed
+      pvz = -Math.sin(angle) * wreckSide * speed
+      pvy = aimX = aimZ = 0
+      eyeY = y
+      py = seeOver(Math.max(y + alt, groundAhead(12)), [0, 1, 2, 3], x, y, z)
+      root.position.set(px, py, pz)
+      snapAttitude(Math.atan2(pvx, pvz))
+      gimbal.cut()
+      root.updateMatrixWorld(true)
+    },
     // Which part of a flyby he is flying, or null on station.
     get flyby() {
       return flyby?.part ?? null

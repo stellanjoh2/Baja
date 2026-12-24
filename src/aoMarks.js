@@ -1,4 +1,4 @@
-import { AddEquation, ConstantAlphaFactor, CustomBlending, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor } from 'three/webgpu'
+import { AddEquation, ConstantAlphaFactor, CustomBlending, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor, ZeroFactor } from 'three/webgpu'
 import { output, vec4 } from 'three/tsl'
 
 // Ambient occlusion runs on the finished frame, so materials leave it a note in the frame's alpha:
@@ -46,3 +46,11 @@ export const aoNoReceiveBlended = (material) => blendAlpha(material, OneFactor, 
 // Dust, smoke and spray: they write no depth, so the occlusion under them belongs to what is behind.
 // Each puff hides as much of it as it hides of the background.
 export const aoVeil = (material) => blendAlpha(material, ConstantAlphaFactor, OneMinusSrcAlphaFactor, NO_RECEIVE)
+
+// Glows that only add light. They leave the frame's alpha alone: plain additive blending raises it over the whole
+// quad, clear corners too, and that shows as a lighter square with no occlusion in it.
+export function aoGlow(material) {
+  blendAlpha(material, ZeroFactor, OneFactor, 0)
+  material.blendSrc = material.blendDst = OneFactor
+  return material
+}

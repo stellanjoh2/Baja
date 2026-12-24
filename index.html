@@ -22,6 +22,9 @@
     <meta name="twitter:image" content="https://stellanjoh2.github.io/Baja/textures/loading.jpg" />
     <link rel="preload" as="image" href="%BASE_URL%textures/loading.jpg" fetchpriority="high" />
     <link rel="preload" as="image" href="%BASE_URL%textures/logo.webp" fetchpriority="high" />
+    <link rel="preload" as="font" type="font/woff2" href="%BASE_URL%fonts/LeagueGothic-CondensedItalic.woff2" crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href="%BASE_URL%fonts/LeagueGothic-Italic.woff2" crossorigin />
+    <link rel="stylesheet" href="%BASE_URL%fonts/fonts.css" />
     <style>
       /* Same values as src/palette.js. */
       :root { --yellow: #f2ba16; --magenta: #e21678; }
@@ -93,13 +96,13 @@
         align-items: baseline;
         gap: 12px;
         margin: 0 6px 8px;
-        font: italic 900 clamp(14px, min(1.25vw, 2.2vh), 48px) / 1 ui-sans-serif, system-ui, sans-serif;
+        font: italic 400 clamp(15px, min(1.4vw, 2.45vh), 54px) / 1 'Bounce Digits', 'League Gothic', 'Arial Narrow', ui-sans-serif, system-ui, sans-serif;
         letter-spacing: 0.06em;
         text-transform: uppercase;
         color: #f6ecd2;
-        -webkit-text-stroke: clamp(5px, 0.55vh, 12px) #141210;
+        -webkit-text-stroke: clamp(4px, 0.44vh, 10px) #141210;
         paint-order: stroke fill;
-        text-shadow: 0 clamp(3px, 0.35vh, 8px) 0 #141210;
+        text-shadow: 0 clamp(2px, 0.22vh, 5px) 0 #141210;
       }
       .load-pct { color: #ffd21f; font-size: 1.3em; }
       .load-bar {
@@ -111,7 +114,7 @@
         /* A faint chequer in the empty part, the finish still to come. */
         background:
           repeating-conic-gradient(#3a322b 0 25%, #2c2621 0 50%) 0 0 / 14px 14px;
-        box-shadow: 0 4px 0 #141210, 0 8px 18px rgba(0, 0, 0, 0.45), inset 0 3px 6px rgba(0, 0, 0, 0.5);
+        box-shadow: 0 clamp(2px, 0.22vh, 5px) 0 #141210, 0 8px 18px rgba(0, 0, 0, 0.45), inset 0 3px 6px rgba(0, 0, 0, 0.5);
       }
       .load-fill {
         position: absolute;
@@ -171,8 +174,6 @@
       /* Tuner stays available on P so look-dev can run during F3 pause. */
       .hud-free .hud, .hud-free .pause { display: none !important; }
 
-      /* Slow-motion crash cam: the HUD steps aside. */
-      .crash-cam .hud { opacity: 0; }
 
       /* Top centre, clear of the race readout's corners. */
       .wire-hud {

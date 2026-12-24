@@ -6,9 +6,10 @@ import * as THREE from 'three/webgpu'
 import { terrainHeight } from '../track.js'
 import { CORNERS } from '../truck.js'
 import { BAY_LAT, BOX_LAT, boxPose, PUMP } from './bays.js'
-import { carry, change, cheer, cheerCan, CREW_SCALE, DOUSE, DROP, FAR, fetch, FUEL, GRAB, HOLD, hold, holstered, HOP, LAID, LENGTH, NEW_AT, OLD_AT, PLUG, plug, PULL, SEAT, SPRAY, spray, standBy, SWEEP, WAITING } from './crewMoves.js'
+import { carry, change, cheer, cheerCan, CREW_SCALE, DOUSE, DROP, FAR, fetch, FUEL, FUEL_ONLY, GRAB, HOLD, hold, holstered, HOP, LAID, LENGTH, NEW_AT, OLD_AT, PLUG, plug, PULL, SEAT, SPRAY, spray, standBy, SWEEP, WAITING } from './crewMoves.js'
 import { GAPS, WHEELS } from './guns.js'
 import { createKit } from './kit.js'
+import { advanceNitro } from './nitro.js'
 import { WORK } from './pitStop.js'
 
 const RUN = 7.5
@@ -316,7 +317,8 @@ export function createCrew(crew, scene, wheel) {
     const { firefighter: person, work: t, left } = team
     const { box } = team.spots[0]
     if (left !== null && left <= 0) return walkHome(person, dt, 'Run')
-    const atTruck = left === null && t !== null && t >= DOUSE && t < FUEL.until
+    const times = team.fire ? FUEL : FUEL_ONLY
+    const atTruck = left === null && t !== null && t >= times.go && t < times.until
     const there = goTo(person, dt, ...besideBox(box, atTruck ? NOSE : ASIDE), RUN)
     let now = fetch()
     let plugged = false
@@ -330,7 +332,7 @@ export function createCrew(crew, scene, wheel) {
       pose(person, name, person.hop % length)
       plugged = atTruck && Math.abs(off) < 0.2
     } else act(person, 'Fetch', 1.4)
-    const flowing = plugged && t >= FUEL.from
+    const flowing = plugged && t >= times.from
     if (flowing) team.pumped += dt
     team.full = Math.max(0, Math.min(1, team.full + (flowing ? FLOW : -FLOW) * dt))
     drawNozzle(team, person, now.horn)
@@ -406,6 +408,7 @@ export function createCrew(crew, scene, wheel) {
   }
 
   function update(dt) {
+    advanceNitro(dt)
     kit.start()
     for (const team of teams) {
       if (!team.on) continue

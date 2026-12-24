@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import * as THREE from 'three/webgpu'
 import { BAY_FWD, boxPose, toFrame } from '../src/pit/bays.js'
 import { createCrew } from '../src/pit/crew.js'
-import { change, CREW_SCALE, DOUSE, FUEL, LENGTH, PULL, SEAT, SPRAY } from '../src/pit/crewMoves.js'
+import { change, CREW_SCALE, DOUSE, FUEL, FUEL_ONLY, LAID, LENGTH, PULL, SEAT, SPRAY } from '../src/pit/crewMoves.js'
 import { PIT_SOLIDS } from '../src/pit/dressing.js'
 import { GAPS, GUNS } from '../src/pit/guns.js'
 import { WORK } from '../src/pit/pitStop.js'
@@ -134,20 +134,29 @@ for (let bay = 0; bay < 4; bay++) {
     assert.ok(Object.values(rig.wheels).every(isOn))
   }
 }
-// Nothing burns: no extinguisher, and the wheels start at once.
-{
+// Nothing burns: no extinguisher, the wheels start at once, and the nitro waits for all four to be at them.
+for (const notice of [2, 0.1]) {
   const scene = new THREE.Scene()
   const crew = createCrew(api, scene, { geometry, material: new THREE.MeshBasicMaterial(), scale: SIZE })
   const rig = rigAt(0)
-  for (let t = 0; t < 2; t += DT) { crew.ready(0, false); crew.update(DT) }
+  for (let t = 0; t < notice; t += DT) { crew.ready(0, false); crew.update(DT) }
   assert.equal(scene.getObjectByName('PitCans').count, 0)
   crew.work(0, rig, DOUSE)
   let offAt = null
+  const nitro = people[0][4]
+  let from = null
+  let wentAt = null
+  let thereAt = null
   for (let t = DOUSE + DT; t < WORK - 0.001; t += DT) {
     crew.update(DT)
     assert.ok(!crew.jet(0), 'nothing to put out')
+    if (thereAt === null && people[0].slice(0, 4).every((person) => person.there)) thereAt = t - DOUSE
+    if (t < FUEL_ONLY.go) from = { x: nitro.wx, z: nitro.wz }
+    else if (wentAt === null && Math.hypot(nitro.wx - from.x, nitro.wz - from.z) > 0.2) wentAt = t - DOUSE
     if (offAt === null && !Object.values(rig.wheels).every(isOn)) offAt = t - DOUSE
   }
+  console.log(`no fire, ${notice} s notice: tire crew there ${thereAt.toFixed(2)} s, nitro goes ${wentAt.toFixed(2)} s`)
+  assert.ok(wentAt > thereAt && wentAt > LAID + Math.max(...GAPS), 'nitro after the tire crew')
   assert.ok(Math.abs(offAt - PULL) < 0.05 && Object.values(rig.wheels).every(isOn))
   crew.done(0)
   for (let t = 0; t < 12; t += DT) crew.update(DT)

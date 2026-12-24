@@ -4,6 +4,8 @@
 // detune multiplies with playbackRate, so engines that steer their own rate keep working.
 
 const LOWEST_HZ = 420
+// The radio ('radio' channel) stays readable: only a little duller, and at its own pitch (keepPitch).
+const LOWEST_RADIO_HZ = 1900
 // Pitch at full slow motion, as a playback rate. 0.5 is one octave down.
 const LOWEST_RATE = 0.5
 const GLIDE = 0.05
@@ -21,8 +23,8 @@ const sources = new Set()
 let amount = 0
 let cents = 0
 
-function cutoff() {
-  return 20000 * Math.pow(LOWEST_HZ / 20000, amount)
+function cutoff(channel) {
+  return 20000 * Math.pow((channel === 'radio' ? LOWEST_RADIO_HZ : LOWEST_HZ) / 20000, amount)
 }
 
 function track(proto, name) {
@@ -43,13 +45,20 @@ if (Base) {
   track(Base.prototype, 'createOscillator')
 }
 
-// Connect to this instead of ctx.destination. channel: 'world' for scenery sounds, else left out.
+// Keeps a source at its own pitch in slow motion. Returns it.
+export function keepPitch(node) {
+  sources.delete(node)
+  node.detune.value = 0
+  return node
+}
+
+// Connect to this instead of ctx.destination. channel: 'world' for scenery sounds, 'radio' for talk, else left out.
 export function outputFor(ctx, channel = 'game') {
   let out = outputs.get(ctx)
   if (out) return out
   out = ctx.createBiquadFilter()
   out.type = 'lowpass'
-  out.frequency.value = cutoff()
+  out.frequency.value = cutoff(channel)
   out.Q.value = 0.9
   const level = ctx.createGain()
   level.gain.value = levelFor(channel)
@@ -79,13 +88,12 @@ export function setSlowmo(next) {
   if (Math.abs(next - amount) < 1e-3) return
   amount = next
   cents = 1200 * Math.log2(1 - (1 - LOWEST_RATE) * amount)
-  const hz = cutoff()
   for (const [ctx, out] of outputs) {
     if (ctx.state === 'closed') {
       outputs.delete(ctx)
       continue
     }
-    out.frequency.setTargetAtTime(hz, ctx.currentTime, GLIDE)
+    out.frequency.setTargetAtTime(cutoff(levels.get(ctx)?.channel), ctx.currentTime, GLIDE)
   }
   for (const node of sources) {
     try {

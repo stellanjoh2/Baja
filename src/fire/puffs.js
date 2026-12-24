@@ -1,7 +1,7 @@
 // Soft smoke for engines, wrecks and explosions, and the glow and sparks that go with fire. Three draws at most.
 import * as THREE from 'three/webgpu'
 import { cameraPosition, cameraViewMatrix, cross, float, floor, max, mix, mod, normalize, positionGeometry, smoothstep, texture, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
-import { aoVeil } from '../aoMarks.js'
+import { aoGlow, aoVeil } from '../aoMarks.js'
 import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from '../puffs.js'
 import { createFlight } from './flight.js'
 
@@ -49,7 +49,7 @@ function smokeMesh(flight) {
 // A soft round light: the flash of an explosion, and the glow round a burning engine.
 function glowMesh(flight) {
   const { c, d, share, alive } = flight
-  const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+  const material = aoGlow(new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, fog: false }))
   material.positionNode = flight.at
   material.scaleNode = mix(c.x, c.y, share.oneMinus().pow(2).oneMinus()).mul(alive)
   const r = uv().sub(0.5).length().mul(2)

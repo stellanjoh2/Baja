@@ -88,6 +88,8 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   const powerslide = createPowerslide((good) => {
     if (!good) return
     rewardNitro(car, REWARD.powerslide)
+    // For what the rivals say (rivalTalk.js).
+    car.slides = (car.slides ?? 0) + 1
     game.hud.endSlide(true)
     game.hud.callout('POWERSLIDE!', 1, true)
   }, () => game.hud.callout('POWERSLIDE FAILED', 1, false, true), () => game.hud.endSlide(false))
@@ -183,7 +185,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     // Nor out of the pits, nor back from the dead.
     if (risingReset && !sinking.sinking && !life.holds(0)) resetCar('Reset')
     // The pits have the truck, or it has blown up: nothing here may drive it or put it back on the road.
-    life.step(dt)
+    life.step(dt, input.steer)
     const held = life.holds(0)
     if (!game.autoRace) {
       if (race.phase === 'countdown' || race.phase === 'finished' || held) {
@@ -194,6 +196,8 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
         // Handbrake, not the pedal: holding the pedal at a stop is reverse.
         input.handbrake = true
         input.nitro = false
+        // Driving off from the pits: the engine is heard and the wheels turn, but pitStop.js has the pedals.
+        if (life.player.pit.stage === 'go') Object.assign(input, life.player.pit.pedals)
       }
       // The water has drowned the engine.
       if (sinking.wet) input = { ...input, throttle: 0, brake: 0, steer: 0, pitch: 0, nitro: false }

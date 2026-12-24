@@ -33,7 +33,7 @@ const STONES_TOP = [1200, 1800]
 const GRASS_TOP = [2200, 5200]
 // The body's lowpass on [sand, gravel, grass], Hz, and how loud it is under each.
 const BODY_TOP = [260, 420, 200]
-const BODY_SHARE = [0.55, 0.5, 0.6]
+const BODY_SHARE = [0.39, 0.35, 0.6]
 // Pitch lift in a full slide.
 const DIG_LIFT = 0.2
 // Gravel sings a little more: higher still, and brighter on top of that.
@@ -41,13 +41,13 @@ const GRAVEL_LIFT = 0.32
 const GRAVEL_BRIGHT = 0.25
 
 // Loudness of the layers. Every loop is baked to the same RMS, so these compare directly.
-const SAND_LEVEL = 0.8
-const CHIPS_LEVEL = 0.8
-const STONES_LEVEL = 1.05
+const SAND_LEVEL = 0.57
+const CHIPS_LEVEL = 0.57
+const STONES_LEVEL = 0.74
 const GRASS_LEVEL = 0.75
 const BODY_LEVEL = 0.8
 const BAKED_RMS = 0.12
-// All of it, into the sfx bus. Full gravel is about level with one engine on full gas.
+// All of it, into the sfx bus. Full gravel is about 3 dB under one engine on full gas.
 // Sand is a few dB lower: it is most of the lap and must not tire the ear.
 const LEVEL = 6.6
 

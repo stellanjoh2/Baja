@@ -1,6 +1,7 @@
 // All the fire in the game: a smoking engine, a burning one, the extinguisher, and a truck blowing up.
 import { clearBlastLight, fireBlastLight, updateBlastLight } from '../blastLight.js'
 import { createBlobs, FIREBALL, FLAME } from './blobs.js'
+import { createFoam } from './foam.js'
 import { createGroundBurst } from './groundBurst.js'
 import { BLACK, createPuffs, GREY, WHITE } from './puffs.js'
 
@@ -13,10 +14,13 @@ const GRAVITY = -14
 // Embers of an explosion, each with a trail of smoke this many puffs long.
 const EMBERS = 9
 const TRAIL = 22
+// How old (s) the extinguisher's puffs are when they leave its mouth.
+const BORN = 0.02
 
 export function createFire(scene) {
   const puffs = createPuffs(scene)
   const blobs = createBlobs(scene)
+  const foam = createFoam(scene)
   const ground = createGroundBurst(scene)
 
   // A point on the hood. forward, left and up: the truck's own directions.
@@ -82,14 +86,52 @@ export function createFire(scene) {
     }
   }
 
-  // The extinguisher's jet, from its mouth { x, y, z } along { dx, dy, dz }: thin and fast, and wide where it lands.
-  function spray(debt, dt, jet) {
-    for (let n = due(debt, 'spray', 70, dt); n > 0; n--) {
-      const speed = rand(8.5, 10.5)
-      const late = Math.random() * dt * speed
+  // The extinguisher's jet, from its mouth { x, y, z } along { dx, dy, dz }: a hard, dense blast that bursts apart on
+  // the hood and leaves it under a pile of foam. at, axes: the truck.
+  function spray(debt, dt, jet, at, { forward, left, up }) {
+    for (let n = due(debt, 'spray', 170, dt); n > 0; n--) {
+      const speed = rand(16, 21)
+      // Born a moment ago, a little behind the mouth: a puff fades in, and at this speed that would leave a gap.
+      const late = (Math.random() * dt - BORN) * speed
       puffs.smoke(jet.x + jet.dx * late, jet.y + jet.dy * late, jet.z + jet.dz * late,
-        jet.dx * speed + rand(-0.6, 0.6), jet.dy * speed + rand(-0.5, 0.5), jet.dz * speed + rand(-0.6, 0.6),
-        { life: rand(0.45, 0.65), size0: 0.14, size1: rand(0.9, 1.4), kind: WHITE, drag: 2.2, pull: -0.6, strength: 0.85 })
+        jet.dx * speed + rand(-0.9, 0.9), jet.dy * speed + rand(-0.7, 0.7), jet.dz * speed + rand(-0.9, 0.9),
+        { life: rand(0.2, 0.3), size0: 0.17, size1: rand(1, 1.5), kind: WHITE, drag: 2.5, pull: -0.6, strength: 1, delay: -BORN })
+    }
+    for (let n = due(debt, 'flecks', 60, dt); n > 0; n--) {
+      const speed = rand(13, 19)
+      const late = Math.random() * dt * speed
+      foam.add(jet.x + jet.dx * late, jet.y + jet.dy * late, jet.z + jet.dz * late,
+        jet.dx * speed + rand(-1.4, 1.4), jet.dy * speed + rand(-0.6, 1.4), jet.dz * speed + rand(-1.4, 1.4),
+        { life: rand(0.22, 0.34), size0: 0.03, size1: rand(0.04, 0.075), drag: 2, pull: -5 })
+    }
+    // Where it lands: level with the middle of the hood, as far to the side as the horn is swung.
+    const mx = at.x + up.x * HOOD.y + forward.x * HOOD.z
+    const my = at.y + up.y * HOOD.y + forward.y * HOOD.z
+    const mz = at.z + up.z * HOOD.y + forward.z * HOOD.z
+    const far = (mx - jet.x) * jet.dx + (my - jet.y) * jet.dy + (mz - jet.z) * jet.dz
+    const x = jet.x + jet.dx * far
+    const z = jet.z + jet.dz * far
+    // Bursts out to all sides and up.
+    for (let n = due(debt, 'burst', 70, dt); n > 0; n--) {
+      const a = Math.random() * Math.PI * 2
+      const out = rand(2.5, 7)
+      puffs.smoke(x, my, z, Math.cos(a) * out + jet.dx * 1.5, rand(1, 4.5), Math.sin(a) * out + jet.dz * 1.5,
+        { life: rand(0.5, 0.95), size0: 0.5, size1: rand(1.6, 2.7), kind: WHITE, drag: 3.2, pull: -0.8, strength: 0.85 })
+    }
+    for (let n = due(debt, 'flung', 45, dt); n > 0; n--) {
+      const a = Math.random() * Math.PI * 2
+      const out = rand(1.5, 5)
+      foam.add(x, my, z, Math.cos(a) * out, rand(2, 5), Math.sin(a) * out,
+        { life: rand(0.4, 0.7), size0: 0.05, size1: rand(0.05, 0.12), drag: 1, pull: GRAVITY })
+    }
+    // The pile. It slumps outward, and is gone well before the truck drives off.
+    for (let n = due(debt, 'foam', 48, dt); n > 0; n--) {
+      const sx = rand(-0.5, 0.5)
+      const sz = rand(-0.5, 0.5)
+      const sink = rand(0.02, 0.2)
+      foam.add(x + left.x * sx + forward.x * sz - up.x * sink, my + left.y * sx + forward.y * sz - up.y * sink, z + left.z * sx + forward.z * sz - up.z * sink,
+        (left.x * sx + forward.x * sz) * 0.7, 0.12, (left.z * sx + forward.z * sz) * 0.7,
+        { life: rand(1.3, 2.3), size0: 0.05, size1: rand(0.16, 0.36), drag: 1.2, pull: -0.12 })
     }
   }
 
@@ -170,12 +212,14 @@ export function createFire(scene) {
     update(dt) {
       puffs.update(dt)
       blobs.update(dt)
+      foam.update(dt)
       ground.update(dt)
       updateBlastLight(dt)
     },
     clear() {
       puffs.clear()
       blobs.clear()
+      foam.clear()
       ground.clear()
       clearBlastLight()
     },

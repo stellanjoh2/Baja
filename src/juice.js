@@ -9,7 +9,7 @@ import { createSplinters } from './splinters.js'
 import { createTireVoice, sliding } from './tireSound.js'
 import { createSunkMotor } from './sunkSound.js'
 import { createWoodThuds } from './woodSound.js'
-import { FUEL, SPRAY } from './pit/crewMoves.js'
+import { SPRAY } from './pit/crewMoves.js'
 import { createWheelGuns } from './wheelGunSound.js'
 import { assetUrl } from './assetUrl.js'
 import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from './puffs.js'
@@ -1327,7 +1327,8 @@ export function createJuice(scene) {
   }
 
   // One burst of noise through a filter that slides from one pitch to another.
-  function hiss(type, from, to, level, attack, length, delay = 0) {
+  // hold: seconds at full level before it fades.
+  function hiss(type, from, to, level, attack, length, delay = 0, hold = 0) {
     const now = ctx.currentTime + delay
     const source = ctx.createBufferSource()
     source.buffer = nodes.noise
@@ -1340,12 +1341,12 @@ export function createJuice(scene) {
     const gain = ctx.createGain()
     gain.gain.setValueAtTime(0, now)
     gain.gain.linearRampToValueAtTime(level, now + attack)
-    gain.gain.setTargetAtTime(0, now + attack, length / 3.5)
+    gain.gain.setTargetAtTime(0, now + attack + hold, length / 3.5)
     source.connect(filter)
     filter.connect(gain)
     gain.connect(nodes.buses.sfx)
     source.start(now, Math.random() * 0.8)
-    source.stop(now + attack + length * 1.4)
+    source.stop(now + attack + hold + length * 1.4)
     bursts.push(gain)
     source.onended = () => {
       try { source.disconnect(); filter.disconnect(); gain.disconnect() } catch (err) {}
@@ -1468,9 +1469,25 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  // A loose tire landing (looseWheels.js): a rubbery boink, deeper and louder the harder it lands. speed: m/s.
+  function tireBounce(speed, x, z) {
+    if (!nodes || muted || !ctx) return
+    try {
+      const hear = hearAt(x, z, false)
+      const hard = clamp((speed - 2) / 18, 0, 1)
+      const level = hear * (0.15 + 0.6 * hard)
+      if (level < 0.02) return
+      const pitch = rand(0.88, 1.14) * (1.25 - 0.35 * hard)
+      tone('sine', 230 * pitch, 82 * pitch, level, 0.004, 0.13 + 0.09 * hard)
+      tone('triangle', 96 * pitch, 168 * pitch, level * 0.3, 0.02, 0.2, 0.03)
+      hiss('lowpass', 900, 160, level * 0.5, 0.002, 0.07)
+    } catch (err) {}
+  }
+
   // The pits: 'stop' as the truck comes to rest, 'go' as it drives off. 'ignite': the engine catches fire.
   // 'spray': the extinguisher, for as long as it runs. 'pump': nitro on its way into the tank, higher as it fills.
-  function pit(kind, x, z, involvesPlayer) {
+  // long: how many seconds it is pumped.
+  function pit(kind, x, z, involvesPlayer, long = 3) {
     if (!nodes || muted || !ctx) return
     try {
       const hear = hearAt(x, z, involvesPlayer)
@@ -1480,11 +1497,12 @@ export function createJuice(scene) {
       } else if (kind === 'go') {
         hiss('bandpass', 700, 2300, 0.4 * hear, 0.05, 0.4)
       } else if (kind === 'spray') {
-        // One burst fades too soon, so three overlap.
-        const long = SPRAY.until - SPRAY.from
-        for (const share of [0, 0.33, 0.66]) hiss('bandpass', 3400, 2200, 0.4 * hear, 0.05, long * 0.4, long * share)
+        // Loud white noise at full pressure from start to end, a rumble under it, and a crack as the valve opens.
+        const run = SPRAY.until - SPRAY.from
+        hiss('highpass', 1500, 650, 0.75 * hear, 0.025, 0.22, 0, run - 0.15)
+        hiss('lowpass', 1500, 750, 0.8 * hear, 0.03, 0.3, 0, run - 0.2)
+        hiss('bandpass', 5200, 2400, 0.9 * hear, 0.004, 0.16)
       } else if (kind === 'pump') {
-        const long = FUEL.until - FUEL.from
         tone('square', 210, 90, 0.16 * hear, 0.004, 0.07)
         hiss('bandpass', 900, 2600, 0.12 * hear, 0.1, long * 0.8)
         for (let at = 0.08; at < long; at += 0.21) {
@@ -1829,6 +1847,8 @@ export function createJuice(scene) {
       ensureRivalEngines(rivals.length)
       const px = sample.position?.x ?? 0
       const pz = sample.position?.z ?? 0
+      // Where the listener is: with the player's truck, or the one watched after it has blown up.
+      const ear = sample.ear ?? sample.position
       const ox = sample.spatial ? (sample.listen?.x ?? px) : px
       const oz = sample.spatial ? (sample.listen?.z ?? pz) : pz
       const fx = sample.spatial ? (sample.listen?.fx ?? 0) : (sample.heading?.x ?? 0)
@@ -1868,7 +1888,7 @@ export function createJuice(scene) {
           pan: place.pan,
         }, now, dt)
         const amount = sample.paused || !r ? 0 : (r.nitroVisual ?? 0)
-        const fade = amount > 0 && pos ? nitroDistance(pos.x - px, pos.z - pz) : 0
+        const fade = amount > 0 && pos ? nitroDistance(pos.x - (ear?.x ?? 0), pos.z - (ear?.z ?? 0)) : 0
         if (rivalNitros[i]) updateNitroVoice(rivalNitros[i], amount, RIVAL_NITRO_LEVEL * clamp(amount, 0, 1) * fade, now)
       }
       // Always-on desert bed; a little quieter while paused so the menu stays calm.
@@ -1892,11 +1912,12 @@ export function createJuice(scene) {
       decodeSample(popSample)
       decodeSample(rewardSample)
       bumpSamples.forEach(decodeSample)
-      listener.x = sample.position?.x ?? listener.x
-      listener.z = sample.position?.z ?? listener.z
-      if (sample.heading) {
-        listener.fx = sample.heading.x
-        listener.fz = sample.heading.z
+      listener.x = ear?.x ?? listener.x
+      listener.z = ear?.z ?? listener.z
+      const facing = sample.earHeading ?? sample.heading
+      if (facing) {
+        listener.fx = facing.x
+        listener.fz = facing.z
       }
       updateStartCrowd(sample, now)
       if (musicGain) {
@@ -1975,6 +1996,7 @@ export function createJuice(scene) {
     gurgle,
     driveSunk,
     explode,
+    tireBounce,
     pit,
     wheelGun,
     fire,

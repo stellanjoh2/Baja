@@ -17,7 +17,10 @@ export const SPRAY = { from: 0.35, until: 1.85 }
 export const DOUSE = 2
 
 // Then the one with the extinguisher runs over to plug the nitro hose in: when it flows, and when they pull it out.
-export const FUEL = { from: DOUSE + 0.95, until: DOUSE + 4.1 }
+// go: when they set off for the truck's nose. With no fire they stand by until the other four are down at the wheels, so
+// one thing happens after the other.
+export const FUEL = { go: DOUSE, from: DOUSE + 0.95, until: DOUSE + 4.1 }
+export const FUEL_ONLY = { go: DOUSE + 0.95, from: DOUSE + 1.55, until: FUEL.until }
 
 // Seconds into one person's change. They put the new wheel down first (until LAID). The gun runs from OFF and from ON.
 export const LAID = 0.42

@@ -40,7 +40,7 @@ import {
   GORGE_EASE,
   gorgePt,
 } from './bridges.js'
-import { paddockGrade, paddockInside, paveInside } from './paddockGround.js'
+import { paddockGrade, paddockInside, paveInside, paveShare } from './paddockGround.js'
 import { gorgeCut, riverFloor } from './rivers.js'
 import { centerLake } from './lake.js'
 import { laneGrade, setLaneGround, villaBeach, villaTerrace } from './villaGround.js'
@@ -209,9 +209,9 @@ export function onPavement(x, y, z) {
 export function pavedShare(x, y, z) {
   const q = closest(x, z)
   const [end, edge] = paveInside(q)
-  const road = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
+  const road = paveShare(end, edge)
   if (road === 1 || Math.abs(q.lateral) >= BRIDGE_INNER || y <= bridgeOf(q).h - 1) return road
-  return Math.max(road, smoothstep((BRIDGE_END - DECK_SAND - bridgeAlong(q)) / 6))
+  return Math.max(road, smoothstep((BRIDGE_END - DECK_SAND - bridgeAlong(q)) / 9))
 }
 
 // slack: meters past the reset line that still count as in. A drop or the water never gets any.

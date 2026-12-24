@@ -39,12 +39,14 @@ import { createHudMotion } from './game/hudMotion.js'
 import { hideLoading, showCompiled, showLoadError, showLoading, showProgress } from './game/loading.js'
 import { buildProps } from './game/props.js'
 import { createRaceFlow } from './game/raceFlow.js'
+import { createRivalTalk } from './game/rivalTalk.js'
 import { createRenderer, fallBackToWebGL } from './game/renderer.js'
 import { createFriendRace, friendRaceWanted } from './net/friendRace.js'
 import { createTruckLife } from './game/truckLife.js'
 import { createLampFlares } from './lampFlares.js'
 import { SUNK_FLARES } from './lampShafts.js'
 import { createSimulation } from './game/simulate.js'
+import { createSpectate } from './game/spectate.js'
 import { createSinking, floorAt, seaAt } from './game/sinking.js'
 import { createSky } from './game/sky.js'
 import { createTrucks } from './game/trucks.js'
@@ -129,10 +131,10 @@ async function main() {
   })
   rivals.connectWater(sinkCam.rivalHit)
   const hudMotion = createHudMotion({ car, landCam: chase.landCam })
-  const dramaCam = createDramaCam({ car, camera, heli: props.heli })
+  const dramaCam = createDramaCam({ world, car, camera, heli: props.heli })
   const victoryCam = createVictoryCam({ world, race, car, crowd: props.crowd, heli: props.heli, plane: props.plane, balloons: props.balloons, camera })
   const life = createTruckLife({
-    scene, race, car, rivals, truckBodies, props, juice, chase, sinking,
+    world, scene, race, car, rivals, truckBodies, props, juice, chase, sinking,
     fire: createFire(scene),
     onCinema(name, truck) {
       crashCam.endCrash()
@@ -146,7 +148,11 @@ async function main() {
   const visuals = createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks, puddleSplash })
   const sim = createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals, sinking, life })
   if (import.meta.env.DEV) Object.assign(globalThis.__baja, { car, rivals, skidmarks, puddles, puddleSplash, sinking, sinkCam, fish, life, dramaCam, victoryCam })
-  const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam, victoryCam })
+  const spectate = createSpectate({ race, rivals, life, chase, dramaCam })
+  if (import.meta.env.DEV) globalThis.__baja.spectate = spectate
+  const talk = createRivalTalk({ race, car, rivals, life, heli: props.heli })
+  if (import.meta.env.DEV) globalThis.__baja.talk = talk
+  const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam, victoryCam, spectate })
 
   const placer = import.meta.env.DEV
     ? createPlacer(scene, camera, renderer.domElement, (on) => {
@@ -260,13 +266,16 @@ async function main() {
     const sceneryLive = game.paused && hudFree && !game.photo.on && !game.placeMode
     const ambientDt = sceneryLive ? dt : simDt
     visuals.update(dt, simDt, ambientDt, stepAlpha)
-    life.update(dt, game.paused ? 0 : simDt)
+    life.update(dt, game.paused ? 0 : simDt, propAlpha)
+    spectate.update(game.paused ? 0 : simDt)
+    const { watching } = game
 
     const shots = intro.read(simDt)
     const { counting, introBlend, cineShot } = shots
     props.updateAir(dt, ambientDt, { car, race, rivals, racers, shots })
 
-    const targetYaw = Math.atan2(forward.x, forward.z)
+    const facing = watching?.heading ?? forward
+    const targetYaw = Math.atan2(facing.x, facing.z)
     const menuView = race.phase === 'menu' && !game.placeMode && !game.photo.on && !hudFree
     if (game.placeMode) {
       placer.update(dt, keys)
@@ -283,9 +292,10 @@ async function main() {
     if (!menuView) menuCam.leave()
     props.updateDrone(dt, ambientDt, { car, race, counting })
 
-    const replayLive = replay.advance(dt, { hudFree, counting, crashOn: crashCam.crash.on })
+    const replayLive = !watching && replay.advance(dt, { hudFree, counting, crashOn: crashCam.crash.on })
     const replayMode = replayLive ? REPLAY_CAMS[game.replayCam] : 'game'
-    const playMode = PLAY_CAMS[game.playCam]
+    // Watching has the two chase cameras.
+    const playMode = watching ? (game.cameraHigh ? 'high' : 'close') : PLAY_CAMS[game.playCam]
     const cineCam = !!(introBlend || (counting && cineShot >= 2))
     const playView = !replayLive && !game.placeMode && !hudFree && !cineCam && !menuView ? playMode : null
     const { heli, drone, plane } = props
@@ -319,27 +329,29 @@ async function main() {
     // A rival's crash can be further off than the shadow map reaches.
     else if (crashView && crashCam.crash.w > 0.5) shadowAt.copy(crashCam.crashTruck.pos)
     else if (victoryView) shadowAt.copy(victoryCam.shadow)
-    else shadowAt.copy(model.position)
+    else shadowAt.copy((watching?.model ?? model).position)
     sky.followShadows(shadowAt)
 
     flow.updateReadout({ hudFree, aerial: replayMode === 'heli' || replayMode === 'drone' })
     // After the chase camera, whose landing thump it shares.
-    hudMotion.update(dt)
+    if (watching) game.hud.setMotion()
+    else hudMotion.update(dt)
 
     props.lensFlare.update(dt)
     if (sinkCam.under) props.lensFlare.root.visible = false
     sky.made.lampFlares.update(camera, sinkCam.under ? SUNK_FLARES : 1)
     // Radial blur and the cool tint are the driving lens. Broadcast cuts, freecam, and the start shots stay clean.
     const playerCam = !game.placeMode && !hudFree && replayMode === 'game' && !introBlend && cineShot < 2 && !crashView && !sinkView && !dramaView && !victoryView && !menuView
-    grade.portal.update(game.paused ? 0 : dt, playerCam && !game.paused)
-    grade.setNitro(game.paused || !playerCam || !settings.nitroBlur ? 0 : car.nitroVisual)
+    grade.portal.update(game.paused ? 0 : dt, playerCam && !watching && !game.paused)
+    grade.setNitro(game.paused || !playerCam || !settings.nitroBlur ? 0 : (watching ?? car).nitroVisual)
     // Field of view in the settings: added to the driving cameras for this render only, as each sets its own every frame.
     const fovAdd = playerCam && playView ? settings.fov : 0
     if (fovAdd) {
       camera.fov += fovAdd
       camera.updateProjectionMatrix()
     }
-    game.online?.placeTag(camera)
+    if (game.online) game.online.placeTag(camera)
+    else talk.update(dt, camera)
     try {
       puddles.update(ambientDt, camera, settings.reflections && !debug.raw)
       if (debug.raw) renderer.render(scene, camera)

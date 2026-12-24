@@ -157,6 +157,8 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
       silent: !settings.sound || game.paused,
       follow: race.phase === 'racing' || race.phase === 'countdown' || race.phase === 'finished',
       racing: race.phase === 'racing',
+      // Until the player goes on to watch the others.
+      wreck: !!race.out && !game.watching,
       filming: game.autoRace && REPLAY_CAMS[game.replayCam] === 'heli',
       progress: car.progress.value,
       racers,

@@ -2,17 +2,18 @@
 // and tires that stay wet for a while and print dark tracks on the road until those dry.
 import { uniform } from 'three/tsl'
 import { waterAt } from './puddles.js'
+import { createPuddleSpray, DROPS, MIST, SHRED } from './puddleSpray.js'
 import { createSkidmarks } from './skidmarks.js'
-import { createSpray } from './surf.js'
 
-const DROPS = 1500
+// Bits of water in the air at once, all trucks together.
+const IN_AIR = 2600
 const G = 9.8
 // Speed (m/s) from which a wheel throws water, and where it throws as much as it can.
 const SLOW = 1.5
 const FAST = 24
-// Lumps of water per meter driven, from a front and a rear wheel, and puffs of mist.
-const PER_METER = [6.5, 4]
-const MIST = 0.9
+// Bits of water per meter driven, from a front and a rear wheel, and puffs of mist.
+const PER_METER = [11, 7]
+const MIST_PER_METER = 1.5
 // Meters a tire drives before it is about a third as wet.
 const DRIES_OVER = 13
 // Meters between two rings on the water, and seconds before the same truck can splash in anew.
@@ -26,7 +27,7 @@ const rand = (a, b) => a + Math.random() * (b - a)
 
 export function createPuddleSplash(scene, { trucks, puddles, juice }) {
   const time = uniform(0)
-  const spray = createSpray(time, DROPS, 'PuddleSpray')
+  const spray = createPuddleSpray(time, IN_AIR)
   scene.add(spray.mesh)
   const tracks = createSkidmarks(scene, trucks, { wet: true })
   const state = Array.from({ length: trucks }, () => ({
@@ -39,17 +40,25 @@ export function createPuddleSplash(scene, { trucks, puddles, juice }) {
   // out: the way from the middle of the truck to this wheel, across. force: 0 to 1.
   function throwWater(c, v, out, force, mist) {
     const late = Math.random() * 0.02
-    // Most of it leaves in a sheet to the outside, the rest comes up off the tread behind.
+    // Most of it leaves as a sheet fanned out to the outside, the rest comes up off the tread behind.
     const sheet = Math.random() < 0.72
-    const side = sheet ? rand(1.4, 5.5) * (0.35 + force) : rand(-1.2, 1.2)
-    const up = (sheet ? rand(0.9, 3.6) : rand(1.6, 4.8)) * (0.35 + 0.85 * force)
+    // Low water goes far out and high water goes up, so the sheet has a clean edge.
+    const slant = rand(0.2, 1.1)
+    const hard = sheet ? rand(2, 5.6) : 0
+    const side = sheet ? Math.cos(slant) * hard * (0.35 + force) : rand(-1.2, 1.2)
+    const up = (sheet ? Math.sin(slant) * hard * 0.85 : rand(1.4, 4.4)) * (0.35 + 0.85 * force)
     const carry = sheet ? rand(0.35, 0.75) : rand(0.2, 0.5)
     const x = c.x - v.x * late + out.x * 0.16 + rand(-0.12, 0.12)
     const z = c.z - v.z * late + out.z * 0.16 + rand(-0.12, 0.12)
     const vx = v.x * carry + out.x * side
     const vz = v.z * carry + out.z * side
-    if (mist) spray.add(time.value, x, c.y + 0.25, z, vx, up * 0.7, vz, rand(0.5, 0.95), 0.6 + force * 0.9, 1, 2.4)
-    else spray.add(time.value, x, c.y + 0.06, z, vx, up, vz, Math.min(1.1, (2 * up) / G + 0.08), rand(0.16, 0.42) + force * rand(0.1, 0.5), 0, 0.6)
+    if (mist) spray.add(time.value, x, c.y + 0.2, z, vx, up * 0.7, vz, rand(0.5, 0.95), 0.5 + force * 0.8, MIST, 2.4)
+    else {
+      // Slow wheels only shake off drops.
+      const what = sheet && Math.random() < 0.6 * force ? SHRED : DROPS
+      const size = rand(0.18, 0.4) + force * rand(0.1, 0.45)
+      spray.add(time.value, x, c.y + 0.06, z, vx, up, vz, Math.min(1.1, (2 * up) / G + 0.08), size, what, 0.6)
+    }
     restAt = time.value + 1.2
   }
 
@@ -88,7 +97,7 @@ export function createPuddleSplash(scene, { trucks, puddles, juice }) {
         if (inside) {
           let n = moved * PER_METER[c.front ? 0 : 1] * (0.4 + 0.6 * force) + Math.random()
           while ((n -= 1) >= 0) throwWater(c, velocity, out, force, false)
-          if (Math.random() < moved * MIST * force) throwWater(c, velocity, out, force, true)
+          if (Math.random() < moved * MIST_PER_METER * force) throwWater(c, velocity, out, force, true)
           w.ring += moved
           if (w.ring > RING_EVERY) {
             w.ring = 0

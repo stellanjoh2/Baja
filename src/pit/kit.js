@@ -1,21 +1,15 @@
 // What a pit crew has in its hands: a wheel gun each, a new wheel, and the old one, and one of them an extinguisher
-// and then the nitro hose. The wheels are the truck's own. Seven draws for all four bays, and none while nobody is at work.
+// and then the nitro hose. The wheels are the truck's own. Six draws for all four bays and one
+// more for each nitro hose (nitro.js), and none while nobody is at work.
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { BLUE, CHARCOAL, CREAM, ORANGE, RED } from '../palette.js'
+import { createNitroHoses } from './nitro.js'
 
 const PEOPLE = 16
 const BAYS = 4
 // Straight pieces in an extinguisher's hose.
 const LINKS = 7
-// The same in the nitro hose, how thick it is (m), and how many bulges of liquid run along it at once, and how fast.
-const FLOW_LINKS = 34
-const FLOW_R = 0.055
-const BULGES = 4
-const PUMPING = 1.9
-const EMPTY = new THREE.Color(0x20262b)
-const LIQUID = new THREE.Color(0.004, 0.1, 0.8)
-const BRIGHT = new THREE.Color(0.06, 0.95, 1.9)
 const UP = new THREE.Vector3(0, 1, 0)
 
 function paint(geometry, hex) {
@@ -83,17 +77,14 @@ export function createKit(scene, wheel) {
   const hoses = new THREE.InstancedMesh(paint(new THREE.CylinderGeometry(0.022, 0.022, 1, 7), CHARCOAL), painted, BAYS * LINKS)
   const wheels = new THREE.InstancedMesh(wheel.geometry, wheel.material, PEOPLE * 2)
   const nozzles = new THREE.InstancedMesh(nozzleGeometry(), painted, BAYS)
-  // The liquid shines through the hose, so it takes no light.
-  const flows = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 9), new THREE.MeshBasicMaterial(), BAYS * FLOW_LINKS)
-  for (let i = 0; i < BAYS * FLOW_LINKS; i++) flows.setColorAt(i, EMPTY)
+  const nitro = createNitroHoses(scene)
   nozzles.name = 'PitNozzles'
-  flows.name = 'PitNitro'
   guns.name = 'PitGuns'
   wheels.name = 'PitWheels'
   cans.name = 'PitCans'
   horns.name = 'PitHorns'
   hoses.name = 'PitHoses'
-  const meshes = [guns, wheels, cans, horns, hoses, nozzles, flows]
+  const meshes = [guns, wheels, cans, horns, hoses, nozzles]
   const none = new THREE.Matrix4().makeScale(0, 0, 0)
   for (const mesh of meshes) {
     mesh.castShadow = true
@@ -110,8 +101,6 @@ export function createKit(scene, wheel) {
   const way = new THREE.Vector3()
   const turn = new THREE.Quaternion()
   const size = new THREE.Vector3()
-  const color = new THREE.Color()
-  const curve = new THREE.CubicBezierCurve3()
   // A point u (0 to 1) along a hose that hangs down between its ends.
   const hang = (from, to, u, out) => {
     out.lerpVectors(from, to, u)
@@ -121,39 +110,17 @@ export function createKit(scene, wheel) {
 
   return {
     // Every frame: start(), then one call for each thing to draw, then finish().
-    start() { for (const mesh of meshes) mesh.count = 0 },
+    start() {
+      for (const mesh of meshes) mesh.count = 0
+      nitro.start()
+    },
     gun(matrix) { guns.setMatrixAt(guns.count++, matrix) },
     wheel(matrix) { wheels.setMatrixAt(wheels.count++, matrix) },
     can(matrix) { cans.setMatrixAt(cans.count++, matrix) },
     horn(matrix) { horns.setMatrixAt(horns.count++, matrix) },
     nozzle(matrix) { nozzles.setMatrixAt(nozzles.count++, matrix) },
-    // The nitro hose, from the pump to the back of the nozzle, which points along `out`. It bends out
-    // toward `slack` and lies on the ground at height `floor`. full: how far the liquid has come, 0 to 1. time: seconds, for the bulges that run along it.
-    nitro(from, to, out, slack, floor, full, time) {
-      curve.v0.copy(from)
-      curve.v1.lerpVectors(from, to, 0.25).addScaledVector(slack, 0.9).setY(from.y - 1.5)
-      curve.v2.copy(to).addScaledVector(out, -0.7).addScaledVector(slack, 0.7).setY(to.y - 1.9)
-      curve.v3.copy(to)
-      const at = (u, target) => {
-        curve.getPoint(u, target)
-        target.y = Math.max(target.y, floor + FLOW_R)
-        return target
-      }
-      for (let i = 0; i < FLOW_LINKS; i++) {
-        const u = (i + 0.5) / FLOW_LINKS
-        at(i / FLOW_LINKS, a)
-        way.subVectors(at((i + 1) / FLOW_LINKS, b), a)
-        const long = Math.max(way.length(), 1e-4)
-        turn.setFromUnitVectors(UP, way.divideScalar(long))
-        const wet = u < full
-        const bulge = wet ? Math.max(0, Math.sin((u * BULGES - time * PUMPING) * Math.PI * 2)) ** 2 : 0
-        const r = FLOW_R * (1 + bulge * 0.7)
-        color.copy(wet ? LIQUID : EMPTY).lerp(BRIGHT, bulge)
-        flows.setColorAt(flows.count, color)
-        flows.setMatrixAt(flows.count++, link.compose(a.add(b).multiplyScalar(0.5), turn, size.set(r, long * 1.15, r)))
-      }
-      flows.instanceColor.needsUpdate = true
-    },
+    // The nitro hose: see draw() in nitro.js.
+    nitro: nitro.draw,
     // Between two places in the world.
     hose(from, to, grow = 1) {
       for (let i = 0; i < LINKS; i++) {
@@ -170,6 +137,7 @@ export function createKit(scene, wheel) {
         mesh.visible = mesh.count > 0
         if (mesh.visible) mesh.instanceMatrix.needsUpdate = true
       }
+      nitro.finish()
     },
   }
 }

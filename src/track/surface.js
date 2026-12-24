@@ -142,7 +142,7 @@ export function groundLayers(x, z, q, h) {
   const edge = worn * (1 - center)
   // Packed clean sand down the middle, with its own wander so it drifts off-center.
   const drift = Math.sin(x * 0.13 - z * 0.19 + 0.7) * 0.8 + Math.sin(z * 0.27 + x * 0.09 + 2.1) * 0.5
-  const line = center * (1 - smoothstep((q.dist + drift - 1.4) / 2.4))
+  const line = center * (1 - smoothstep((q.dist + drift - 0.8) / 3.6))
   const desert = 1 - center - edge
   // Beach sand replaces rock and dirt along the water. The shader height-blend
   // frays that seam, so stone still grains through where the two meet.

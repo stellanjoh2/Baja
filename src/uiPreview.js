@@ -2,7 +2,7 @@
 // Buttons along the bottom switch screens; B hides the buttons for a clean screenshot.
 // Keep it in step with hud.js: a new screen or HUD call gets a state here. See docs/ui-guide.md.
 import { createHud } from './hud.js'
-import { BLUE, GREEN, RED, YELLOW, css } from './palette.js'
+import { BLUE, CREAM, GREEN, RED, YELLOW, css } from './palette.js'
 import { SECTIONS } from './settings.js'
 
 const hud = createHud(['Chicane', 'Ocean drive', 'Waterfront', 'Bridge', 'Beach loop'])
@@ -23,6 +23,7 @@ function racing(extra = {}) {
   hud.setMenuVisible(false)
   hud.setPaused(false)
   hud.setFinished(null)
+  hud.setWatching(null)
   hud.setRace({
     phase: 'racing', lights: null, lap: 'LAP 2 / 3', raceTime: '1:42.18', lapTime: '0:38.04',
     bestText: '1:01.77', position: '2nd / 4', ...extra,
@@ -233,6 +234,19 @@ const STATES = {
     hud.setHealth(0)
     hud.setFinished('ELIMINATED', 'Lap 2 / 3 · 1:42.18', 'ROSA', true)
   },
+  'Eliminated: spectate': () => {
+    racing({ phase: 'finished', position: '3rd / 4' })
+    hud.setHealth(0)
+    hud.setFinished('ELIMINATED', 'Lap 2 / 3 · 1:42.18', 'ROSA', true, true)
+  },
+  Spectating: () => {
+    racing({ phase: 'finished', position: '1st / 3' })
+    hud.setWatching({ name: 'Diego', paint: 0x2f7fd6, keys: [[['←', '→'], 'SWITCH TRUCK'], [['C'], 'CAMERA'], [['ESC'], 'MENU']] })
+  },
+  'Spectating: gamepad': () => {
+    racing({ phase: 'finished', position: '1st / 3' })
+    hud.setWatching({ name: 'Diego', paint: 0x2f7fd6, keys: [[['L1', 'R1'], 'SWITCH TRUCK'], [['TRIANGLE'], 'CAMERA'], [['OPTIONS'], 'MENU']] })
+  },
   // The waiting screen of a race against a friend.
   'Lobby: name': () => lobby({ asking: true, name: '' }),
   'Lobby: create': () => lobby({ asking: true, name: '', host: true, pickingSlots: true, slots: 2 }),
@@ -284,6 +298,21 @@ const STATES = {
       { name: 'Nico', x: innerWidth * 0.66, y: innerHeight * 0.42, size: 0.7 },
     ])
   },
+  // Someone talking: over a friend's name, and alone over a rival or the helicopter.
+  'Nametag: talking': () => {
+    racing()
+    hud.setNametags([
+      { name: 'Maximilian', x: innerWidth * 0.38, y: innerHeight * 0.42, size: 1, talking: true, paint: css(GREEN) },
+      { name: '', x: innerWidth * 0.52, y: innerHeight * 0.48, size: 0.85, talking: true, paint: css(BLUE) },
+      { name: '', x: innerWidth * 0.66, y: innerHeight * 0.42, size: 0.55, talking: true, paint: css(RED) },
+    ])
+  },
+  // Who is talking, over the minimap. Going from one to another shows the swap.
+  ...Object.fromEntries([['Vega', BLUE], ['Rook', GREEN], ['Moss', RED], ['Buzz', CREAM]].map(([name, paint]) => [`Driver: ${name}`, () => {
+    racing()
+    hud.loadDrivers()
+    hud.setTalker({ name, paint: css(paint) })
+  }])),
   // Plays the screen wipe that covers race starts, restarts and the way back to the menu.
   Wipe: () => {
     racing()
@@ -336,6 +365,7 @@ function show(name) {
   hud.closeSettings()
   hud.setLobby(null)
   hud.setNametags(null)
+  hud.setTalker(null)
   hud.clearCallouts()
   hud.setSkip('')
   forceTouch(false)

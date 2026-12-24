@@ -37,7 +37,8 @@ function groundAt(x, z) {
 }
 
 export function createChase({ race, car, camera, canvas, freeCam }) {
-  const { model, body, velocity, forward } = car
+  // The truck it follows: the player's, or one with the same parts (game/spectate.js).
+  let target = car
   // Chase-cam landing thump. y/pitch/roll are angles; velocity is the spring kick.
   const landCam = { y: 0, yV: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0 }
   const camIdeal = new THREE.Vector3()
@@ -94,6 +95,8 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
   // gain scales a landing's kick and its cap; hits stay at 1. A later hit
   // does not pull a landing that already exceeded the hit cap back down.
   function kickCam(intensity, rollSign, gain = 1) {
+    // The player's own landings and hits.
+    if (target !== car) return
     // Camera shake in the settings: 0 keeps the chase cam still on landings and hits.
     intensity *= settings.shake / 100
     if (!(intensity > 0)) return
@@ -163,6 +166,7 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
 
   // Raises the lens off the ground behind the truck.
   function clearGround(dt, snap) {
+    const { model } = target
     const at = camera.position
     const ground = groundAt(at.x, at.z)
     let need = Math.max(0, ground + CLEAR - at.y)
@@ -186,9 +190,13 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
   }
 
   function update(dt, { counting, cineShot }, targetYaw) {
+    // Paused, the truck stands still but keeps its speed. The springs would lead by that speed, drift off ahead and
+    // snap back over and over, so they hold until the race goes on.
+    if (game.paused) dt = 0
+    const { model, body, velocity, forward } = target
     if (game.cameraSnap) {
-      rig.pace = car.kmh
-      rig.kmh = car.kmh
+      rig.pace = target.kmh
+      rig.kmh = target.kmh
       rig.accel = 0
       rig.fwd = forward.dot(velocity)
       rig.g = 0
@@ -196,14 +204,14 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     // Reduced camera motion scales what moves the lens about: sway, bank, dolly, zoom and thumps. The distance
     // and look-ahead that come with speed stay, as they show the road.
     const motion = motionShare()
-    const nitro = car.nitroVisual * motion
-    rig.pace += (car.kmh - rig.pace) * (1 - Math.exp(-4.2 * dt))
-    rig.kmh = car.kmh
+    const nitro = target.nitroVisual * motion
+    rig.pace += (target.kmh - rig.pace) * (1 - Math.exp(-4.2 * dt))
+    rig.kmh = target.kmh
     const speed01 = clamp(rig.pace / 119, 0, 1)
-    if (!game.autoRace) game.cameraHigh = PLAY_CAMS[game.playCam] !== 'close'
+    if (!game.autoRace || target !== car) game.cameraHigh = PLAY_CAMS[game.playCam] !== 'close'
     const high = game.cameraHigh
-    const gas = game.paused ? 0 : car.input.throttle
-    const brakePedal = game.paused ? 0 : car.input.brake
+    const gas = game.paused ? 0 : target.input.throttle
+    const brakePedal = game.paused ? 0 : target.input.brake
     const fwdNow = forward.dot(velocity)
     const gNow = clamp((fwdNow - rig.fwd) / Math.max(dt, 1 / 120), -18, 18)
     rig.fwd = fwdNow
@@ -214,7 +222,7 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     const accelPush = Math.max(surgePush, 0)
     const closer = 1 - NITRO_CLOSER * nitro
     const surgeT = (accelPush * (high ? 4.75 : 2.25) + Math.min(surgePush, 0) * (high ? 1.06 : 0.69)) * closer
-    const lift = car.hasLanded && car.grounded === 0 ? motion : 0
+    const lift = target.hasLanded && target.grounded === 0 ? motion : 0
 
     const distBase = Math.max(
       high ? 6.5 : 3.05,
@@ -223,7 +231,7 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     const distT = Math.max(distBase * closer, Math.min(distBase, NITRO_NEAREST[high ? 0 : 1]))
     // Acceleration flattens the boom a few degrees and looks further down the road.
     const pitchT = ((high ? 62 : 10) + speed01 * (high ? -4 : 5) + accelPush * -3 + lift * 1.4) * Math.PI / 180
-    const hang = clamp(-car.lateral / 9, -1, 1) * ((high ? 0.35 : 0.75) + speed01 * (high ? 0.35 : 1.25)) * motion
+    const hang = clamp(-target.lateral / 9, -1, 1) * ((high ? 0.35 : 0.75) + speed01 * (high ? 0.35 : 1.25)) * motion
     const sideT = (high ? 2.4 : 1.7) + speed01 * (high ? 0.15 : 0.1) + hang
     const aheadT = ((high ? 3.2 : 2) + speed01 * (high ? 6.5 : 5) + accelPush * (high ? 4.5 : 2) + lift * 0.3) * (1 - NITRO_AHEAD * nitro)
     const fovKick = clamp(rig.g * 0.6, -10, 10) * motion
@@ -233,8 +241,8 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     const chassisLean = clamp(up.x * Math.cos(rig.yaw) - up.z * Math.sin(rig.yaw), -0.85, 0.85)
     const lean = clamp(
       clamp(turnRate / 1.25, -1, 1) * 0.55
-      + clamp(car.lateral / 8.5, -1, 1) * 0.35
-      + clamp(car.steerAngle / 0.36, -1, 1) * 0.22,
+      + clamp(target.lateral / 8.5, -1, 1) * 0.35
+      + clamp(target.steerAngle / 0.36, -1, 1) * 0.22,
       -1,
       1,
     )
@@ -242,7 +250,7 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     // Outside of the turn, and a bank with it. The wheel leads; yaw rate fills in
     // once the truck actually rotates. Each has its own spring so a held steer
     // eases in and straightening eases back out, instead of sticking to the chassis.
-    const steerIn = game.paused ? 0 : car.input.steer
+    const steerIn = game.paused ? 0 : target.input.steer
     const yawIn = game.paused ? 0 : clamp(-turnRate / 1.2, -1, 1)
     const steerFeel = clamp(steerIn * 0.78 + yawIn * 0.22, -1, 1)
     const drive = moving * (0.45 + 0.55 * speed01)
@@ -378,5 +386,11 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     }
   }
 
-  return { landCam, kick: kickCam, settle, listen, update }
+  // next: another truck to follow, or null for the player's.
+  function follow(next) {
+    target = next ?? car
+    settle()
+  }
+
+  return { landCam, kick: kickCam, settle, listen, follow, update }
 }

@@ -53,7 +53,7 @@ export function bridgeDeckMaterial(src, bridge) {
     }
   })
   // Same split as groundLayers: clean sand down the middle, coarser sand toward the edges.
-  const line = float(1).sub(smoothstepNode(1.4, 3.8, lateral))
+  const line = float(1).sub(smoothstepNode(0.8, 4.4, lateral))
   const ends = [-1, 1].map((e) => pointAtS(bridge.pt.s + e * BRIDGE_END))
   const tint = [0, 1, 2].map((c) => ends.reduce((a, p) => a + groundTint(p.x, p.z, bridge.h)[c], 0) / ends.length)
   const macroUv = vec2(world.x.mul(0.8).add(world.y.mul(0.6)), world.y.mul(0.8).sub(world.x.mul(0.6))).div(61)
@@ -61,17 +61,17 @@ export function bridgeDeckMaterial(src, bridge) {
   const macro = dot(texture(desert, macroUv).rgb, luma).div(0.111)
   const sandColor = mix(sand.color, clean.color, line).mul(vec3(...tint)).mul(mix(float(1), macro, 0.3))
 
-  // Broad lobes from a coarse desert lookup push tongues in and out; the sand's own grain frays the rim.
-  const lobes = dot(texture(desert, world.div(17)).rgb, luma).div(0.111).sub(1)
+  // Broad lobes from a coarse, blurred desert lookup push the sand in and out; its own grain frays the rim a little.
+  const lobes = dot(texture(desert, world.div(17)).level(4).rgb, luma).div(0.111).sub(1)
   const grain = mix(sand.height, clean.height, line)
   // A second, finer set of lobes keeps the rim from reading as a straight line across the road.
-  const fingers = dot(texture(desert, world.div(5.3)).rgb, luma).div(0.111).sub(1)
+  const fingers = dot(texture(desert, world.div(5.3)).level(4).rgb, luma).div(0.111).sub(1)
   const reach = fromEnd.sub(DECK_SAND).add(lobes.mul(-5)).add(fingers.mul(-3.5)).add(grain.mul(0.35))
   // The ground laps over the deck's last meters, so those stay sand whatever the lobes do.
   const lap = float(1).sub(smoothstepNode(LAP_IN + 0.5, LAP_IN + 1.8, fromEnd.add(grain.mul(0.15))))
-  const tongue = max(float(1).sub(smoothstepNode(-1, 4.6, reach)), lap)
-  const dust = float(1).sub(smoothstepNode(1.5, 11, reach)).mul(0.2)
-  const drift = float(1).sub(smoothstepNode(0.1, 1.3, fromWall.add(lobes.mul(-0.9)).add(grain.mul(0.08)))).mul(0.45)
+  const tongue = max(float(1).sub(smoothstepNode(-1, 9, reach)), lap)
+  const dust = float(1).sub(smoothstepNode(4, 17, reach)).mul(0.2)
+  const drift = float(1).sub(smoothstepNode(0, 2, fromWall.add(lobes.mul(-0.9)).add(grain.mul(0.08)))).mul(0.45)
   const cover = clampNode(max(max(tongue, dust), drift), 0, 1)
 
   const deckRough = texture(src.roughnessMap).g.mul(src.roughness)

@@ -1,5 +1,5 @@
 // The shockwave of an exploding truck: how fast it throws each kind of thing. Everything loose asks here
-// (crowd.js, cones.js, looseCacti.js, fences.js, barriers.js, game/truckLife.js).
+// (crowd.js, cones.js, looseCacti.js, fences.js, barriers.js, looseWheels.js, game/truckLife.js).
 // Tested by scripts/blast.test.mjs.
 
 // reach: how far it is felt (m). push and lift: speed right beside the blast, outward and up (m/s).
@@ -10,6 +10,8 @@ export const WAVE = {
   fences: { reach: 12, push: 17, lift: 6 },
   // 240 kg each: they fly less far than the rest.
   gates: { reach: 15, push: 15, lift: 7 },
+  // Those of a truck that blew up before (looseWheels.js).
+  wheels: { reach: 18, push: 15, lift: 11 },
   trucks: { reach: 16, push: 9, lift: 4.2 },
 }
 // What is left of it at the edge of its reach.

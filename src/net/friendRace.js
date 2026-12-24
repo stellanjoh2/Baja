@@ -1,8 +1,8 @@
 // A race with friends: the waiting screen, the shared start, and every truck's news. Opened by CREATE LOBBY
 // or ?online, which make a new race, by JOIN LOBBY, which asks for the invite, or by ?race=CODE, the link a
 // friend gets. The host confirms name and 2–4 slots, then the room opens. A joiner with a saved name lands at once.
-import * as THREE from 'three/webgpu'
-import { BLUE, GREEN, RED, YELLOW } from '../palette.js'
+import { BLUE, css, GREEN, RED, YELLOW } from '../palette.js'
+import { tagSpot, talkSpot } from '../tagSpot.js'
 import { gridPose } from '../track.js'
 import { game } from '../game/state.js'
 import { createRemoteTruck, writeState } from './remoteTruck.js'
@@ -21,10 +21,6 @@ const HOST_KEY = 'bounce-club-host'
 const MAX_NAME = 12
 const MAX_CHAT = 120
 const SLOT_PAINTS = [YELLOW, BLUE, GREEN, RED]
-// The nametag: how high over the truck (m), and the distances (m) where it is full size and smallest.
-const TAG_UP = 3.1
-const TAG_NEAR = 14
-const TAG_FAR = 90
 
 // What a friend sends is shown too, so it goes through the same trim.
 function clean(text, max) {
@@ -149,7 +145,6 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
   if (!paste && !hostingCreate) mySlot = 1
 
   let name = ''
-  const tagAt = new THREE.Vector3()
   let room = null
   let problem = ''
   // 'lobby', 'race', or 'closed': back at the plain menu.
@@ -748,10 +743,10 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       const time = shared(stepTime)
       for (const d of remotes()) {
         d.remote.settle(time, held)
-        // Once per race, and only to someone still driving.
+        // Once per race, and only to someone still driving, or watching.
         if (d.finishSaid || d.remote.finishTime == null) continue
         d.finishSaid = true
-        if (phase === 'racing') game.hud.callout(`${(d.name || 'FRIEND').toUpperCase()} FINISHED`, 2)
+        if (phase === 'racing' || game.watching) game.hud.callout(`${(d.name || 'FRIEND').toUpperCase()} FINISHED`, 2)
       }
       if (race.phase === 'finished' && !race.out) finishTime ??= race.raceTime
       sendKnocks()
@@ -772,7 +767,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         } else if (left < race.countdown) {
           race.countdown = left
         }
-      } else if (race.phase === 'racing' && since > 0) {
+      } else if ((race.phase === 'racing' || race.out) && since > 0) {
         const slip = since - race.raceTime
         race.raceTime += slip
         race.lapTime = Math.max(0, race.lapTime + slip)
@@ -809,18 +804,10 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       for (const d of remotes()) {
         const truck = d.rival?.model.position
         if (!truck) continue
-        const far = camera.position.distanceTo(truck)
-        tagAt.copy(truck)
-        tagAt.y += TAG_UP
-        tagAt.project(camera)
-        if (tagAt.z > 1 || Math.abs(tagAt.x) > 1.1 || Math.abs(tagAt.y) > 1.1) continue
-        const size = 1 - 0.45 * Math.min(1, Math.max(0, (far - TAG_NEAR) / (TAG_FAR - TAG_NEAR)))
-        tags.push({
-          name: d.name || 'FRIEND',
-          x: (tagAt.x + 1) / 2 * innerWidth,
-          y: (1 - tagAt.y) / 2 * innerHeight,
-          size,
-        })
+        const talking = voice.talking(d.id)
+        const spot = talking ? talkSpot(camera, truck) : tagSpot(camera, truck)
+        if (!spot) continue
+        tags.push({ ...spot, name: d.name || 'FRIEND', talking, paint: css(paintOf(d.slot)) })
       }
       if (typeof game.hud.setNametags === 'function') game.hud.setNametags(tags.length ? tags : null)
       else if (!tags.length) game.hud.setNametag(null)

@@ -4,6 +4,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import { NORMAL, OFF } from './aoMarks.js'
 import { createAntenna } from './antenna.js'
 import { createCargo } from './cargo.js'
+import { createTires, rubberShare } from './tireSquash.js'
 import { findLinks, poseLinks } from './truckLinks.js'
 import { SUSPENSION } from './vehicle.js'
 
@@ -106,6 +107,7 @@ export function rigTruck(model) {
     const spec = wheels[corner]
     return { x: spec.rest.x, y: spec.rest.y, z: spec.rest.z, radius: spec.radius, front: spec.front }
   })
+  const tires = createTires(CORNERS.map((corner) => wheels[corner]))
   const steeringWheel = chassis.getObjectByName('SteeringWheel')
   const links = findLinks(chassis)
   const cargo = createCargo(chassis)
@@ -117,6 +119,7 @@ export function rigTruck(model) {
     model,
     chassis,
     wheels,
+    tires,
     corners,
     links,
     cargo,
@@ -183,7 +186,7 @@ function addShadowMeshes(chassis, joints) {
 // Everything that moves on the truck, in the order the skeletons number their bones.
 function movingJoints({ wheels, links, cargo, antenna, gauges, steeringWheel }) {
   const joints = []
-  for (const { hub, wheel } of Object.values(wheels)) joints.push(hub, wheel)
+  for (const { hub, wheel, bone } of Object.values(wheels)) joints.push(hub, wheel, bone)
   joints.push(...links.map((link) => link.object), ...cargo.items.map((item) => item.object), ...antenna.parts, ...gauges.needles, steeringWheel)
   return joints.filter(Boolean)
 }
@@ -246,6 +249,7 @@ function skinnedPart(object, bones, toChassis, shaded = false) {
   let parent = object
   while (!bones.includes(parent)) parent = parent.parent
   const bone = bones.indexOf(parent)
+  const rubber = object.material.name === 'M_Tire' ? bones.findIndex((b) => b.name === 'Tire' && b.userData.wheel === parent.name) : -1
   const { index, attributes } = object.geometry
   const count = attributes.position.count
   const positions = new Float32Array(count * 3)
@@ -257,6 +261,17 @@ function skinnedPart(object, bones, toChassis, shaded = false) {
     v.fromBufferAttribute(attributes.position, i).applyMatrix4(matrix).toArray(positions, i * 3)
     skinIndex[i * 4] = bone
     skinWeight[i * 4] = 1
+  }
+  // The wheel first, which is how wheelPart knows its parts.
+  if (rubber >= 0) {
+    const radii = Float32Array.from({ length: count }, (_, i) => Math.hypot(attributes.position.getY(i), attributes.position.getZ(i)))
+    const outer = radii.reduce((a, b) => Math.max(a, b))
+    radii.forEach((r, i) => {
+      const share = rubberShare(r, outer)
+      skinIndex[i * 4 + 1] = rubber
+      skinWeight[i * 4] = 1 - share
+      skinWeight[i * 4 + 1] = share
+    })
   }
   const triangles = index ? Array.from(index.array) : Array.from({ length: count }, (_, i) => i)
   // Mirrored parts come out inside out once baked: flip their winding back.
@@ -292,6 +307,8 @@ const finishMaterials = new Map()
 // from DUST_FROM to DUST_FULL, as a share of the tire's radius. By vertex and not in the texture: every
 // tread block is its own tiny island there, and the whole sidewall is about 5 texels wide.
 const RUBBER_LIFT = 1.35
+// What is left of the color of a burnt-out lamp.
+const DEAD_GLASS = 0.07
 const TIRE_SAND = new THREE.Color(0xd6c8b0)
 const SAND_COVER = 0.36
 const DUST_FROM = 0.8
@@ -334,11 +351,15 @@ function finishMaterial(key, objects) {
     mat.sheenNode = sheen.xyz
     mat.sheenRoughnessNode = sheen.w
     const glow = attribute('glow', 'vec4')
-    mat.emissiveNode = glow.xyz.max(0)
+    // The trucks share this material, so each mesh says for itself that its truck has no power (createLamps).
+    const power = uniform(1).onObjectUpdate(({ object }) => (object.userData.dead ? 0 : 1))
+    mat.emissiveNode = glow.xyz.max(0).mul(power)
     // Below zero the glow marks rubber (y) and the sand on it (x): the truck has no vertex buffer to spare.
     const rubber = materialColor.rgb.mul(mix(float(1), float(RUBBER_LIFT), glow.y.negate().clamp(0, 1)))
     const sand = vec3(TIRE_SAND.r, TIRE_SAND.g, TIRE_SAND.b).mul(COLOR_GAIN)
-    mat.colorNode = vec4(mix(rubber, sand, glow.x.negate().clamp(0, 1)), 1)
+    // Lamp glass is nearly white, and would look lit without its glow.
+    const dark = power.oneMinus().mul(glow.x.greaterThan(0).select(1 - DEAD_GLASS, 0))
+    mat.colorNode = vec4(mix(rubber, sand, glow.x.negate().clamp(0, 1)).mul(dark.oneMinus()), 1)
     mat.userData.readsColor = true
     mat.outputNode = vec4(output.rgb, glow.w)
     finishMaterials.set(key, mat)
@@ -527,20 +548,29 @@ function createLamps(model) {
   const stop = own(['BrakeLight_L', 'BrakeLight_R'], LAMP_RED)
   const tail = own(['Taillight_L', 'Taillight_R'], LAMP_RED)
   const reverse = own(['ReverseLight_L', 'ReverseLight_R'], 0xfff4e6)
+  let dead = false
   let brakeLevel = 0
   let reverseLevel = 0
   // Lamps come on almost instantly and die off a touch slower, like a filament cooling.
   const approach = (level, on, dt) => level + ((on ? 1 : 0) - level) * (1 - Math.exp(-dt * (on ? 40 : 22)))
   const apply = () => {
     if (stop) stop.emissiveIntensity = STOP_GLOW * brakeLevel
-    if (tail) tail.emissiveIntensity = TAIL_GLOW + (TAIL_STOP - TAIL_GLOW) * brakeLevel
+    if (tail) tail.emissiveIntensity = dead ? 0 : TAIL_GLOW + (TAIL_STOP - TAIL_GLOW) * brakeLevel
     if (reverse) reverse.emissiveIntensity = REVERSE_GLOW * reverseLevel
   }
   apply()
   return {
     // How far the brake lights are up, 0 to 1.
     get brake() { return brakeLevel },
+    // A truck that has blown up: every lamp and dial goes out at once, until this is called again with false.
+    kill(off) {
+      dead = off
+      brakeLevel = reverseLevel = 0
+      model.traverse((o) => { if (o.isMesh) o.userData.dead = off })
+      apply()
+    },
     update(braking, reversing, dt) {
+      if (dead) return
       brakeLevel = approach(brakeLevel, braking, dt)
       reverseLevel = approach(reverseLevel, reversing, dt)
       apply()
@@ -556,7 +586,7 @@ export function poseWheels(rig, vehicle, steer, travels, spins = null) {
     const length = vehicle.wheelSuspensionLength(i) ?? SUSPENSION.restLength
     const delta = clamp(SUSPENSION.restLength - length, -SUSPENSION.maxDroop, SUSPENSION.maxSqueeze)
     spec.hub.position.copy(spec.rest)
-    spec.hub.position.y += delta
+    spec.hub.position.y += delta - rig.tires.drop(i)
     spec.hub.rotation.set(0, spec.front ? steer : 0, 0)
     const spin = spins?.[i] ?? vehicle.wheelRotation(i) ?? 0
     spec.wheel.rotation.set(0, 0, 0)

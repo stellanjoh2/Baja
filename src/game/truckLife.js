@@ -4,10 +4,11 @@
 import * as THREE from 'three/webgpu'
 import { RACE_DISTANCE, slipShare, trackRacer } from '../ai.js'
 import { WAVE, waveAt } from '../blastWave.js'
+import { createLooseWheels } from '../looseWheels.js'
 import { createCrew } from '../pit/crew.js'
 import { addSpareTires } from '../pit/dressing.js'
 import { BAY_FWD, BOX_LAT, ENTRY_S, fromBox, PLAYER_BAY, toFrame, TURN_OFF_S } from '../pit/bays.js'
-import { FUEL, SPRAY } from '../pit/crewMoves.js'
+import { FUEL, FUEL_ONLY, SPRAY } from '../pit/crewMoves.js'
 import { GUNS, hammering, WHEELS } from '../pit/guns.js'
 import { createLaneDriver } from '../pit/laneDriver.js'
 import { createPitMarker } from '../pit/marker.js'
@@ -33,6 +34,8 @@ const AWAY = 70
 const LOST = 16
 // The burnt truck of a rival lies this long before it goes (s).
 const WRECK = 4.5
+// Friction of a wreck on its belly.
+const WRECK_GRIP = 0.9
 // How the blast throws the truck itself. What it does to everything else is in blastWave.js.
 const THROW = 7.4
 // It costs the other trucks health this close (m). They are pushed from farther away.
@@ -50,7 +53,7 @@ const PAINT_BAY = new Map([[BLUE, 0], [GREEN, 1], [RED, 2], [YELLOW, PLAYER_BAY]
 const wrap = (s) => ((s % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH
 
 // onCinema(name, truck): 'pit', 'out' as each starts, for the camera.
-export function createTruckLife({ scene, race, car, rivals, truckBodies, props, juice, fire, chase, sinking, onCinema }) {
+export function createTruckLife({ world, scene, race, car, rivals, truckBodies, props, juice, fire, chase, sinking, onCinema }) {
   const { crowd, cones, looseCacti, fences, startBarriers } = props
   const wheel = wheelPart(rivals.list[0].rig)
   const crew = createCrew(crowd.crew, scene, wheel)
@@ -70,6 +73,8 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
       health: createHealth(),
       debt: {},
       wantsIn: false,
+      // Spectators it has run into this race, for what the rivals say (rivalTalk.js).
+      bumped: 0,
       laneTime: 0,
       wreck: 0,
       gone: false,
@@ -123,12 +128,19 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
         }
       },
       // A rival waits for the truck in the box ahead, or it would drive into its tail. The player steers round it.
+      steady: () => !isPlayer || game.autoRace,
       free: () => (isPlayer && !game.autoRace) || !trucks.some((o) => o !== truck && o.pit.on && o.pit.bay === truck.pit.bay + 1),
     })
     return truck
   }
 
   const player = make(car, true)
+  const looseWheels = createLooseWheels({ world, scene, wheel, seaAt, trucks: 1 + rivals.list.length, onBounce: juice.tireBounce })
+  // The truck's own wheels, on or off. Its hubs and arms stay.
+  function wearWheels(truck, on) {
+    truck.vehicle.shedWheels(!on)
+    for (const { wheel: part } of Object.values(rigOf(truck).wheels)) part.scale.setScalar(on ? wheel.scale : 1e-4)
+  }
   // For the packets of a friend race (net/remoteTruck.js).
   car.health = player.health
   const trucks = [player, ...rivals.list.map((r) => make(r, false))]
@@ -136,12 +148,13 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
   const of = (who) => byBody.get(truckBodies[who]?.handle)
   const bayOf = (truck) => PAINT_BAY.get(truck.source.paint ?? truck.source.spec?.color) ?? PLAYER_BAY
   const sOf = (truck) => (truck.isPlayer ? car.view.s : truck.racer.me.s) ?? 0
+  const rigOf = (truck) => truck.source.rig ?? truck.source.truck
   const nameOf = (truck) => {
     if (!truck.isPlayer) return truck.source.remote?.name || truck.source.spec.name
     try { return localStorage.getItem('bounce-club-name') || 'PLAYER' } catch { return 'PLAYER' }
   }
-  // Damage counts from GO until this truck, or the player, is over the line.
-  const live = (truck) => race.phase === 'racing' && !(truck.racer.finished && !truck.isPlayer)
+  // Damage counts from GO until this truck, or the player, is over the line. With the player out the race goes on.
+  const live = (truck) => (race.phase === 'racing' || race.out) && !(truck.racer.finished && !truck.isPlayer)
   // A friend's health is their own computer's business (net/remoteTruck.js).
   const mine = (truck) => truck && !truck.source.remote && live(truck) && !truck.pit.on && !(truck.isPlayer && car.wet)
   const toPit = (truck) => wrap(ENTRY_S - sOf(truck))
@@ -156,17 +169,22 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
   function reset() {
     fire.clear()
     crew.reset()
+    looseWheels.reset()
     for (const truck of trucks) {
       truck.pit.cancel()
       truck.lane.stop()
       resetHealth(truck.health)
       setSoot(truck.model, 0)
-      if (truck.health.out || truck.wreck > 0) setShellSolid(truck.body, false)
+      if (truck.wreck > 0) {
+        setShellSolid(truck.body, false)
+        wearWheels(truck, true)
+        rigOf(truck).lamps.kill(false)
+      }
       if (truck.gone && (truck.isPlayer || rivals.list.includes(truck.source))) {
         truck.body.setEnabled(true)
         truck.model.visible = true
       }
-      Object.assign(truck, { wantsIn: false, laneTime: 0, wreck: 0, gone: false, steam: 0, debt: {}, fresh: true })
+      Object.assign(truck, { wantsIn: false, bumped: 0, laneTime: 0, wreck: 0, gone: false, steam: 0, debt: {}, fresh: true })
       truck.source.out = truck.source.gone = false
     }
     race.out = false
@@ -206,6 +224,11 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
     looseCacti.blast(at, truck.body)
     fences.blast(at)
     startBarriers.blast(at)
+    // Before its own come off: these are other trucks'.
+    looseWheels.blast(at)
+    wearWheels(truck, false)
+    rigOf(truck).lamps.kill(true)
+    looseWheels.pop(trucks.indexOf(truck), truck.body, rigOf(truck).corners, truck.isPlayer)
     for (const other of trucks) {
       if (other === truck || other.gone || other.source.remote) continue
       const o = other.body.translation()
@@ -222,7 +245,7 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
       if (near > 0 && live(other)) settle(other, hitBlast(other.health, near, toPit(other)))
     }
     if (!truck.source.remote) {
-      setShellSolid(truck.body, true)
+      setShellSolid(truck.body, true, WRECK_GRIP)
       const turn = Math.random() < 0.5 ? -1 : 1
       truck.body.setLinvel({ x: v.x * 0.45, y: THROW, z: v.z * 0.45 }, true)
       truck.body.setAngvel({ x: 2.2 * turn + v.z * 0.08, y: 1.6 * turn, z: -3.4 * turn - v.x * 0.08 }, true)
@@ -231,6 +254,7 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
     if (!truck.isPlayer) return
     race.phase = 'finished'
     race.out = true
+    race.outTime = race.raceTime
     onCinema('out', truck)
   }
 
@@ -285,7 +309,7 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
     }
     // The stop itself moves the truck, in step().
     if (truck.pit.on) {
-      Object.assign(racer.input, STILL)
+      Object.assign(racer.input, truck.pit.pedals)
       return true
     }
     if (phase !== 'racing' || truck.source.remote) return false
@@ -300,8 +324,12 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
   // Rivals only stop to be mended.
   const worthIt = (truck) => truck.health.health < WORN || (truck.isPlayer && !truck.fresh)
 
-  // Before world.step().
-  function step(dt) {
+  // Before world.step(). steer: the player's.
+  const driving = []
+  function step(dt, steer = 0) {
+    driving.length = 0
+    for (const truck of trucks) if (!truck.gone && !truck.health.out && !truck.pit.on) driving.push(truck.body)
+    looseWheels.step(dt, driving)
     for (const truck of trucks) {
       if (truck.gone) continue
       const { health, pit, lane } = truck
@@ -320,7 +348,7 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
         continue
       }
       if (pit.on) {
-        pit.step(dt)
+        pit.step(dt, truck.isPlayer && !game.autoRace ? steer : 0)
         if (pit.stage === 'work') health.health = Math.max(health.health, pit.done)
         if (pit.stage === 'work' && pit.time > SPRAY.until) health.burning = false
         continue
@@ -380,13 +408,15 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
     },
     people(who, n) {
       const truck = of(who)
+      if (truck) truck.bumped += n
       if (mine(truck)) settle(truck, hitPeople(truck.health, n, toPit(truck)))
     },
   }
 
   const zero = { x: 0, y: 0, z: 0 }
-  // Every frame. simDt: world time. dt: real time.
-  function update(dt, simDt) {
+  // Every frame. simDt: world time. dt: real time. alpha: as in stepBlend.js.
+  function update(dt, simDt, alpha = null) {
+    looseWheels.sync(alpha)
     for (const truck of trucks) {
       if (truck.gone) continue
       const { health, model, axes, pit } = truck
@@ -413,10 +443,12 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
     }
     if (simDt > 0) crew.update(simDt)
     fire.update(simDt)
-    const { health } = player
-    game.hud?.setHealth?.(health.health, health.burning, needsPit() ? Math.round((toTent() ?? toPit(player)) / 10) * 10 : null)
+    // The truck on screen: the player's, or the one they watch after their own is gone.
+    const shown = trucks.find((truck) => truck.source === game.watching) ?? player
+    const { health } = shown
+    game.hud?.setHealth?.(health.health, health.burning, shown === player && needsPit() ? Math.round((toTent() ?? toPit(player)) / 10) * 10 : null)
     marker.update(simDt, (needsPit() || turnedIn()) && !player.pit.on, bayOf(player), car.model.position)
-    juice.fire?.(health.burning && race.phase === 'racing' && !game.paused ? 1 : health.out && !game.paused && !underSea(player) ? 0.5 : 0)
+    juice.fire?.(game.paused || shown.gone ? 0 : health.out ? (underSea(shown) ? 0 : 0.5) : health.burning && (race.phase === 'racing' || shown !== player) ? 1 : 0)
   }
 
   // Extinguisher first, and the wheel guns by their list, with sparks while they hammer.
@@ -425,14 +457,15 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
     const { pit, model, axes, debt, isPlayer } = truck
     const jet = crew.jet(pit.bay)
     if (jet) {
-      fire.spray(debt, dt, jet)
+      fire.spray(debt, dt, jet, model.position, axes)
       fire.douse(debt, dt, model.position, axes)
       if (!truck.spraying) juice.pit('spray', model.position.x, model.position.z, isPlayer)
     }
     truck.spraying = jet !== null
-    if (pit.time >= FUEL.from && !truck.pumping) {
+    const fuel = pit.fire ? FUEL : FUEL_ONLY
+    if (pit.time >= fuel.from && !truck.pumping) {
       truck.pumping = true
-      juice.pit('pump', model.position.x, model.position.z, isPlayer)
+      juice.pit('pump', model.position.x, model.position.z, isPlayer, fuel.until - fuel.from)
     }
     const at = ({ x, z }) => [model.position.x + axes.left.x * x + axes.forward.x * z, model.position.z + axes.left.z * x + axes.forward.z * z]
     for (; truck.guns < GUNS.length && GUNS[truck.guns].at <= pit.time; truck.guns++) {
@@ -460,7 +493,8 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
   const needsPit = () => race.phase === 'racing' && player.health.burning && !player.health.out
 
   return {
-    reset, step, drive, update, report, player, trucks, nameOf, blowUp,
+    reset, step, drive, update, report, player, trucks, nameOf, blowUp, looseWheels,
+    nameOfRival: (rival) => nameOf({ isPlayer: false, source: rival }),
     doomed: () => doomed(player),
     hitWater: (racer) => hitWater(racer ? byBody.get(racer.body.handle) : player),
     // The pits or the wreck have the truck: nobody else may move it or put it back on the road.

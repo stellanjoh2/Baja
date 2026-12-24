@@ -4,7 +4,7 @@ import { begin, canSkipIntro, countdownLabel, formatTime, skipIntro, startLights
 import { PLAYER_SLOT } from '../rivals.js'
 import { CENTERLINE, gridPose, nearestOnTrack, START_POINTS } from '../track.js'
 import { settings } from '../settings.js'
-import { actions, cycleCamera, skipKey } from './input.js'
+import { actions, cycleCamera, skipKey, watchKeys } from './input.js'
 import { REWARD, rewardNitro } from './nitroReward.js'
 import { createRaceCallouts } from './raceCallouts.js'
 import { game, replayLabel, setPaused } from './state.js'
@@ -16,7 +16,7 @@ function ordinal(n) {
   return `${n}${tail}`
 }
 
-export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam, victoryCam }) {
+export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam, victoryCam, spectate }) {
   const { model, body, vehicle, nitro, forward } = car
   const playerRacer = car.racer
   const playerView = car.view
@@ -31,6 +31,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   // slot: the player's place on the grid in a race against a friend; left out, the plain race.
   function startRace(asAuto = false, slot = null) {
     endCrash()
+    spectate.stop()
     dramaCam.stop()
     victoryCam.stop()
     life.reset()
@@ -40,6 +41,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     game.hud.setMenuVisible(false)
     game.hud.setFinished(null)
     const online = slot != null
+    if (!online) life.player.health.health = game.hud.startHealth()
     car.slot = slot ?? PLAYER_SLOT
     car.startPoint = online ? null : START_POINTS[game.hud.startIndex()] ?? null
     const grid = gridPose(car.slot, car.startPoint?.s)
@@ -83,10 +85,19 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     game.online.openLobby()
   }
   game.hud.onAgain(() => wipeTo(() => (game.online ? backToLobby() : startRace(game.autoRace))))
+  // After the player's truck blew up: the rest of the race, from behind the others.
+  game.hud.onSpectate(() => {
+    if (!spectate.canStart()) return
+    game.hud.setFinished(null)
+    spectate.start()
+  })
+  game.hud.onWatch(spectate.step)
+  actions.watch = spectate.step
   game.hud.onResume(() => setPaused(false))
   game.hud.onResetCar(() => {
     endCrash()
-    resetCar('Reset')
+    // A wreck stays where it is.
+    if (!life.holds(0)) resetCar('Reset')
     setPaused(false)
   })
   game.hud.onRestart(() => wipeTo(() => {
@@ -98,6 +109,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   }))
   function returnToMenu() {
     endCrash()
+    spectate.stop()
     dramaCam.stop()
     victoryCam.stop()
     life.reset()
@@ -155,22 +167,33 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     updateCallouts({ race, view: playerView, progress: playerProgress.value, rivals: rivals.running(), autoRace: game.autoRace, prompt: life.prompt() })
     // The friend's finish time can arrive after this player's own.
     if (game.online && race.phase === 'finished' && !race.out) car.finishPlace = game.online.place()
+    const { watching } = game
+    const place = watching ? spectate.place(watching) : race.phase === 'finished' && !race.out ? car.finishPlace : rivals.placeOf(playerProgress.value)
+    const field = rivals.running().length + (watching ? 0 : 1)
     game.hud.setRace({
       phase: race.phase,
       countdownLabel: startLabel,
       lights: startLights(race),
-      lap: `LAP ${race.lap} / 3`,
+      lap: `LAP ${watching ? spectate.lap(watching) : race.lap} / 3`,
       raceTime: formatTime(race.raceTime),
       lapTime: formatTime(race.lapTime),
       bestText: formatTime(race.bestLap),
-      camera: game.autoRace ? replayLabel() : '',
+      camera: game.autoRace && !watching ? replayLabel() : '',
       aerial,
-      position: `${ordinal(race.phase === 'finished' && !race.out ? car.finishPlace : rivals.placeOf(playerProgress.value))} / ${rivals.running().length + 1}`,
+      // The truck watched may be a wreck, which has no place.
+      position: watching?.out ? '' : `${ordinal(place)} / ${field}`,
     })
-    game.hud.setMinimap(MAP_LINE, model.position.x, model.position.z, Math.atan2(forward.x, forward.z), rivals.markers(), car.paint)
+    const onMap = watching ?? car
+    const facing = watching?.heading ?? forward
+    const paint = watching ? watching.paint ?? watching.spec.color : car.paint
+    game.hud.setMinimap(MAP_LINE, onMap.model.position.x, onMap.model.position.z, Math.atan2(facing.x, facing.z), rivals.markers(watching), paint)
+    game.hud.setWatching(spectate.live ? { name: life.nameOfRival(watching), paint, keys: watchKeys() } : null)
     if (race.out) {
-      if (dramaCam.cardReady()) {
-        game.hud.setFinished('ELIMINATED', `Lap ${race.lap} / 3 · ${formatTime(race.raceTime)}`, life.nameOf(life.player).toUpperCase(), true)
+      if (spectate.live) game.hud.setFinished(null)
+      else if (dramaCam.cardReady()) {
+        const winner = watching && spectate.winner()
+        const sub = winner ? `${life.nameOfRival(winner)} won` : `Lap ${race.lap} / 3 · ${formatTime(race.outTime)}`
+        game.hud.setFinished('ELIMINATED', sub, life.nameOf(life.player).toUpperCase(), true, !watching && spectate.canStart())
       }
     } else if (race.phase === 'finished' && victoryCam.cardReady()) {
       game.hud.setFinished(

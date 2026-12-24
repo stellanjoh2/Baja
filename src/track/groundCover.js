@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu'
 import { storage, uniformArray } from 'three/tsl'
 import { clamp, lerp, smoothstep } from './math.js'
 import { closest } from './nearest.js'
-import { paveInside } from './paddockGround.js'
+import { paveInside, paveShare } from './paddockGround.js'
 import { heightFrom } from './terrain.js'
 import { turnWear } from './racingLine.js'
 import { groundLayers, groundTint } from './surface.js'
@@ -64,8 +64,8 @@ export const WEAR = {
   roughBias: 0.86,
 }
 export const WEAR_WEIGHT = 0.95
-export const WORLD_GRAVEL_EDGE = [0.35, 0.75]
-export const ROAD_GRAVEL_EDGE = [0.88, 0.97]
+export const WORLD_GRAVEL_EDGE = [0.2, 0.9]
+export const ROAD_GRAVEL_EDGE = [0.82, 1.03]
 export const WORLD_GRAVEL_WEIGHT = 0.62
 export const ROAD_GRAVEL_WEIGHT = 0.7
 // Grass007, warmed so the lawn scan sits in the desert palette and still reads greener than the dirt.
@@ -222,7 +222,7 @@ export function groundColorAt(x, z, out = [0, 0, 0], kind = null) {
     out[c] = sum * tint[c] * variation
   }
   const [end, edge] = paveInside(q)
-  const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
+  const paved = paveShare(end, edge)
   const gravelAmt = worldGravelMask(x, z) * (w[0] + w[1]) * (1 - paved) * 0.28
   const lawn = forestGrassMask(x, z, w[0] + w[1])
   const grassAmt = lawn * (1 - paved) * 0.34
@@ -251,7 +251,7 @@ export function grassCoverAt(x, z) {
   const q = closest(x, z)
   const w = groundLayers(x, z, q, heightFrom(x, z, q, false))
   const [end, edge] = paveInside(q)
-  const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
+  const paved = paveShare(end, edge)
   return forestGrassMask(x, z, w[0] + w[1]) * (1 - paved)
 }
 
@@ -261,6 +261,6 @@ export function grassGroundAt(x, z) {
   const q = closest(x, z)
   const w = groundLayers(x, z, q, heightFrom(x, z, q, false))
   const [end, edge] = paveInside(q)
-  const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
+  const paved = paveShare(end, edge)
   return (w[0] + w[1]) * (1 - paved)
 }

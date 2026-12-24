@@ -1,17 +1,21 @@
 import './hud.css'
 import { assetUrl } from './assetUrl.js'
 import { createCallouts } from './callouts.js'
+import { createDriverCard } from './driverCard.js'
+import { createDevMenu } from './devMenu.js'
 import { BLUE, CREAM, GREEN, RED, YELLOW, css } from './palette.js'
 import { onSettings, resetSettings, SECTIONS, setSetting, settings } from './settings.js'
 import { createTouchControls } from './touchControls.js'
 import { uiSound } from './uiSound.js'
 
-const START_KEY = 'madcup-debug-start'
 const DIFFICULTY_KEY = 'bounce-club-difficulty'
 // The outline colour of the interface (--ink in index.html).
 const INK = '#141210'
+// Phosphor's chat-centered-dots (license.md), with its dots as shapes of their own so that they can move.
+const TALK_SHAPE = 'M216,40H40A16,16,0,0,0,24,56V184a16,16,0,0,0,16,16h60.43l13.68,23.94a16,16,0,0,0,27.78,0L155.57,200H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Z'
+const TALK_ICON = `<svg viewBox="0 0 256 256" aria-hidden="true"><path class="talk-drop" d="${TALK_SHAPE}"/><path class="talk-shape" d="${TALK_SHAPE}"/><circle cx="80" cy="120" r="15"/><circle cx="128" cy="120" r="15"/><circle cx="176" cy="120" r="15"/></svg>`
 
-// startNames: debug start points offered in the menu, after the start line itself.
+// startNames: debug start points for the developer's window beside the menu (devMenu.js).
 export function createHud(startNames = []) {
   const add = (tag, className, parent, text) => {
     const node = document.createElement(tag)
@@ -143,26 +147,8 @@ export function createHud(startNames = []) {
     if (!event.repeat) event.target.click()
   })
 
-  // Index into startNames, or -1 for the start line. Kept through reloads of this tab.
-  // The picker is a developer tool: builds always start at the line.
-  let startIndex = -1
-  if (import.meta.env.DEV) try { startIndex = startNames.indexOf(sessionStorage.getItem(START_KEY)) } catch {}
-  const devStarts = import.meta.env.DEV ? startNames : []
-  if (devStarts.length) add('div', 'starts-label', menu, 'Start from (debug)')
-  const starts = add('div', 'starts', menu)
-  starts.hidden = !devStarts.length
-  const startBtns = ['Start line', ...devStarts].map((name, i) => {
-    const btn = add('button', 'start-opt', starts, name)
-    btn.type = 'button'
-    btn.addEventListener('click', () => pickStart(i - 1))
-    return btn
-  })
-  function pickStart(index) {
-    startIndex = index
-    startBtns.forEach((btn, i) => btn.setAttribute('aria-pressed', String(i - 1 === index)))
-    if (import.meta.env.DEV) try { sessionStorage.setItem(START_KEY, startNames[index] ?? '') } catch {}
-  }
-  pickStart(startIndex)
+  // Start options for testing. Builds never have it, so they always start at the line with full health.
+  const devMenu = import.meta.env.DEV ? createDevMenu(root, startNames) : null
   stagger(menu)
   stagger(mainPage)
   stagger(levelPage)
@@ -206,7 +192,40 @@ export function createHud(startNames = []) {
   const finishSub = add('div', 'finish-sub', finishCard)
   const againBtn = add('button', 'btn btn-go', finishCard, 'DRIVE AGAIN')
   againBtn.type = 'button'
+  // Only when the player is out and others still race.
+  const spectateBtn = add('button', 'btn btn-alt', finishCard, 'SPECTATE')
+  spectateBtn.type = 'button'
+  spectateBtn.hidden = true
+  let spectateFn = null
+  spectateBtn.addEventListener('click', () => {
+    spectateBtn.blur()
+    spectateFn?.()
+  })
   let againOnline = false
+
+  // Spectating: whose truck it is, with a button to each side, and the legend of what the keys do.
+  const watch = add('div', 'watch', root)
+  watch.hidden = true
+  const watchRow = add('div', 'watch-row', watch)
+  let watchFn = null
+  const watchBtn = (text, label, dir) => {
+    const btn = add('button', 'watch-btn', watchRow, text)
+    btn.type = 'button'
+    btn.setAttribute('aria-label', label)
+    btn.addEventListener('click', () => {
+      // Or Space and Enter would press it again.
+      btn.blur()
+      watchFn?.(dir)
+    })
+  }
+  watchBtn('◀', 'Previous truck', -1)
+  const watchWho = add('div', 'watch-who', watchRow)
+  add('span', 'watch-k', watchWho, 'SPECTATING')
+  const watchDot = add('span', 'watch-dot', watchWho)
+  const watchName = add('span', 'watch-name', watchWho)
+  watchBtn('▶', 'Next truck', 1)
+  const watchLegend = add('div', 'watch-legend', watch)
+  let watchKeysShown = null
 
   // Outside the HUD root so it still shows while the HUD is switched off.
   const pause = add('div', 'pause', document.body)
@@ -349,8 +368,10 @@ export function createHud(startNames = []) {
   // Other drivers' names over their trucks. In the HUD, so H hides them with the rest. Own truck has none.
   const tags = Array.from({ length: 3 }, () => {
     const el = add('div', 'nametag', root)
+    const bubble = add('div', 'talk', el)
+    bubble.innerHTML = TALK_ICON
     el.hidden = true
-    return el
+    return { el, bubble, name: add('span', '', el) }
   })
 
   // The screen wipe between menu and race: an ink band with chequered edges sweeps across, the logo
@@ -453,6 +474,7 @@ export function createHud(startNames = []) {
   const upright = matchMedia('(max-width: 600px) and (orientation: portrait)')
   const map = add('canvas', 'minimap', dockLeft)
   const MAP = 168
+  const driverCard = createDriverCard(dockLeft, calm)
   const ctx = map.getContext('2d')
   // Canvas pixels per CSS pixel: the screen's density times the interface scale, so the map stays sharp.
   let mapPx = 1
@@ -855,6 +877,8 @@ export function createHud(startNames = []) {
   // Race readout bumps: the place, lap and best lap pop when they change, the nitro bar when it is full.
   const last = { place: '', lap: '', best: '', camera: '', live: false, full: true }
   let pauseShown = false
+  // Auto-race, as of the last setRace.
+  let watchingReplay = false
 
   root.classList.add('in-menu')
 
@@ -862,8 +886,13 @@ export function createHud(startNames = []) {
     transition,
     // The touch controls' state (read by game/input.js) and their buttons' handlers.
     touch,
+    // Index into startNames, or -1 for the start line.
     startIndex() {
-      return startIndex
+      return devMenu?.startIndex() ?? -1
+    },
+    // The health the player's truck starts with, 0 to 1.
+    startHealth() {
+      return devMenu?.startHealth() ?? 1
     },
     // 'easy' (NOOB) or 'hard' (PRO): the last one picked under RACE.
     difficulty() {
@@ -902,6 +931,13 @@ export function createHud(startNames = []) {
     },
     onAgain(fn) {
       againFn = fn
+    },
+    onSpectate(fn) {
+      spectateFn = fn
+    },
+    // fn(1) for the next truck, fn(-1) for the one before.
+    onWatch(fn) {
+      watchFn = fn
     },
     openSettings,
     closeSettings: escSettings,
@@ -994,21 +1030,31 @@ export function createHud(startNames = []) {
     setNametag(name, x = 0, y = 0, size = 1) {
       this.setNametags(name == null ? null : [{ name, x, y, size }])
     },
-    // list: [{ name, x, y, size }, ...] in window pixels. Empty or null hides every tag.
+    // Who is talking, over the minimap (driverCard.js): { name, paint }, or null when nobody does.
+    loadDrivers: driverCard.load,
+    setTalker: driverCard.show,
+    // list: [{ name, x, y, size, talking, paint }, ...] in window pixels. Empty or null hides every tag.
+    // talking shows the speech bubble over the name, in the truck's paint (a CSS colour). An empty name is a bubble alone.
     setNametags(list) {
       const items = Array.isArray(list) ? list : []
       const ui = Number(document.documentElement.style.getPropertyValue('--ui')) || 1
       tags.forEach((tag, i) => {
         const item = items[i]
         const hide = !item || item.name == null
-        if (tag.hidden !== hide) tag.hidden = hide
+        if (tag.el.hidden !== hide) tag.el.hidden = hide
+        const talking = !hide && !!item.talking
+        if (tag.talking !== talking) {
+          tag.talking = talking
+          tag.el.classList.toggle('is-talking', talking)
+        }
         if (hide) return
-        setText(tag, item.name)
+        setText(tag.name, item.name)
+        if (item.paint) setStyle(tag.bubble, 'color', item.paint)
         const x = item.x ?? 0
         const y = item.y ?? 0
         const size = item.size ?? 1
         // The HUD is zoomed as a whole, so window pixels are divided by it.
-        setStyle(tag, 'transform', `translate(${(x / ui).toFixed(1)}px, ${(y / ui).toFixed(1)}px) translate(-50%, -100%) scale(${size.toFixed(2)})`)
+        setStyle(tag.el, 'transform', `translate(${(x / ui).toFixed(1)}px, ${(y / ui).toFixed(1)}px) translate(-50%, -100%) scale(${size.toFixed(2)})`)
       })
     },
     // First screen: { asking, pasting, pasteError, name, host, pickingSlots, slots }.
@@ -1146,7 +1192,8 @@ export function createHud(startNames = []) {
     // Called every frame while the race is finished; only the first call plays the results in.
     // headline: how the player did, on the chip.
     // out: the truck blew up. No confetti, and the button says RESTART.
-    setFinished(title, sub, headline = 'FINISH', out = false) {
+    // spectate: offers SPECTATE under it.
+    setFinished(title, sub, headline = 'FINISH', out = false, spectate = false) {
       const show = title != null
       const was = root.classList.contains('is-finished')
       root.classList.toggle('is-finished', show)
@@ -1157,6 +1204,7 @@ export function createHud(startNames = []) {
         layer(finish, false, 260)
         return
       }
+      if (spectateBtn.hidden === spectate) spectateBtn.hidden = !spectate
       finishSub.textContent = sub ?? ''
       setText(finishKicker, headline)
       finish.classList.toggle('is-out', out)
@@ -1232,7 +1280,8 @@ export function createHud(startNames = []) {
     },
     setRace({ phase, lights, lap, raceTime, lapTime, bestText, position, camera = '', aerial = false }) {
       root.classList.toggle('is-aerial', aerial)
-      root.classList.toggle('is-watching', !!camera)
+      watchingReplay = !!camera
+      root.classList.toggle('is-watching', watchingReplay || !watch.hidden)
       // "2nd / 4": the place large, the field small.
       const [place = '', field = ''] = (position ?? '').split(' / ')
       setText(posN, place)
@@ -1287,6 +1336,25 @@ export function createHud(startNames = []) {
       setStyle(pane, 'transform', `perspective(1600px) translate(${(x * slide).toFixed(2)}px, ${(y * slide).toFixed(2)}px) `
         + `rotateX(${(pitch * tilt).toFixed(3)}deg) rotateY(${(yaw * tilt * tiltReach).toFixed(3)}deg) rotate(${(roll * tilt).toFixed(3)}deg) scale(${zoom.toFixed(4)})`)
     },
+    // Spectating after the player's truck blew up: { name, paint, keys: [[['←', '→'], 'SWITCH TRUCK'], ...] }, or null.
+    setWatching(state) {
+      if (watch.hidden === !!state) {
+        watch.hidden = !state
+        root.classList.toggle('is-spectating', !!state)
+        root.classList.toggle('is-watching', watchingReplay || !!state)
+      }
+      if (!state) return
+      setText(watchName, state.name.toUpperCase())
+      setStyle(watchDot, 'background', css(state.paint))
+      if (state.keys === watchKeysShown) return
+      watchKeysShown = state.keys
+      watchLegend.replaceChildren()
+      for (const [caps, does] of state.keys) {
+        const item = add('span', 'watch-item', watchLegend)
+        for (const cap of caps) add('kbd', 'watch-key', item, cap)
+        add('span', null, item, does)
+      }
+    },
     showCamera(name) {
       setText(camNote, name)
       camNote.classList.add('on')
@@ -1297,13 +1365,16 @@ export function createHud(startNames = []) {
     setSkip(text) {
       if (text === last.skip) return
       last.skip = text
-      if (text) setText(skipNote, text)
+      if (text) {
+        setText(skipNote, text)
+        skipNote.dataset.text = text // for the glint (hud.css)
+      }
       skipNote.classList.toggle('on', !!text)
     },
     setStatus(text) {
       setText(status, text)
     },
-    // Big messages in the upper middle (callouts.js): callout(text, priority, reward, bad), setWarning(text or null).
+    // Big messages above the speed (callouts.js): callout(text, priority, reward, bad), setWarning(text or null).
     callout: callouts.say,
     setWarning: callouts.setWarning,
     clearCallouts: callouts.clear,

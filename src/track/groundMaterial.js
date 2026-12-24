@@ -157,9 +157,16 @@ function samplePacked(world, spec, luma, slope = null) {
   return sample
 }
 
+// Where asphalt gives way to sand, meters: from all sand to all asphalt. At the ends of a paved stretch, measured
+// from its end, and along its sides, from its edge line. Long on purpose, so no border shows.
+const ASPHALT_END = [-7, 15]
+const ASPHALT_SIDE = [-1, 5]
+// Mip of the lookup that bends the rims: broad lobes only. Its fine detail would cut hard notches into a soft blend.
+const LOBE_MIP = 4
+
 // Same deep height cutoff as the layer blend. The patch opens a region; the grain
 // frays the mix so stones and the ground underneath trade off instead of a hard edge.
-function fray(patch, over, under, soften = 0.35) {
+function fray(patch, over, under, soften = 0.6) {
   const a = patch.add(over)
   const b = float(1).sub(patch).add(under)
   const cut = max(a, b).sub(soften)
@@ -294,35 +301,36 @@ function groundMaterial(rocky = false) {
     height: dot(asphaltColor, luma).sub(0.0625).div(0.0165).mul(0.02),
   }
   const lobes = dot(texture(desert, world.div(17)).rgb, luma).div(0.111).sub(1)
+  const broad = dot(texture(desert, world.div(17)).level(LOBE_MIP).rgb, luma).div(0.111).sub(1)
   const grain = blend('height').div(0.02)
-  const endReach = road.z.add(lobes.mul(-5.5)).add(grain.mul(0.35))
-  const sideReach = road.w.add(lobes.mul(-2.8)).add(grain.mul(0.2))
-  const tongue = float(1).sub(smoothstepNode(0, 8, endReach))
-  const drift = float(1).sub(smoothstepNode(0.3, 4.2, sideReach))
+  const endReach = road.z.add(broad.mul(-5.5)).add(grain.mul(0.35))
+  const sideReach = road.w.add(broad.mul(-2.8)).add(grain.mul(0.1))
+  const tongue = float(1).sub(smoothstepNode(ASPHALT_END[0], ASPHALT_END[1], endReach))
+  const drift = float(1).sub(smoothstepNode(ASPHALT_SIDE[0], ASPHALT_SIDE[1], sideReach))
   const dust = float(1).sub(smoothstepNode(3, 16, min(endReach, sideReach))).mul(0.22)
-  const cover = clampNode(max(max(tongue, drift), dust), 0, 1)
-  // Soft fade at the rim so asphalt does not hard-cut into sand; past the edge line sand wins.
-  const paved = rocky ? float(0) : float(1).sub(cover).mul(smoothstepNode(0, 1.4, road.w)).mul(smoothstepNode(0, 1.4, road.z))
+  const cover = max(float(1).sub(float(1).sub(tongue).mul(float(1).sub(drift))), dust)
+  // Both fades meet by multiplying, so the corners are soft too. Well past the edge line sand always wins.
+  const paved = rocky ? float(0) : float(1).sub(cover).mul(smoothstepNode(-1.2, 1.2, road.w)).mul(smoothstepNode(-12, -5, road.z))
 
   const soil = w[0].add(w[1])
   const gravel = samplePacked(world, GRAVEL, luma, soil)
   const worn = samplePacked(world, WEAR, luma)
   const grass = samplePacked(world, GRASS, luma, soil)
   const roadRocks = samplePacked(world, ROAD_GRAVEL, luma)
-  // Re-sharpen the soft vertex ramp around half weight; broad lobes and the stripe's own
+  // Sharpen the soft vertex ramp a little around half weight; broad lobes and the stripe's own
   // grain push the rim in and out so it does not trace the ground grid.
   const wearRamp = attribute('wear', 'vec3').x
-  const wearEdge = smoothstepNode(0.3, 0.7, wearRamp.add(lobes.mul(0.3)).add(worn.height.mul(6)))
+  const wearEdge = smoothstepNode(0.15, 0.85, wearRamp.add(broad.mul(0.3)).add(worn.height.mul(3)))
     .mul(smoothstepNode(0, 0.2, wearRamp))
   const wearAmt = fray(
     wearEdge.mul(float(1).sub(paved)).mul(WEAR_WEIGHT),
     worn.height,
     blend('height'),
-    0.45,
+    0.7,
   )
   const gravelAmt = fray(
     // None on the deep sea floor: a patch would end in a straight line where the mesh does.
-    worldGravelPatch(world, lobes).mul(soil).mul(float(1).sub(paved)).mul(smoothstepNode(-12, -4, positionWorld.y)).mul(WORLD_GRAVEL_WEIGHT),
+    worldGravelPatch(world, broad).mul(soil).mul(float(1).sub(paved)).mul(smoothstepNode(-12, -4, positionWorld.y)).mul(WORLD_GRAVEL_WEIGHT),
     gravel.height,
     blend('height'),
   )
@@ -333,7 +341,7 @@ function groundMaterial(rocky = false) {
     0.525,
   )
   const roadAmt = fray(
-    roadGravelPatch(world, lobes).mul(paved).mul(ROAD_GRAVEL_WEIGHT),
+    roadGravelPatch(world, broad).mul(paved).mul(ROAD_GRAVEL_WEIGHT),
     roadRocks.height,
     asphalt.height,
   )

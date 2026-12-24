@@ -10,6 +10,8 @@ export const game = {
   replayCamT: 0,
   // False is Broadcast: auto-race cuts between all its cameras. True holds the one the player chose with C.
   replayPicked: false,
+  // The rival whose truck the player follows after their own blew up (game/spectate.js), or null.
+  watching: null,
   // The chase camera jumps to its place on the next frame instead of easing there.
   cameraSnap: true,
   cameraHigh: true,

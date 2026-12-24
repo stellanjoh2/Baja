@@ -11,8 +11,9 @@ import { BRIDGE_INNER } from './bridges.js'
 const PAVE_BEFORE = LENGTH - lerp(bayStart.s, bayEnd.s, 0.5)
 const PAVE_AFTER = 110
 export const PAVE_HALF = BRIDGE_INNER
-// The waterfront of the ocean drive, from the foot of the hill to the turn up the bluff.
-const coastPave = [0.27, 0.62].map((u) => lerp(coastStart.s, coastEnd.s, u))
+// The waterfront of the ocean drive, with a dry lead-in from halfway down the hill and a way out through the
+// hairpin to the straight above it. The puddles are placed by hand on the level part (puddles.js).
+const coastPave = [0.14, 0.79].map((u) => lerp(coastStart.s, coastEnd.s, u))
 
 // Signed meters from the finish line, continuous across it.
 export function fromFinish(q) {
@@ -135,6 +136,12 @@ export function paddockGrade(x, z, h, q) {
   const rise = Math.max(0, h - START_H)
   const target = START_H + rise * mouth * (0.9 + 0.08 * nearLane)
   return lerp(h, target, flat)
+}
+
+// How much of the ground is asphalt, 0 to 1, from paveInside's two distances. The ends ease over the same long
+// stretch as the drawn blend (ASPHALT_END in groundMaterial.js).
+export function paveShare(end, edge) {
+  return smoothstep((end + 6) / 21) * smoothstep((edge - 0.4) / 3)
 }
 
 // Meters inside the paved stretch from its nearer end, and from its edge line.

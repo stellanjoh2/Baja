@@ -57,12 +57,15 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
   function update(dt, simDt, ambientDt, alpha) {
     truck.cargo.update(game.paused ? 0 : simDt, body)
     truck.antenna.update(game.paused ? 0 : simDt, body)
+    truck.tires.update(game.paused ? 0 : simDt, vehicle)
     syncVisuals(car.sunkSteer ?? car.steerAngle, alpha)
     rivals.sync(alpha, simDt, juice)
     driverHeads.forEach((head, i) => {
       if (racers[i]) head.update(simDt, racers[i], racers)
     })
-    crowd.update(ambientDt, model.position.x, model.position.z, game.paused || !settings.sound)
+    const watched = game.watching
+    const seen = (watched ?? car).model.position
+    crowd.update(ambientDt, seen.x, seen.z, game.paused || !settings.sound)
     props.updateShore(ambientDt)
     forward.set(0, 0, 1).applyQuaternion(model.quaternion)
     car.nitroVisual = truck.flame.update(!game.paused && nitro.active, game.paused ? dt : simDt, game.paused ? null : {
@@ -85,7 +88,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       const contact = tireContacts[i]
       spec.wheel.getWorldPosition(tmpA)
       contact.x = tmpA.x
-      contact.y = tmpA.y - spec.radius
+      contact.y = tmpA.y - spec.radius + truck.tires.drop(i)
       contact.z = tmpA.z
       // No dust or tire noise off the seabed.
       contact.grounded = !car.wet && vehicle.wheelIsInContact(i)
@@ -104,7 +107,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     puddleSplash.update(simDt)
     juice.rotorWash(simDt, heli)
     camera.getWorldDirection(hearDir)
-    const replayHear = game.autoRace && !game.placeMode && !document.body.classList.contains('hud-free')
+    const replayHear = (game.autoRace || watched) && !game.placeMode && !document.body.classList.contains('hud-free')
       && (race.phase === 'racing' || race.phase === 'finished')
     const sample = {
       paused: game.paused,
@@ -122,14 +125,21 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       nitro: game.paused ? 0 : car.nitroVisual,
       rivals: rivals.running(),
       dead: !!race.out,
+      ear: watched?.model.position,
+      earHeading: watched?.heading,
       spatial: replayHear,
       listen: { x: camera.position.x, z: camera.position.z, fx: hearDir.x, fz: hearDir.z },
     }
     juice.update(game.paused ? dt : simDt, sample)
     updateRumble(dt, padInUse(), !game.paused && !game.autoRace && race.phase === 'racing', sample)
     car.landingImpact = 0
-    game.hud.setNitro(nitro.amount, nitro.active, car.slideCharge)
-    game.hud.setSpeed(car.kmh)
+    if (watched) {
+      game.hud.setNitro(watched.racer.tank.amount, watched.racer.input.nitro > 0)
+      game.hud.setSpeed(watched.gone ? 0 : Math.abs(watched.heading.dot(watched.velocity)) * 3.6)
+    } else {
+      game.hud.setNitro(nitro.amount, nitro.active, car.slideCharge)
+      game.hud.setSpeed(car.kmh)
+    }
   }
 
   return { rememberStep, update }

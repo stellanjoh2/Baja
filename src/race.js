@@ -90,6 +90,8 @@ export function createRace() {
     shortLap: false,
     // The player's truck blew up: the phase is 'finished', without a finish.
     out: false,
+    // When it did. The clock runs on for the others.
+    outTime: 0,
   }
 }
 
@@ -148,7 +150,7 @@ export function tick(state, dt) {
     }
     return
   }
-  if (state.phase !== 'racing') return
+  if (state.phase !== 'racing' && !state.out) return
   state.raceTime += dt
   state.lapTime += dt
   if (state.gateLock > 0) state.gateLock -= dt

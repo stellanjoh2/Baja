@@ -67,6 +67,14 @@ const yawNow = () => {
   return Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
 }
 
+const noseUp = () => {
+  const q = body.rotation()
+  return Math.asin(2 * (q.y * q.z - q.w * q.x))
+}
+
+let launch = 0
+// Times a standing wheel turned back and forth (rad), however little: any of it shows as shaking.
+let shakes = 0
 let tightest = Infinity
 let highest = 0
 let slowest = 0
@@ -87,6 +95,8 @@ for (let bay = 0; bay < 4; bay++) {
       stop.start(bay, fire)
       let time = 0
       let standing = 0
+      let turned = [0, 0, 0, 0]
+      let spun = null
       while (!done && time < WORK + 3) {
         stop.step(DT)
         world.step()
@@ -97,6 +107,13 @@ for (let bay = 0; bay < 4; bay++) {
         standing += DT
         if (standing < 0.4) continue
         // On its own wheels, no higher than a parked truck, in its box and facing the way the race goes.
+        const angles = [0, 1, 2, 3].map((i) => vehicle.wheelRotation(i))
+        if (spun) {
+          const now = angles.map((angle, i) => angle - spun[i])
+          now.forEach((d, i) => { if (d * turned[i] < 0 && Math.min(Math.abs(d), Math.abs(turned[i])) > 5e-4) shakes++ })
+          turned = now
+        }
+        spun = angles
         const p = body.translation()
         highest = Math.max(highest, Math.abs(p.y - parked[bay]))
         assert.equal(vehicle.grounded, 4, 'all four wheels on the ground')
@@ -109,10 +126,27 @@ for (let bay = 0; bay < 4; bay++) {
       assert.ok(Math.abs(standing - work) < 0.1, `worked ${standing.toFixed(2)} s`)
       assert.ok(body.isDynamic())
       // Let go: it rolls on along the lot by itself, upright and in bounds.
-      for (let t = 0; t < 0.9; t += DT) {
+      // It gathers speed on its own engine, with no jolt, and squats.
+      let last = Math.hypot(body.linvel().x, body.linvel().z)
+      const level = noseUp()
+      let squat = 0
+      let going = 0
+      while (stop.on) {
+        stop.step(DT)
+        world.step()
+        going += DT
+        const now = Math.hypot(body.linvel().x, body.linvel().z)
+        assert.ok(now - last < 0.35, `jolt of ${(now - last).toFixed(2)} m/s`)
+        last = now
+        squat = Math.max(squat, noseUp() - level)
+        tightest = Math.min(tightest, poleRoom())
+      }
+      launch = Math.max(launch, going)
+      assert.ok(last > 7 && going < 1.8, `launched to ${last.toFixed(1)} m/s in ${going.toFixed(2)} s`)
+      assert.ok(squat > 0.05, 'the nose comes up')
+      for (let t = 0; t < 0.5; t += DT) {
         vehicle.step(DT, { steer: 0, throttle: 0.6, brake: 0, pitch: 0, handbrake: false, nitro: 0 })
         world.step()
-        if (t < 0.7) tightest = Math.min(tightest, poleRoom())
       }
       const p = body.translation()
       const at = toFrame(p.x, p.z)
@@ -124,8 +158,9 @@ for (let bay = 0; bay < 4; bay++) {
   }
 }
 assert.ok(tightest > 0.1, `poles ${tightest.toFixed(2)} m away`)
+assert.ok(shakes < 10, `standing wheels shook ${shakes} times`)
 assert.ok(highest < 0.05, `stands ${highest.toFixed(3)} m off a parked truck's height`)
-console.log(`stops ok, nearest pole ${tightest.toFixed(2)} m, height within ${(highest * 100).toFixed(1)} cm of parked, box reached in ${slowest.toFixed(1)} s at most`)
+console.log(`stops ok, nearest pole ${tightest.toFixed(2)} m, height within ${(highest * 100).toFixed(1)} cm of parked, box reached in ${slowest.toFixed(1)} s at most, launched in ${launch.toFixed(2)} s`)
 
 // The guns finish before the truck goes, and their takes are clean sound.
 assert.equal(GUNS.filter((gun) => gun.kind === 'on').length, 4)

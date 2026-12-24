@@ -67,6 +67,7 @@ dependency order: each may import only from files above it.
 | `game/damage.js` | the damage rules: what hits cost, smoke, fire, out. No physics or drawing | 110 |
 | `game/truckLife.js` | health, fire, pit stops and elimination for every truck: the one place that joins the rules, the pits, the crew, the fire and the camera | 401 |
 | `game/raceFlow.js` | start, restart, menu, HUD buttons, race readout | 149 |
+| `game/spectate.js` | watching the others after the player's truck blew up: which truck, places, when it is over | 125 |
 | `cameras/spring.js` | `damp`, `dampFollow`, `smooth01` | 22 |
 | `cameras/intro.js` | grid overview, countdown shots, hands the flight to `introFlight.js` | 212 |
 | `cameras/introFlight.js` | the opening flight: the helicopter's line over the grid, and the camera that follows and lets him go | 113 |
@@ -75,7 +76,7 @@ dependency order: each may import only from files above it.
 | `cameras/chase.js` | high and close cameras, landing thump, mouse look | 290 |
 | `cameras/crash.js` | slow-motion crash shot and what sets it off | 266 |
 | `cameras/sink.js` | the sinking scene: slow motion, the lens going under, splash, water on the glass | 270 |
-| `cameras/drama.js` | the pit stop shots, and the slow orbit round the exploded truck | 173 |
+| `cameras/drama.js` | the pit stop shots, and the gimbal swing round the exploded truck | 173 |
 | `cameras/victory.js` | after the finish: slow-motion photo finish, then cuts between the truck, the helicopter and the island (`SHOTS`) | 291 |
 | `skidmarks.js` | the marks tires leave while braking or drifting, black on asphalt and brown on dirt: one draw, faded by the shader. `scripts/skidmarks.test.mjs` checks they stay on the ground | 333 |
 | `curiousFish.js` | the fish that gather round the truck in the sinking scene; models from `scripts/fish_blender.py` | 311 |
@@ -96,6 +97,7 @@ who holds a truck. Nothing else decides about health. Tests: `scripts/damage.tes
 | `pit/crew.js` | the four mechanics of a bay: out with the new wheels, one wheel change each, and home. Hides the truck's own wheel while it is off | 319 |
 | `pit/crewMoves.js` | how they move: the poses and times of the wheel change, waiting and cheering | 166 |
 | `pit/kit.js` | draws the wheel guns and loose wheels | 57 |
+| `pit/nitro.js` | the nitro: the glowing liquid in the pumps' glass, and the clear hose with pulses running through it | 201 |
 | `pit/dressing.js` | workbenches, tire stacks (the truck's own wheel, instanced) and tools around the tents, and the boxes trucks bump into | 244 |
 | `bodyPose.js` | poses a crowd character by hands, feet and hips; `crowd.js` bakes the result as clips | 101 |
 | `pit/guns.js` | when each wheel gun runs, for the sound, sparks and crew | 22 |
@@ -107,9 +109,12 @@ who holds a truck. Nothing else decides about health. Tests: `scripts/damage.tes
 | `fire/index.js` | what the game asks for: engine smoke and fire, extinguisher, wheel guns, explosion | 168 |
 | `fire/flight.js` | particles the graphics card flies by itself | 95 |
 | `fire/blobs.js` | the cartoon flames and fireball | 73 |
+| `fire/foam.js` | the extinguisher's foam: lumps on the hood and flecks | 41 |
 | `fire/puffs.js` | smoke, glow and sparks | 105 |
 | `fire/groundBurst.js` | the burning star, the shock wave, the swirl ring and the light on the ground | 157 |
 | `blastWave.js` | the shockwave: how far and how hard an explosion throws people, cones, cacti, fences, start barriers and trucks (`WAVE`). `scripts/blast.test.mjs` | 50 |
+| `looseWheels.js` | the four wheels of a truck that blew up: they pop off, bounce, squash, roll and fall over. `scripts/wheels.test.mjs` | 285 |
+| `tireSquash.js` | the drawn rubber of a driving truck's tires: flat on landings, leaning under braking. `scripts/tire-squash.test.mjs` | 102 |
 | `blastLight.js` | the light an explosion throws on everything lit, carried by the sky light in `seaLight.js` | 60 |
 | `skyMap.js` | the sky picture in a lighter format, and a half-size copy for the light | 77 |
 

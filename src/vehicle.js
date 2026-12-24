@@ -28,6 +28,7 @@ const AIR_RETURN = 12
 // How fast (m/s) a front tire gets its full reach back once it lands from a boost lift.
 const DROOP_RETURN = 0.4
 const STATIC = (MASS * GRAVITY) / 4
+const SLACK = { load: 0, along: 0, across: 0, sunk: 0 }
 const SPRING = 32000
 // Extra spring on the average of all four wheels, so the nose can still pitch
 // while the body stays at ride height.
@@ -372,6 +373,7 @@ const SHELL = [
   { half: [0.86, 0.4, 1.4], at: [0, 2.25, -0.7] }, // cage and roof
 ]
 const SHELL_ROUND = 0.08
+const SHELL_GRIP = 0.3
 // How much of the closing speed two trucks bump apart with.
 const SHELL_BOUNCE = 0.25
 
@@ -394,7 +396,7 @@ export function createTruckBody(world) {
       RAPIER.ColliderDesc.roundCuboid(half[0] - SHELL_ROUND, half[1] - SHELL_ROUND, half[2] - SHELL_ROUND, SHELL_ROUND)
         .setTranslation(at[0], at[1], at[2])
         .setDensity(0)
-        .setFriction(0.3)
+        .setFriction(SHELL_GRIP)
         .setRestitution(SHELL_BOUNCE)
         .setCollisionGroups(SHELL_GROUPS),
       body,
@@ -405,8 +407,12 @@ export function createTruckBody(world) {
 }
 
 // on: the visible truck lands on the ground, not only the small hull. Never while it drives.
-export function setShellSolid(body, on) {
-  for (let k = 1; k <= SHELL.length; k++) body.collider(k).setCollisionGroups(on ? SUNK_GROUPS : SHELL_GROUPS)
+// grip: its friction, more for a wreck that has to lie still on its belly.
+export function setShellSolid(body, on, grip = SHELL_GRIP) {
+  for (let k = 1; k <= SHELL.length; k++) {
+    body.collider(k).setCollisionGroups(on ? SUNK_GROUPS : SHELL_GROUPS)
+    body.collider(k).setFriction(grip)
+  }
 }
 
 // Calls touching(i, j, manifold) for each pair of bodies (i < j) whose shells are in contact after the last step.
@@ -485,6 +491,7 @@ export function createVehicle(world, body, corners, paveAt = null) {
     grounded: false,
     susp: 0,
     slip: 0,
+    sunk: 0,
     nx: 0,
     ny: 1,
     nz: 0,
@@ -522,6 +529,10 @@ export function createVehicle(world, body, corners, paveAt = null) {
   let frontSlam = 0
   let caught = 0
   let pedalGive = 0
+  // Standing still or moved by the pit stop, so the ground's push on the tires is not a real one.
+  let still = false
+  // The wheels have been blown off: nothing holds the truck up or drives it.
+  let bare = false
 
   function setMassScale(scale) {
     if (scale === massScale) return
@@ -565,6 +576,15 @@ export function createVehicle(world, body, corners, paveAt = null) {
       wheel.susp = 0
       wheel.slip = 0
     }
+  }
+
+  // off: the truck has lost its wheels, until this is called again with false.
+  function shedWheels(off) {
+    if (bare === off) return
+    bare = off
+    reset()
+    // The bare hubs are pushed up by the ground the truck lies on.
+    if (off) for (const wheel of wheels) wheel.length = REST - SQUEEZE * 0.6
   }
 
   // A crash stops the drivetrain and ends any drift, so neither fights the way the truck is thrown.
@@ -619,6 +639,7 @@ export function createVehicle(world, body, corners, paveAt = null) {
     // addForceAtPoint. Both have to be cleared or the pitch moment stacks up.
     body.resetForces(true)
     body.resetTorques(true)
+    if (bare) return
     const throttleIn = input.throttle ?? 0
     const steerIn = input.steer ?? 0
     pull = input.handbrake ? Math.min(1, pull + dt * PULL_RISE) : Math.max(0, pull - dt * PULL_FALL)
@@ -728,6 +749,7 @@ export function createVehicle(world, body, corners, paveAt = null) {
       // lags the spring and pumps energy into pitch.
       const rate = clamp(closing, -DAMPER_RATE, DAMPER_RATE)
       wheel.length = clamp(raw, REST - limit, REST + droop)
+      wheel.sunk = Math.max(0, REST - limit - raw)
       const compression = REST - Math.min(raw, REST + droop)
       let susp = PRELOAD + SPRING * compression
       susp += damperForce(rate)
@@ -859,6 +881,8 @@ export function createVehicle(world, body, corners, paveAt = null) {
       !reverseGear &&
       !crawlBrake
 
+    still = parked || !!input.held
+
     const lockTorque = input.steady ? 0 : BRAKE_LOCK * clamp((brakeIn - LOCK_PEDAL) / (1 - LOCK_PEDAL), 0, 1)
     let push = up
     if (!input.steady && heaveN === 4) {
@@ -937,7 +961,9 @@ export function createVehicle(world, body, corners, paveAt = null) {
       if (parked) {
         // Static friction: cancel patch velocity up to the friction circle so an
         // idle truck does not creep from suspension settle or a mild slope.
-        const share = MASS / 4
+        // In the pits the truck is already held (input.held). A second hold here fought that one, and the wheels and
+        // springs shook back and forth on every step.
+        const share = input.held ? 0 : MASS / 4
         const invDt = 1 / Math.max(dt, 1 / 120)
         targetLong = clamp(-vLong * share * invDt, -peakLong, peakLong)
         targetLat = clamp(-vLat * share * invDt, -peakLat, peakLat)
@@ -1135,10 +1161,18 @@ export function createVehicle(world, body, corners, paveAt = null) {
     step,
     reset,
     knock,
+    shedWheels,
     wheelSuspensionLength: (i) => wheels[i].length,
     wheelRotation: (i) => wheels[i].rotation,
     wheelIsInContact: (i) => wheels[i].grounded,
     wheelSlip: (i) => wheels[i].slip,
+    // What squeezes the tire (tireSquash.js): its load and the ground's push along and across it, as shares of the
+    // resting load, and how deep (m) a hard hit has pressed it into the ground. The force that holds a standing truck
+    // flips from step to step, above all in the pits, so it is left out or the rubber would tremble.
+    wheelStrain(i) {
+      const { grounded: down, susp, fx, fy, sunk } = wheels[i]
+      return down ? { load: susp / STATIC, along: still ? 0 : fx / STATIC, across: still ? 0 : fy / STATIC, sunk } : SLACK
+    },
     get grounded() {
       return grounded
     },

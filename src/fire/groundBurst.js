@@ -2,7 +2,7 @@
 // running out over the sand, a ring of fire swirling round the ball, and the light it throws on the ground.
 import * as THREE from 'three/webgpu'
 import { atan, float, floor, fract, hash, mix, mx_noise_float, positionGeometry, sin, smoothstep, userData, uv, vec2, vec3 } from 'three/tsl'
-import { aoVeil } from '../aoMarks.js'
+import { aoGlow, aoVeil } from '../aoMarks.js'
 import { terrainHeight } from '../track.js'
 
 // At once: more than two trucks going up in the same few seconds reuse the oldest.
@@ -54,7 +54,7 @@ function starMaterial() {
 }
 
 function shockMaterial() {
-  const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 })
+  const material = aoGlow(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }))
   const share = userData('age', 'float').div(RING_LIFE).clamp(0, 1)
   const r = uv().sub(0.5).length().mul(2)
   const front = share.oneMinus().pow(2.6).oneMinus()
@@ -66,7 +66,7 @@ function shockMaterial() {
 
 // A band standing round the ball. uv.x runs round it.
 function swirlMaterial() {
-  const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, blending: THREE.AdditiveBlending })
+  const material = aoGlow(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false }))
   const share = userData('age', 'float').div(RING_LIFE * 1.25).clamp(0, 1)
   const seed = userData('seed', 'float')
   const size = mix(float(1.4), float(7.6), share.oneMinus().pow(3).oneMinus())

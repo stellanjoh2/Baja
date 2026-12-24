@@ -1,5 +1,6 @@
 // The two shots about the state of the truck: the pit stop, and the truck blowing up. The lens leaves the live camera
-// and comes back to it, as in crash.js, except after the end: then it circles the wreck until the race is started again.
+// and comes back to it, as in crash.js, except after the end: then it whips round the blast, and the news helicopter films the wreck until the race is started again.
+import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three/webgpu'
 import { seaAt } from '../game/sinking.js'
 import { game } from '../game/state.js'
@@ -10,7 +11,7 @@ import { settings } from '../settings.js'
 import { setSlowmo } from '../slowmoAudio.js'
 import { clamp } from '../track/math.js'
 import { framePoint, terrainHeight } from '../track.js'
-import { motionShare, smooth01 } from './spring.js'
+import { damp, motionShare, smooth01 } from './spring.js'
 
 // Real seconds the lens takes out to the shot, and home again.
 const TRAVEL = 0.5
@@ -32,7 +33,7 @@ const CUTS = [
   // Past the front wheel as it is drilled tight, to the nose and the nitro running into it.
   { from: DOUSE + 2.35, f: [6.2, 5.4], l: [-19.2, -20.2], h: [2.3, 1.7], aim: [0.9, 1], at: [2.6, -0.3], to: [2.7, -0.7], roll: [-3, 2], fov: [50, 38], length: 2 },
   // On the ground beside the way out as it drives off.
-  { from: WORK - 0.65, f: [7.4, 8.3], l: [-20.6, -20], h: [0.55, 0.8], aim: [1, 1], to: [0, 0], roll: [2.5, -1.5], fov: [43, 54], length: 1.7 },
+  { from: WORK - 0.65, f: [7.4, 8.3], l: [-20.6, -20], h: [0.55, 0.8], aim: [1, 1], to: [0, 0], roll: [2.5, -1.5], fov: [43, 54], length: 2.1 },
 ]
 
 // The end. Time hangs at SLOW just after the flash, for this long, and comes back.
@@ -41,21 +42,46 @@ const SLOW_FROM = 0.1
 const SLOW_UNTIL = 1.25
 const SLOW_OUT = 0.9
 const OUT_TRAVEL = 0.42
-const OUT_RADIUS = [15.5, 10]
-const OUT_TURN = 0.3
+// The gimbal move, as in the trailer: low and fast round the blast, nearly still while time hangs, then on round as it
+// comes back, up and in on the wreck. The two swings overlap a little, so it never quite stops. from and length: seconds.
+const SWINGS = [
+  { from: 0, length: 1.3, turn: 2.15 },
+  { from: 1.1, length: 1.8, turn: 2 },
+]
+const SWUNG = 2.9
+// Start and end of the move. h: over the wreck. roll: degrees, against the turn at first and into it at the end.
+const OUT = { radius: [13, 9], h: [1, 3.4], roll: [-9, 7], fov: [58, 46] }
+// Behind the results card it drifts on (radians a second), backing off to this far.
+const OUT_TURN = 0.22
+const OUT_REST = 11.5
+// With slow-motion shots turned off: the plain slow circle.
+const CALM = { radius: [15.5, 10], h: 3.2, turn: 0.3, fov: 46 }
+// A hill or wall in the way: the lens climbs over it, in these steps (m), and looks this far ahead (radians) to do it in time.
+const CLIMBS = [0, 1.5, 3, 5, 7.5, 10]
+const LOOK_AHEAD = [0, 0.35, 0.7]
+// Things thinner than this (m), such as palms and poles, may sweep past in front.
+const THIN = 1.4
 const TENTS_HIGH = 6.4
-// The results card comes up after this many seconds, over the burning wreck.
-const CARD = 2.7
+// Then a cut to the news helicopter circling over the wreck: when (s), and his zoom in on it, from wide, a touch too
+// far, and back. sway: how unsteady the operator's hand is.
+const NEWS = { from: 4, wide: 46, tight: 23, zoomAt: 0.7, zoom: 1.1, sway: 0.007, roll: -3 }
+// How far off (m, level) he may be to film it from where he is, and the least he is over it. Otherwise he is put in place.
+const NEWS_OFF = [12, 45]
+const NEWS_OVER = 12
+// The results card comes up after this many seconds, over the burning wreck. Sooner without the helicopter.
+const CARD = 6.2
+const CARD_CALM = 2.7
 
-export function createDramaCam({ car, camera, heli }) {
+export function createDramaCam({ world, car, camera, heli }) {
   const { model, driverActor } = car
   // name: '', 'pit' or 'out'. home: seconds since the pit shot let go, or -1.
-  const shot = { name: '', truck: null, t: 0, free: 0, home: -1, cut: -1, angle: 0, x: 0, y: 0, z: 0 }
+  const shot = { name: '', truck: null, t: 0, free: 0, home: -1, cut: -1, angle: 0, side: 1, climb: 0, climbV: 0, news: false, x: 0, y: 0, z: 0 }
   const basePos = new THREE.Vector3()
   const baseQuat = new THREE.Quaternion()
   const pos = new THREE.Vector3()
   const aim = new THREE.Vector3()
   const quat = new THREE.Quaternion()
+  const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 })
   let slowed = false
   let roll = 0
 
@@ -64,7 +90,10 @@ export function createDramaCam({ car, camera, heli }) {
     if (name === 'pit' && !settings.crashCam) return
     Object.assign(shot, { name, truck, t: 0, free: 0, home: -1, cut: -1 })
     const { x, y, z } = model.position
-    Object.assign(shot, { x, y: y + 1, z, angle: Math.atan2(camera.position.x - x, camera.position.z - z) })
+    Object.assign(shot, { x, y: y + 1, z, angle: Math.atan2(camera.position.x - x, camera.position.z - z), climb: 0, climbV: 0, news: false })
+    if (name !== 'out') return
+    shot.side = clearerSide()
+    shot.climb = climbFrom(shot.angle, radiusAt(0), heightAt(0))
   }
 
   function stop() {
@@ -135,24 +164,128 @@ export function createDramaCam({ car, camera, heli }) {
     return TENTS_HIGH * (1 - smooth01(Math.hypot(df, dl) / 5))
   }
 
+  const between = ([a, b], u) => a + (b - a) * u
+
+  // How far round the blast the lens is at t, and how far out and up. u: how much of the move is done.
+  const swung = (t) => SWINGS.reduce((sum, s) => sum + s.turn * smooth01((t - s.from) / s.length), 0)
+  const radiusAt = (t) => between(OUT.radius, smooth01(t / SWUNG)) + (OUT_REST - OUT.radius[1]) * smooth01((t - SWUNG) / 5)
+  const heightAt = (t) => between(OUT.h, smooth01((t - 0.5) / (SWUNG - 0.5)))
+
+  // Whether something wide stands between the wreck and a lens at this angle: two lines of sight side by side both stop.
+  function walled(cx, cy, cz, angle, radius, height) {
+    const sin = Math.sin(angle)
+    const cos = Math.cos(angle)
+    const rise = height - 0.8
+    const far = Math.hypot(radius, rise)
+    ray.dir = { x: (sin * radius) / far, y: rise / far, z: (cos * radius) / far }
+    for (const across of [-THIN / 2, THIN / 2]) {
+      ray.origin = { x: cx + cos * across, y: cy + 0.8, z: cz - sin * across }
+      // A little past the lens, so it doesn't sit against a wall either.
+      if (!world.castRay(ray, far + 0.6, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC)) return false
+    }
+    return true
+  }
+
+  // How far the lens must climb to see the wreck from this angle.
+  function climbAt(cx, cy, cz, angle, radius, height) {
+    return CLIMBS.find((up) => !walled(cx, cy, cz, angle, radius, height + up)) ?? CLIMBS.at(-1)
+  }
+
+  // The same for the lens on its way there: also over the ground, the sea and the tents under it.
+  function climbFrom(angle, radius, height) {
+    let climb = 0
+    for (const ahead of LOOK_AHEAD) {
+      const a = angle + shot.side * ahead
+      const x = shot.x + Math.sin(a) * radius
+      const z = shot.z + Math.cos(a) * radius
+      climb = Math.max(climb, floorAt(x, z) - shot.y - height, climbAt(shot.x, shot.y, shot.z, a, radius, height))
+    }
+    return climb
+  }
+
+  const floorAt = (x, z) => Math.max(terrainHeight(x, z), seaAt(x, z)) + Math.max(1.3, overTents(x, z))
+
+  // Which way round has less in the way: 1 or -1. Either will do in the open.
+  function clearerSide() {
+    const cost = (side) => {
+      let sum = 0
+      for (let t = 0.3; t <= SWUNG; t += 0.2) sum += climbAt(shot.x, shot.y, shot.z, shot.angle + side * swung(t), radiusAt(t), heightAt(t))
+      return sum
+    }
+    const gain = cost(-1) - cost(1)
+    return gain === 0 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(gain)
+  }
+
+  // On the cut: from where the helicopter is, if he has the wreck in sight, or else from the nearest place that does.
+  function callNews() {
+    shot.news = true
+    const { lens } = heli.gimbal
+    const dx = lens.x - shot.x
+    const dz = lens.z - shot.z
+    const off = Math.hypot(dx, dz)
+    const over = lens.y - shot.y
+    const from = Math.atan2(dx, dz)
+    if (off > NEWS_OFF[0] && off < NEWS_OFF[1] && over > NEWS_OVER && !walled(shot.x, shot.y, shot.z, from, off, over)) return
+    const { radius, alt } = heli.wreckOrbit
+    let angle = from
+    for (let i = 0; i < 12; i++) {
+      // Out from his side of it, a step to the left, then to the right.
+      const a = from + Math.ceil(i / 2) * (i % 2 ? 1 : -1) * (Math.PI / 6)
+      if (walled(shot.x, shot.y, shot.z, a, radius, alt)) continue
+      angle = a
+      break
+    }
+    heli.placeOverWreck(shot.x, shot.y, shot.z, angle)
+  }
+
+  function filmNews() {
+    const t = shot.t - NEWS.from
+    const share = motionShare()
+    pos.copy(heli.gimbal.lens)
+    aim.set(shot.x, shot.y, shot.z)
+    const wave = (f, phase) => Math.sin(t * f + phase)
+    // The hand is as unsteady in the picture however far away the wreck is.
+    const sway = NEWS.sway * pos.distanceTo(aim) * share
+    aim.x += (wave(1.3, 0.4) * 0.7 + wave(2.9, 1.7) * 0.3) * sway
+    aim.y += (wave(1.7, 1.1) * 0.65 + wave(3.4, 0.2) * 0.35) * sway
+    aim.z += (wave(1.1, 2) * 0.7 + wave(2.6, 0.8) * 0.3) * sway
+    roll = THREE.MathUtils.degToRad(NEWS.roll + wave(0.8, 0.5)) * share
+    const u = smooth01((t - NEWS.zoomAt) / NEWS.zoom)
+    const over = 3 * smooth01((t - NEWS.zoomAt - NEWS.zoom * 0.6) / 0.5) * (1 - smooth01((t - NEWS.zoomAt - NEWS.zoom) / 0.8))
+    return between([NEWS.wide, NEWS.tight], u) - over + wave(0.35, 0) * u
+  }
+
   function filmOut(dt) {
     const follow = 1 - Math.exp(-4 * dt)
     shot.x += (model.position.x - shot.x) * follow
     // A wreck that sinks leaves the lens on the surface.
     shot.y += (Math.max(model.position.y, seaAt(model.position.x, model.position.z)) + 1 - shot.y) * follow
     shot.z += (model.position.z - shot.z) * follow
-    shot.angle += OUT_TURN * motionShare() * dt
-    const radius = OUT_RADIUS[0] + (OUT_RADIUS[1] - OUT_RADIUS[0]) * smooth01(shot.t / 6)
-    const x = shot.x + Math.sin(shot.angle) * radius
-    const z = shot.z + Math.cos(shot.angle) * radius
-    pos.set(x, Math.max(shot.y + 3.2, terrainHeight(x, z) + Math.max(1.3, overTents(x, z))), z)
-    aim.set(shot.x, shot.y + 0.9 * Math.exp(-shot.t * 0.8), shot.z)
+    const bold = settings.crashCam
+    const share = motionShare()
+    const { t, side } = shot
+    if (bold && t >= NEWS.from) {
+      if (!shot.news) callNews()
+      return filmNews()
+    }
+    const u = smooth01(t / SWUNG)
+    const angle = shot.angle + side * share * (bold ? swung(t) + OUT_TURN * Math.max(0, t - SWUNG + 0.6) * smooth01((t - SWUNG + 0.6) / 1.2) : CALM.turn * t)
+    const radius = bold ? radiusAt(t) : between(CALM.radius, smooth01(t / 6))
+    const height = bold ? heightAt(t) : CALM.h
+    // Up in good time, and slowly down again.
+    const climb = climbFrom(angle, radius, height)
+    ;[shot.climb, shot.climbV] = damp(shot.climb, shot.climbV, climb, climb > shot.climb ? 5 : 1.5, 1, dt)
+    const x = shot.x + Math.sin(angle) * radius
+    const z = shot.z + Math.cos(angle) * radius
+    pos.set(x, Math.max(shot.y + height + shot.climb, floorAt(x, z) - 0.4), z)
+    aim.set(shot.x, shot.y + 0.9 * Math.exp(-t * 0.8), shot.z)
+    if (bold) roll = THREE.MathUtils.degToRad(between(OUT.roll, u)) * side * share
     // The blast hits the lens.
     const shake = 0.42 * Math.exp(-3.4 * shot.t) * (settings.shake / 100) * motionShare()
     pos.x += Math.sin(shot.t * 61) * shake
     pos.y += Math.sin(shot.t * 73 + 1) * shake
     aim.x += Math.sin(shot.t * 47 + 2) * shake
-    return 46
+    return bold ? between(OUT.fov, u) : CALM.fov
   }
 
   const filming = (hudFree) => shot.name !== '' && !game.placeMode && !game.photo.on && !hudFree
@@ -179,15 +312,17 @@ export function createDramaCam({ car, camera, heli }) {
     camera.updateProjectionMatrix()
     if (w > 0.35) {
       if (driverActor) driverActor.visible = true
-      heli.root.visible = true
+      heli.root.visible = !shot.news
     }
     return true
   }
 
+  const cardAt = () => (settings.crashCam ? CARD : CARD_CALM)
+
   return {
     shot, start, stop, scale, advance, update,
     // The HUD is put away for the shot, but the results card must show.
-    hidesHud: (hudFree) => filming(hudFree) && !(shot.name === 'out' && shot.t >= CARD) && shot.home < HOME * 0.4,
-    cardReady: () => shot.name !== 'out' || shot.t >= CARD,
+    hidesHud: (hudFree) => filming(hudFree) && !(shot.name === 'out' && shot.t >= cardAt()) && shot.home < HOME * 0.4,
+    cardReady: () => shot.name !== 'out' || shot.t >= cardAt(),
   }
 }

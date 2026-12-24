@@ -8,6 +8,7 @@ import { framePoint, terrainHeight } from '../track.js'
 import { WORLD_GROUPS } from '../vehicle.js'
 import { grainUV, woodMaterial } from '../wood.js'
 import { BAY_FWD, BAY_LAT, PUMP } from './bays.js'
+import { addNitroGlass, GLASS } from './nitro.js'
 
 const STEEL = 0x9a9d9c
 // A wheel of the truck (m), as it stands on the truck: radius, and how thick it lies.
@@ -163,18 +164,20 @@ function drum(root, f, x, z, color) {
   rod(CHARCOAL, 0.14, 0.89, 0, 0.045, 0.04)
 }
 
-// A fat blue bottle of nitro with a pump on top. The hose comes out of its head (crew.js).
+// A glass tank of nitro between two smooth caps, with a round pump head. The liquid is in nitro.js, and the hose comes
+// out of the ball joint on the side of the head (crew.js).
 function nitroPump(root, f) {
-  const { add, box, rod } = station(root, f + PUMP.f, BAY_LAT + PUMP.l)
-  rod(CHARCOAL, 0, 0.05, 0, 0.3, 0.1)
-  rod(BLUE, 0, 0.45, 0, 0.23, 0.7)
-  add(new THREE.SphereGeometry(0.23, 16, 8), BLUE, 0, 0.8, 0).scale.y = 0.55
-  rod(CREAM, 0, 0.5, 0, 0.236, 0.2)
-  rod(BLUE_DEEP, 0, 0.5, 0, 0.24, 0.07)
-  rod(STEEL, 0, 0.96, 0, 0.07, 0.12, 0.35, 0.6)
-  box(CHARCOAL, 0, 1.07, 0, 0.2, 0.14, 0.26)
-  rod(CREAM, 0.11, 1.07, 0.06, 0.05, 0.02).rotation.z = Math.PI / 2
-  rod(ORANGE, 0, 1.17, 0, 0.09, 0.04)
+  const { add } = station(root, f + PUMP.f, BAY_LAT + PUMP.l)
+  // Turned on a lathe: [radius, height] from the bottom up.
+  const turned = (color, points, ...finish) => add(new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), 40), color, 0, 0, 0, ...finish)
+  const { r, from, to } = GLASS
+  turned(CHARCOAL, [[0.27, 0], [0.27, 0.05], [0.262, 0.065], [0.24, 0.07]])
+  turned(CREAM, [[0.245, 0.065], [0.248, from], [0.24, from + 0.018], [r, from + 0.022]], 0.35)
+  turned(CREAM, [[r, to - 0.022], [0.24, to - 0.018], [0.248, to], [0.24, to + 0.045], [0.205, to + 0.09], [0.15, to + 0.12], [0.085, to + 0.13]], 0.35)
+  turned(STEEL, [[0.08, to + 0.12], [0.08, to + 0.16]], 0.3, 0.6)
+  turned(CHARCOAL, [[0.08, 1.01], [0.098, 1.02], [0.105, 1.04], [0.105, 1.1], [0.095, 1.125], [0, 1.135]], 0.4)
+  turned(BLUE, [[0.055, 1.13], [0.055, 1.15], [0.045, 1.16], [0, 1.16]], 0.35)
+  add(new THREE.SphereGeometry(0.078, 24, 16), CHARCOAL, 0.1, 1.07, 0, 0.4)
 }
 
 // Two tall bottles on a hand truck.
@@ -211,6 +214,7 @@ export function addPitDressing(world, scene, RAPIER, colors) {
   }
   scene.add(root)
   mergeProp(root)
+  addNitroGlass(scene)
 
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
   for (const { f, l, hf, hl, h, round } of PIT_SOLIDS) {

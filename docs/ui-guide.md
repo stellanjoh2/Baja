@@ -52,12 +52,14 @@ Defined once, as CSS variables at the top of `src/hud.css`. Use the variable, ne
 | `--cream` | `#f6ecd2` | Light text, second-rank numbers, the chequer. |
 | `--gold` | `#ffd21f` | Key numbers: race time, speed, finish time, percentages. |
 | `--gloss` | yellow → orange gradient | Main buttons, chips, filled bars. The logo's "CLUB". |
-| `--cyan`, `--gloss-cyan` | `#22dcf5`, cyan gradient | Nitro only: the bar, its glow, the charge ring on phones, and callouts that paid nitro. |
+| `--cyan`, `--gloss-cyan` | `#22dcf5`, cyan gradient | Nitro only: the bar, its glow, and the charge ring on phones. Not messages. |
 | `--gloss-cream` | cream gradient | Second buttons. The logo's "BOUNCE". |
-| `--gloss-dark` | dark brown gradient | Switched-off toggles, quiet chips (BEST, SHIFT, debug starts). |
+| `--gloss-dark` | dark brown gradient | Switched-off toggles, quiet chips (BEST, SHIFT). |
 | `--chequer` | dark chequer, 14 px | The empty part of any bar or track. |
 | `--panel` | see-through dark chequer, 22 px | Card backgrounds. |
-| `--bubble` | italic 900 system font | The type for everything in the game interface. |
+| `--bubble` | League Gothic Condensed Italic | Big type: titles, buttons, race numbers, callouts, names. |
+| `--bubble-sm` | League Gothic Italic | Small type: labels, chips, hints, units, touch buttons, chat. |
+| `--face-num` | the same with equal-width digits | Set as `font-family` on numbers that run (times, speed). |
 
 `--yellow` and `--magenta` in `index.html` are the game's prop colours (`src/palette.js`), used by the
 developer panels. **Yellow means the player** in the world. In the interface, `--gold` is the loud colour, and
@@ -70,19 +72,32 @@ The loading screen in `index.html` repeats a few of these values as plain colour
 
 ## 3. Type
 
-- **One face:** the system's heaviest italic (`--bubble`). It is San Francisco on Apple devices and Segoe UI
-  on Windows. No web font yet: picking one is an open question (section 9).
+- **One family:** League Gothic (SIL Open Font License), always italic, from `public/fonts/`. Big type uses the
+  **condensed** cut (`--bubble`), small type the wider regular cut (`--bubble-sm`). As a rule, 20 px and up is
+  condensed. Small text inside a condensed parent is listed in the `font-stretch: normal` rule in `hud.css`.
+- **Sizes run large.** The font is narrow, so `fonts.css` enlarges it (`size-adjust`: 135% condensed, 125%
+  regular). Capitals fill the whole line height of 1, so leave a gap between stacked lines.
+- **One weight.** There is no bold; don't ask for one.
+- **Running numbers** use `Bounce Digits`, League Gothic's digits at equal width (`scripts/tabular_digits.py`),
+  so they don't jitter. `font-variant-numeric: tabular-nums` does nothing with this font.
+- Invite links stay in the system's monospace, and the developer panels in the system font.
 - **Capitals** for all labels and buttons. Numbers keep their own shapes: `2nd`, `km/h`.
 - **Outlined text:** text over the 3D world always has an ink outline and a hard ink drop shadow, so it reads
   on sand, sky and shade alike:
 
   ```css
-  -webkit-text-stroke: 7px var(--ink);
+  -webkit-text-stroke: var(--line-lg) var(--ink);
   paint-order: stroke fill;
-  text-shadow: 0 4px 0 var(--ink);
+  text-shadow: var(--drop);
   ```
 
-  The stroke grows with the text: about 5 px at 14–17 px, 7 px at 30–70 px, 9–10 px above that.
+- **One hard shadow, `--drop` (2 px),** for all type and all parts: cards, buttons, chips, bars, the minimap. Ink
+  text on a button or chip has none. A pressed part sinks by it, and it disappears.
+- **Two text outlines, no others.** `--line-lg` (6 px): messages, titles, place, race time and speed. `--line-sm`
+  (4 px): all other outlined text, and that same race type on phones. The user wants these thin: don't scale
+  them up with the text.
+- **Letter spacing** shrinks as type grows: small labels are spaced out, messages have none (`--track`), only
+  optical kerning per pair of letters (`KERN` in `callouts.js`, made by `scripts/optical_kerning.py`).
 - **Sizes** are fixed values at the 1600×900 baseline. The interface scale makes them follow the window
   (section 5, Screen sizes).
 
@@ -94,14 +109,14 @@ Every part has a fat ink outline, round ends and a hard shadow underneath, like 
 
 | Part | Class | What it looks like | States |
 |---|---|---|---|
-| Main button | `.btn.btn-go` | Pill, `--gloss`, ink text, gloss streak along the top, 5 px ink shadow | Hover rises 2 px; pressed sinks 4 px onto its shadow; focus has a cream ring |
+| Main button | `.btn.btn-go` | Pill, `--gloss`, ink text, gloss streak along the top, `--drop` shadow | Hover rises 2 px; pressed sinks 2 px onto its shadow; focus has a cream ring |
 | Second button | `.btn.btn-alt` | The same in `--gloss-cream` | As above |
 | Switch | `.switch` | Small pill, 4 px ink border, a cream knob; `--gloss-dark` with OFF, `--gloss` with ON | Settings |
 | Slider | `.set-range` | The loading bar: chequer track, gloss fill up to the value, cream knob, value in gold beside it | Settings |
 | Chip | `.chip`, `.lap`, `.finish-kicker` | Small pill, `--gloss`, ink text | None |
 | Quiet chip | `.best`, `.cam`, `.nitro-key`, `.start-opt` | Small pill, `--gloss-dark`, cream text | `.start-opt` turns `--gloss` when chosen |
 | Bar | `.load-bar`, `.nitro-track` | Pill track with `--chequer`, filled with `--gloss` (nitro: `--gloss-cyan`) and a gloss streak | Nitro: brighter with a glow when burning, faded when low. Its powerslide part (`.nitro-slide`) is `--gloss`, section 6d |
-| Card | `.pause-card`, `.finish-card` | 30 px round corners, 5 px ink border, `--panel`, 8 px ink shadow | None |
+| Card | `.pause-card`, `.finish-card` | 30 px round corners, 5 px ink border, `--panel`, `--drop` shadow | None |
 | Chequer divider | `.accent` | Small slanted cream chequer, from the logo | None |
 
 Buttons in the game interface are scoped as `.hud .btn` and `.pause .btn`. A plain `.btn` is the developer
@@ -122,9 +137,9 @@ other racing games have taught them to.
 │ LAP 2 / 3              start lights              0:38.04  │
 │                                             BEST 1:01.77  │
 │                                                           │
-│                       STUCK IT (callout)                  │
 │                                                           │
 │                                                           │
+│                                      STUCK IT (callout)   │
 │ ┌──────┐                                        87 km/h   │
 │ │ map  │                 status      SHIFT ▰▰▰▰▱▱ NITRO   │
 │ └──────┘                                                  │
@@ -137,16 +152,20 @@ other racing games have taught them to.
   and drone shots show no race HUD at all (`.is-aerial`), only the cards and touch buttons.
 - **Top middle, the start lights:** three lamps that turn red one a second, then all green on GO, which
   pops and fades out. Lights only, no countdown number.
-- **Upper middle, callouts** such as "STUCK IT", for one to two seconds each (section 6c).
+- **Lower right, just above the speed, callouts** such as "STUCK IT", for one to two seconds each (section 6c).
 - **Bottom left, the minimap:** only the road, with no plate behind it: cream with an ink outline, rivals as coloured dots, the player as a
   yellow arrow.
+- **Over the minimap, who is talking:** the rival's or Buzz's picture with their name (`driverCard.js`, 250 px, also during film shots) while they
+  speak in a race without friends. It races in from the left with the same move as the callouts. One at a time. On touch it
+  stops beside the map. Pictures are `public/textures/UI/*.webp`, 600 px.
 - **Bottom right, the speedometer and nitro bar.**
-- **Bottom middle:** the small status line, only for messages to the player (a reset), in dev builds too. The menu's debug start points are dev only too.
+- **Bottom middle:** the small status line, only for messages to the player (a reset), in dev builds too. The start options beside the menu (`src/devMenu.js`) are dev only too.
   Above it, a dark chip names the camera for 1.6 s each time the player switches (`CHASE`, `DRIVER`), over the helicopter and drone shots too.
 - **Bottom right during the intro flight, the skip prompt:** `SPACEBAR TO SKIP`, or the bottom face button of the plugged-in
   gamepad (`X` on PlayStation, `A` on Xbox and others, `B` on Nintendo). `GAS TO SKIP` on touch, in the status line's spot.
   Gone once the first red light is due, and never in a friend race.
 - **Nametag:** in a race against friends, each other driver's name over their truck, smaller with distance. Your own truck has none on your screen.
+- **Speech bubble:** Phosphor's `chat-centered-dots` in the truck's paint, over whoever is talking: a friend on voice chat (above their name), or a rival or the TV helicopter saying a line (`game/rivalTalk.js`, no name). Out of view it stops at the edge of the screen on their side, on an oval clear of the corners (`src/tagSpot.js`).
 
 Edge gaps are `--edge-x` and `--edge-y` (40 and 28 px at the baseline). The race HUD rests at 95% of that layout,
 scaled about the middle of the screen, and fills it only on nitro (section 6b). The loading screen keeps 5% of the
@@ -185,11 +204,12 @@ Check a change at 1280×720, 1600×900, 3840×2160, 814×380 and 390×700.
 | Screen | Where | Contents |
 |---|---|---|
 | **Loading** | Full screen, `index.html` | Bar with the current step and a percentage top left, logo bottom right. Fades out when the world is ready. |
-| **Menu** | Dark panel down the left side | Logo, chequer, tagline, RACE (main), CREATE LOBBY, JOIN LOBBY, AUTO-RACE and SETTINGS (second), debug start points. RACE swaps the buttons for the difficulty: NOOB, PRO and BACK. The last choice is the yellow one and is kept; picking one starts the race. Esc or B goes back. Scrolls if the window is short. |
+| **Menu** | Dark panel down the left side | Logo, chequer, tagline, RACE (main), CREATE LOBBY, JOIN LOBBY, AUTO-RACE and SETTINGS (second). On the dev server a small plain window at the top right (`src/devMenu.js`) picks the start point and start health. RACE swaps the buttons for the difficulty: NOOB, PRO and BACK. The last choice is the yellow one and is kept; picking one starts the race. Esc or B goes back. Scrolls if the window is short. |
 | **Paused** | Centered card, on Esc | PAUSED, RESUME (main), SETTINGS, RESET CAR, RESTART RACE, MAIN MENU, a line of key hints. |
 | **Settings** | Centered card, 680 px, from the menu, pause or the friend-race lobby. The menu fades out while it is open | SETTINGS, a tab per section, a row per setting (name and hint left, control right), RESET TAB, a hint, BACK. Esc or a click outside goes back. The card is the same height on every tab, so the tabs never move; the body scrolls, title, tabs and buttons stay. While it is open, the keys work its controls and drive nothing. From the lobby, SETTINGS is the floating button at the top right, not a control on the card. It fades out with the lobby card, and stays hidden until the settings card has left. |
 | **Friend race** | Centered card, 460 px. The menu fades out while it is open. Opened by CREATE LOBBY, JOIN LOBBY, or by `?online` or `?race=CODE` in the address | JOIN LOBBY asks to paste the invite link, so a friend who already has the game open can join from the menu. CREATE LOBBY always opens a first screen that asks YOUR NAME (12 letters, filled with the saved name so it can be changed) and lets the host pick 2, 3 or 4 DRIVERS (quiet chips, default 2). JOIN LOBBY and a pasted invite never show the slot picker; a saved name skips the name, so opening the invite link lands in the room. Then a seat per driver with their state (empty seats say WAITING), the invite link and COPY LINK until every seat is filled, a status line, READY (main, off until every seat is filled), LEAVE. A floating SETTINGS button (second look) sits at the top right of the screen, `--edge-x` and `--edge-y` from the edges, outside the card, on every lobby state (name, create, paste, waiting, ready). It pops in with the card, hides when the lobby is closed, fades out with the card when settings opens, and stays hidden until settings has left. On a short phone the lobby card tightens its gaps so LEAVE and its shadow stay inside the card. Esc or LEAVE goes back to the menu. Everyone ready starts the race. |
 | **Finished** | Card on the left (at the foot of an upright screen; ELIMINATED stays centered), clear of the victory shots (`cameras/victory.js`). It comes up 3 s after the line, when the photo finish is over | Chip with the result (YOU WON, YOU CAME 2ND), total time, best lap, DRIVE AGAIN (online BACK TO LOBBY). The race HUD is hidden while it shows: results or HUD, never both. |
+| **Spectating** | Bar at the bottom middle, after SPECTATE on the ELIMINATED card (`game/spectate.js`) | Whose truck it is with a round arrow button to each side, and a legend of the keys: ← → (gamepad L1 R1 / LB RB) switches truck, C (Triangle / Y) camera, Esc (Options / Menu) menu. It names the keys of what was touched last. Touch shows the arrows only. Place, lap, speed, health, nitro and map are the watched truck's. When the last truck is home or out, the card comes back with the winner and RESTART. |
 
 ### Phones held sideways
 
@@ -261,14 +281,15 @@ the HUD's elements.
 | `showCamera(name)` | `input.js` (`cycleCamera`) | Names the camera just switched to, bottom middle, for 1.6 s |
 | `setSkip(text)` | `raceFlow.js`, each frame | The skip prompt over the intro flight; empty hides it. `skipKey()` in `input.js` names the button |
 | `setWarning(text)`, `clearCallouts()` | `raceCallouts.js` | A message that stays until set to null; everything gone at once |
-| `setPaused(bool)`, `setFinished(title, sub, headline)` | `state.js`, `raceFlow.js` | Cards |
+| `setWatching({ name, paint, keys })` | `raceFlow.js`, each frame | The spectating bar and its legend (`watchKeys()` in `input.js`); null hides it |
+| `setPaused(bool)`, `setFinished(title, sub, headline, out, spectate)` | `state.js`, `raceFlow.js` | Cards |
 | `toggle()` | `input.js` (H) | Flips the Show HUD setting, which is saved |
 | `setOff(bool)`, `flash()` | preview page, various | Hides the race HUD for now without saving; a dark flash |
 | `onLobby({ join, ready, leave, link, maxName })`, `setLobby(state)`, `lobbyOpen()`, `closeLobby()` | `net/friendRace.js`, `input.js` (Esc) | The friend race card. `join` is called with `{ name, link, slots }` on create (`slots` 2, 3 or 4) and without `slots` on join or paste. `setLobby` takes `pickingSlots`, `slots` and `seats`; old `friend` / `friendName` / `paint` / `friendPaint` still draw two seats. Online the pause card says MENU, since the race goes on under it. Esc leaves, same as LEAVE |
 | `openChat()`, `chatOpen()`, `chatLine(name, text, mine)`, `setMic(state)`, `setOnline(on)` | `input.js` (T, V), `net/friendRace.js` | Chat with a friend: lines bottom left above the minimap, gone after 9 s; the mic's state in the lobby and on the pause card |
-| `setNametag(name, x, y, size)`, `setNametags(list)` | `net/friendRace.js`, each frame | Other drivers' names, at points in window pixels. `setNametag` is a one-tag wrapper. `setNametags` takes `[{ name, x, y, size }, ...]`; empty or null hides every tag |
+| `setNametag(name, x, y, size)`, `setNametags(list)` | `net/friendRace.js`, each frame | Other drivers' names, at points in window pixels. `setNametag` is a one-tag wrapper. `setNametags` takes `[{ name, x, y, size, talking, paint }, ...]`, where `talking` shows the speech bubble in `paint`; without friends `game/rivalTalk.js` calls it; empty or null hides every tag |
 | `openSettings(tab?)`, `closeSettings()`, `settingsOpen()` | buttons, `input.js` (Esc) | The settings screen |
-| `onPlay`, `onFriend`, `onJoin` (`main.js`), `onAuto`, `onAgain`, `onResume`, `onResetCar`, `onRestart`, `onMenu` | `raceFlow.js` | Button handlers |
+| `onPlay`, `onFriend`, `onJoin` (`main.js`), `onAuto`, `onAgain`, `onSpectate`, `onWatch`, `onResume`, `onResetCar`, `onRestart`, `onMenu` | `raceFlow.js` | Button handlers |
 
 ### 6a. Settings
 
@@ -358,10 +379,17 @@ every control in one place, by its kind. They follow Sound, Master volume, Effec
 ### 6c. Callouts
 
 One system for every big message: `src/callouts.js` draws them all the same way and moves them with GSAP.
-Letters flip up from the middle, a glint runs along them, and they flip on over the top to leave. Only the
-colour differs for bad news (red: WRONG WAY, POWERSLIDE FAILED) and for one that paid nitro (cyan: STUCK IT, POWERSLIDE!, OVERTAKE). Those come in
+A message races in from the right edge with speed lines behind it, brakes above the speed number, and its letters
+sway to a stop like a truck on soft springs; then a glint runs along them. To leave it crouches back and launches
+off to the right. One that is cut off is knocked up and fades. Long messages shrink to the right half of the
+screen, so the truck stays clear. On touch screens they stand above the round buttons. **Two colours:** yellow,
+and red for bad news and warnings (WRONG WAY, PIT LANE RIGHT, POWERSLIDE FAILED). The ones that paid nitro
+(STUCK IT, POWERSLIDE!, OVERTAKE) come in
 with their wave (`src/nitroPortal.js`), so they cut in on anything but a warning. **Rule:** a new message gets no look or move of its own,
 and a negative one is always red (`bad` in `callout`).
+
+**Signal:** a message that stays because it wants something done has a glint running through it, like RACE in the
+menu: every `setWarning` message (each letter also swells as it passes) and the skip prompt over the intro.
 
 `src/game/raceCallouts.js` decides when to say the race ones; `node scripts/callouts.test.mjs` checks that.
 
@@ -417,9 +445,8 @@ One bar for both. Cyan is the nitro you have; the gold part after it is what the
 
 ## 9. Open questions
 
-1. **Font:** the system font stands in. A rounded heavy display face closer to the logo's letters would bring
-   the interface much nearer to it. It would need a licence that allows the web (for example the SIL Open Font
-   Licence).
+1. **Font:** League Gothic is on trial since 24 Dec 2026, picked by the user. The start arch's texture still uses
+   other fonts.
 2. **Touch controls:** built, but only tried with simulated touches. Try them on a real phone: sizes, the
    stick's reach and the button spread may need tuning.
 3. **Suspension gauges:** hidden from players since 19 Dec 2026. Bring them back as a player feature?

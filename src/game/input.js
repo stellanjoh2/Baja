@@ -9,6 +9,13 @@ export const keys = new Set()
 export function cycleCamera() {
   // Nothing to see change there, and the next race would start on a camera nobody chose.
   if (onStartMenu()) return
+  // After the end, behind another truck: high or close.
+  if (game.watching) {
+    game.playCam = PLAY_CAMS.indexOf(PLAY_CAMS[game.playCam] === 'close' ? 'high' : 'close')
+    game.cameraSnap = true
+    game.hud?.showCamera(PLAY_LABELS[PLAY_CAMS[game.playCam]])
+    return
+  }
   if (game.autoRace) {
     const next = game.replayPicked ? game.replayCam + 1 : 0
     game.replayPicked = next < REPLAY_CAMS.length
@@ -40,6 +47,8 @@ export const actions = {
   // Driving off the menu starts a race, so the rivals have one to run.
   startFromMenu: null,
   skipRaceIntro: null,
+  // Spectating: 1 for the next truck, -1 for the one before.
+  watch: null,
 }
 
 window.addEventListener('keydown', (event) => {
@@ -118,6 +127,7 @@ window.addEventListener('keydown', (event) => {
     setPaused(!game.paused)
   }
   if (game.paused) return
+  if (game.watching && !event.repeat && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')) actions.watch?.(event.code === 'ArrowRight' ? 1 : -1)
   // Before the menu check below, so the press that starts a race doesn't also skip its intro.
   if ((event.code === 'Space' || event.code === 'KeyW') && !event.repeat && !game.placeMode) actions.skipRaceIntro?.()
   if (game.hud && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(event.code)) {
@@ -151,14 +161,25 @@ let padDown = false
 export function padInUse() {
   return padLast ? connected : null
 }
+function padKind({ id }) {
+  if (/054c|playstation|dualsense|dualshock|^wireless controller/i.test(id)) return 'sony'
+  if (/057e|nintendo|joy-con|^pro controller/i.test(id)) return 'nintendo'
+  return 'xbox'
+}
+// The legend while spectating: [keys, what they do] for what was touched last, the keyboard or the gamepad.
+const WATCH_KEYS = {
+  keyboard: [[['←', '→'], 'SWITCH TRUCK'], [['C'], 'CAMERA'], [['ESC'], 'MENU']],
+  sony: [[['L1', 'R1'], 'SWITCH TRUCK'], [['TRIANGLE'], 'CAMERA'], [['OPTIONS'], 'MENU']],
+  nintendo: [[['L', 'R'], 'SWITCH TRUCK'], [['X'], 'CAMERA'], [['+'], 'MENU']],
+  xbox: [[['LB', 'RB'], 'SWITCH TRUCK'], [['Y'], 'CAMERA'], [['MENU'], 'MENU']],
+}
+export function watchKeys() {
+  const pad = padInUse()
+  return WATCH_KEYS[pad ? padKind(pad) : 'keyboard']
+}
 // What skips the intro flight, as printed on whatever is plugged in. On a pad it is always the bottom face button.
 export function skipKey() {
-  if (connected) {
-    const id = connected.id
-    if (/054c|playstation|dualsense|dualshock|^wireless controller/i.test(id)) return 'X'
-    if (/057e|nintendo|joy-con|^pro controller/i.test(id)) return 'B'
-    return 'A'
-  }
+  if (connected) return { sony: 'X', nintendo: 'B', xbox: 'A' }[padKind(connected)]
   return document.documentElement.classList.contains('is-touch') ? 'GAS' : 'SPACEBAR'
 }
 function padTouched(pad) {
@@ -260,6 +281,7 @@ function pollPad(now) {
   }
   if (!layer) {
     if (y) cycleCamera()
+    if (game.watching && (lb || rb)) actions.watch?.(rb ? 1 : -1)
     // As Space does. The press that starts the race is spent on the menu, so it takes a new one.
     if (a) actions.skipRaceIntro?.()
     return

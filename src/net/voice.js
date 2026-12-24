@@ -5,6 +5,10 @@ import { onSettings, settings } from '../settings.js'
 // Friend speech arrives quiet next to the race, and an <audio> tag cannot go above the stream.
 // Makeup puts talk in front of the engines at 100% Voice volume. The compressor catches a hot mic.
 const VOICE_MAKEUP = 6
+// A friend counts as talking over this loudness (rms, before the makeup), and for this long after (ms), so the
+// speech bubble doesn't blink between words.
+const TALK_FROM = 0.012
+const TALK_HOLD = 450
 
 export function createVoice(onState) {
   let state = 'asking'
@@ -12,7 +16,7 @@ export function createVoice(onState) {
   let room = null
   let sent = false
   let asking = false
-  // peerId -> { speaker, source }
+  // peerId -> { speaker, source, meter, heardAt }
   const heard = new Map()
 
   let ctx = null
@@ -81,6 +85,7 @@ export function createVoice(onState) {
     const entry = heard.get(peerId)
     if (!entry) return
     try { entry.source?.disconnect() } catch {}
+    try { entry.meter?.disconnect() } catch {}
     entry.speaker.srcObject = null
     entry.speaker.remove()
     heard.delete(peerId)
@@ -99,7 +104,7 @@ export function createVoice(onState) {
     }
     let entry = heard.get(peerId)
     if (!entry) {
-      entry = { speaker: makeSpeaker(), source: null }
+      entry = { speaker: makeSpeaker(), source: null, meter: null, heardAt: -Infinity }
       heard.set(peerId, entry)
     }
     entry.speaker.srcObject = friendStream
@@ -112,7 +117,12 @@ export function createVoice(onState) {
       return
     }
     entry.source = ctx.createMediaStreamSource(friendStream)
-    entry.source.connect(gain)
+    if (!entry.meter) {
+      entry.meter = ctx.createAnalyser()
+      entry.meter.fftSize = 1024
+      entry.meter.connect(gain)
+    }
+    entry.source.connect(entry.meter)
     applyLevel()
   }
 
@@ -154,8 +164,20 @@ export function createVoice(onState) {
     }
   }
 
+  const wave = new Float32Array(1024)
+
   return {
     ask,
+    // Is this friend speaking right now? Asked every frame of a race.
+    talking(peerId, now = performance.now()) {
+      const entry = heard.get(peerId)
+      if (!entry?.meter) return false
+      entry.meter.getFloatTimeDomainData(wave)
+      let sum = 0
+      for (const v of wave) sum += v * v
+      if (Math.sqrt(sum / wave.length) > TALK_FROM) entry.heardAt = now
+      return now - entry.heardAt < TALK_HOLD
+    },
     get state() {
       return state
     },
