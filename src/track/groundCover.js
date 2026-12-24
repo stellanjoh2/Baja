@@ -1,7 +1,7 @@
 // Gravel, wear and grass on top of the soil, and the ground colour the rest of the game reads.
 import * as THREE from 'three/webgpu'
 import { storage, uniformArray } from 'three/tsl'
-import { lerp, smoothstep } from './math.js'
+import { clamp, lerp, smoothstep } from './math.js'
 import { closest } from './nearest.js'
 import { paveInside } from './paddockGround.js'
 import { heightFrom } from './terrain.js'
@@ -208,7 +208,8 @@ function macroVariation(x, z) {
 }
 
 // Average linear albedo of the ground at a point, without texture detail.
-export function groundColorAt(x, z, out = [0, 0, 0]) {
+// kind, if given, gets the shares of [sand, gravel, grass] there, for the tire sound. Pavement is left out of it.
+export function groundColorAt(x, z, out = [0, 0, 0], kind = null) {
   const q = closest(x, z)
   // Painted from the ground before its curves were banked, like the mesh (groundMesh.js).
   const h = heightFrom(x, z, q, false)
@@ -223,8 +224,16 @@ export function groundColorAt(x, z, out = [0, 0, 0]) {
   const [end, edge] = paveInside(q)
   const paved = smoothstep((end - 1.5) / 6) * smoothstep((edge - 0.4) / 3)
   const gravelAmt = worldGravelMask(x, z) * (w[0] + w[1]) * (1 - paved) * 0.28
-  const grassAmt = forestGrassMask(x, z, w[0] + w[1]) * (1 - paved) * 0.34
+  const lawn = forestGrassMask(x, z, w[0] + w[1])
+  const grassAmt = lawn * (1 - paved) * 0.34
   const wearAmt = smoothstep((turnWear(x, z, q, h) - 0.3) / 0.4) * (1 - paved) * WEAR_WEIGHT
+  if (kind) {
+    // Desert and dirt are stony. The worn line in the turns is packed sand.
+    const stony = clamp(w[0] + w[1], 0, 1) * (1 - wearAmt)
+    kind[0] = (1 - stony) * (1 - lawn)
+    kind[1] = stony * (1 - lawn)
+    kind[2] = lawn
+  }
   for (let c = 0; c < 3; c++) {
     out[c] = lerp(out[c], WEAR.avg[c] * WEAR.tint[c] * tint[c] * variation, wearAmt)
     out[c] = lerp(out[c], GRAVEL.avg[c] * GRAVEL.tint[c] * tint[c] * variation, gravelAmt)

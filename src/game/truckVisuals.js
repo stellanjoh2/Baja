@@ -7,6 +7,7 @@ import { clamp } from '../track/math.js'
 import { padInUse } from './input.js'
 import { previewRumbleOn, updateRumble } from './rumble.js'
 import { game } from './state.js'
+import { addExhaustLight, beginExhaustLights } from '../exhaustLights.js'
 import { settings } from '../settings.js'
 
 export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks }) {
@@ -25,6 +26,8 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
   const currVel = new THREE.Vector3()
   const tireContacts = CORNERS.map((corner) => ({
     x: 0, y: 0, z: 0, grounded: false, paved: false, slip: 0, front: wheels[corner].front, color: [0, 0, 0],
+    // Shares of [sand, gravel, grass] under the tire.
+    ground: [0, 1, 0],
   }))
 
   previewRumbleOn(padInUse)
@@ -66,6 +69,9 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       throttle: car.input.throttle,
       speed: Math.max(0, forward.dot(velocity)),
     })
+    beginExhaustLights(simDt)
+    addExhaustLight(model.position, forward, car.nitroVisual, truck.flame.glow)
+    for (const r of rivals.list) if (!r.gone) addExhaustLight(r.model.position, r.heading, r.nitroVisual, r.rig.flame.glow)
     if (truck.flame.bang) juice.crackle(model.position.x, model.position.z, truck.flame.bang, truck.flame.tip)
     if (truck.flame.soot > 0) {
       juice.exhaust(simDt, truck.flame.pipes, truck.flame.sootEmit, truck.flame.soot, velocity, forward)
@@ -85,7 +91,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       contact.grounded = !car.wet && vehicle.wheelIsInContact(i)
       contact.slip = vehicle.wheelSlip(i)
       contact.paved = onPavement(contact.x, contact.y, contact.z)
-      groundColorAt(contact.x, contact.z, contact.color)
+      groundColorAt(contact.x, contact.z, contact.color, contact.ground)
     })
     skidmarks.lay(simDt, 0, { contacts: tireContacts, velocity, heading: forward, brake: vehicle.brakePedal, handbrake: car.input.handbrake })
     rivals.list.forEach((r, i) => {

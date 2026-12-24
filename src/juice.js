@@ -66,7 +66,6 @@ const CRASH_FULL = 12
 // Physics steps and frames don't line up, so a scrape is held this long (s) after its last step.
 const SCRAPE_HOLD = 0.08
 const ENGINE_URL = '/sounds/engine-run.opus'
-const GRAVEL_URL = '/sounds/gravel.opus'
 const REV_URLS = [1, 2, 3, 4, 5].map((i) => `/sounds/engine-rev-${i}.opus`)
 // Cruise was lost under the wind. Idle stays small; driving is the loud part.
 const REV_LEVEL = 2.6
@@ -92,8 +91,6 @@ const SHIFT_TIME = 0.11
 const SHIFT_LEVEL = 0.5
 // A rival beside you, relative to the cockpit loop.
 const RIVAL_ENGINE = 0.62
-// Peaks near full scale. Full dirt pace stays under the engine.
-const GRAVEL_LEVEL = 1.05
 const START_CROWD_URL = '/sounds/735058__kevp888__240414_191448_it_supporters_during_basketball_game_in_florence.opus'
 // The wind take peaks around -39 dBFS, so this is mostly makeup. It stays a bed under the song.
 const WIND_LEVEL = 0.55 * 10 ** (22 / 20)
@@ -257,8 +254,6 @@ export function createJuice(scene) {
   const splashSample = { raw: null, buffer: null, decoding: null }
   const bumpSamples = BUMP_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
   const engineSample = { raw: null, buffer: null, decoding: null }
-  const gravelSample = { raw: null, buffer: null, decoding: null }
-  const gravelVoice = { source: null, gain: null, pan: null }
   const scrapeSample = { raw: null, buffer: null, decoding: null }
   const scrapeVoice = { source: null, gain: null, level: 0, pace: 0, hold: 0 }
   const revSamples = REV_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
@@ -271,7 +266,6 @@ export function createJuice(scene) {
     [SPLASH_URL, splashSample],
     ...BUMP_URLS.map((url, i) => [url, bumpSamples[i]]),
     [ENGINE_URL, engineSample],
-    [GRAVEL_URL, gravelSample],
     [SCRAPE_URL, scrapeSample],
     [POP_URL, popSample],
     ...REV_URLS.map((url, i) => [url, revSamples[i]]),
@@ -1285,7 +1279,6 @@ export function createJuice(scene) {
       decodeSample(splashSample)
       bumpSamples.forEach(decodeSample)
       decodeSample(engineSample)
-      decodeSample(gravelSample)
       decodeSample(popSample)
       decodeSample(rewardSample)
       revSamples.forEach(decodeSample)
@@ -1711,38 +1704,6 @@ export function createJuice(scene) {
     }
   }
 
-  function dirtShare(wheels) {
-    if (!wheels || !wheels.length) return 0
-    let dirt = 0
-    for (let i = 0; i < wheels.length; i++) {
-      if (wheels[i].grounded && !wheels[i].paved) dirt++
-    }
-    return dirt / wheels.length
-  }
-
-  function ensureGravel() {
-    if (gravelVoice.source || !nodes || !gravelSample.buffer) return
-    const now = ctx.currentTime
-    const hip = ctx.createBiquadFilter()
-    hip.type = 'highpass'
-    hip.frequency.value = 180
-    hip.Q.value = 0.7
-    const gain = ctx.createGain()
-    gain.gain.setValueAtTime(0, now)
-    const pan = ctx.createStereoPanner()
-    const source = ctx.createBufferSource()
-    source.buffer = gravelSample.buffer
-    source.loop = true
-    source.connect(hip)
-    hip.connect(gain)
-    gain.connect(pan)
-    pan.connect(nodes.buses.sfx)
-    source.start(now, 0.2)
-    gravelVoice.source = source
-    gravelVoice.gain = gain
-    gravelVoice.pan = pan
-  }
-
   function ensureRivalEngines(count) {
     while (rivalEngines.length < count) {
       const i = rivalEngines.length
@@ -1772,7 +1733,6 @@ export function createJuice(scene) {
       }
       if (muted) slide = 0
       decodeSample(engineSample)
-      decodeSample(gravelSample)
       revSamples.forEach(decodeSample)
       nodes.slideFilter.frequency.setTargetAtTime(1300 + slip * 1700, now, 0.05)
       nodes.slideGain.gain.setTargetAtTime(slide, now, 0.03)
@@ -1803,15 +1763,6 @@ export function createJuice(scene) {
         pan: self.pan,
       }, now, dt)
       updateScrape(dt, sample.paused, now)
-      ensureGravel()
-      if (gravelVoice.gain) {
-        const dirt = sample.paused || sample.airborne ? 0 : dirtShare(sample.wheels)
-        const roll = clamp((speed - 1.2) / 18, 0, 1)
-        const gravel = muted ? 0 : GRAVEL_LEVEL * dirt * roll * roll * self.hear
-        gravelVoice.gain.gain.setTargetAtTime(gravel, now, 0.08)
-        gravelVoice.source?.playbackRate.setTargetAtTime(0.94 + roll * 0.1, now, 0.12)
-        gravelVoice.pan.pan.setTargetAtTime(sample.spatial ? self.pan : 0, now, 0.08)
-      }
       if (muted || sample.paused) nodes.tires.silence(now)
       else nodes.tires.update(now, sample.wheels || [], speed, self.hear, sample.spatial ? self.pan : 0)
       for (let i = 0; i < rivalEngines.length; i++) {
@@ -1896,7 +1847,6 @@ export function createJuice(scene) {
       }
       nodes.slideGain.gain.setTargetAtTime(0, now, 0.015)
       nodes.tires.silence(now)
-      gravelVoice.gain?.gain.setTargetAtTime(0, now, 0.015)
       scrapeVoice.gain?.gain.setTargetAtTime(0, now, 0.015)
       nodes.windGain?.gain.setTargetAtTime(0, now, 0.015)
       musicGain?.gain.setTargetAtTime(0, now, 0.015)

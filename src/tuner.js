@@ -179,6 +179,8 @@ const ENV = [
   ]],
   ['Objects', [
     ['', [
+      ['nitroLight', 'Nitro light (0 is off)', 0, 4, 0.05],
+      ['popLight', 'Exhaust pop light (0 is off)', 0, 4, 0.05],
       ['carBrightness', 'Car brightness', 0.25, 2.5, 0.01],
       ['cruiseShipBrightness', 'Cruise ship brightness', 0, 3, 0.01],
       ['woodBrightness', 'Wood brightness', 0.25, 2.5, 0.01],

@@ -100,6 +100,8 @@ who holds a truck. Nothing else decides about health. Tests: `scripts/damage.tes
 | `bodyPose.js` | poses a crowd character by hands, feet and hips; `crowd.js` bakes the result as clips | 101 |
 | `pit/guns.js` | when each wheel gun runs, for the sound, sparks and crew | 22 |
 | `wheelGunSound.js` | the procedural wheel guns | 138 |
+| `exhaustLights.js` | the light behind each truck, cyan on nitro and orange when the exhaust pops, part of the sky light (`seaLight.js`) | 77 |
+| `groundSound.js` | procedural tire sound on sand, gravel and grass, by the ground under each wheel. Listen at `/sounds.html` | 324 |
 | `pit/marker.js` | the arrows in team color that show the player the way in, once it turns in or burns | 132 |
 | `fire/index.js` | what the game asks for: engine smoke and fire, extinguisher, wheel guns, explosion | 168 |
 | `fire/flight.js` | particles the graphics card flies by itself | 95 |

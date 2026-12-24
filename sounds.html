@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BOUNCE CLUB™ tire sounds</title>
+    <!-- Dev only: npx vite, then open /sounds.html. Not part of the build. -->
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #1c1814; color: #f6ecd2; font: 15px ui-sans-serif, system-ui; }
+      main { width: min(480px, calc(100vw - 32px)); display: grid; gap: 20px; }
+      h1 { margin: 0; font-size: 20px; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; }
+      button { padding: 10px 14px; border: 0; border-radius: 8px; background: #3a332c; color: inherit; cursor: pointer; font: 600 14px ui-sans-serif, system-ui; }
+      button[aria-pressed='true'] { background: #f6ecd2; color: #141210; }
+      label { display: grid; grid-template-columns: 90px 1fr 76px; gap: 12px; align-items: center; }
+      output { text-align: right; font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Tire sounds</h1>
+      <div class="row" id="ground"></div>
+      <label>Speed <input id="speed" type="range" min="0" max="130" value="70" /><output id="speedOut"></output></label>
+      <label>Slide <input id="slide" type="range" min="0" max="100" value="0" /><output id="slideOut"></output></label>
+      <div class="row"><button id="engine" aria-pressed="false">Engine</button><button id="play" aria-pressed="false">Play</button></div>
+    </main>
+    <script type="module" src="/src/soundPreview.js"></script>
+  </body>
+</html>

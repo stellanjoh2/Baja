@@ -102,6 +102,8 @@ export const LOOK = {
   woodBrightness: 1,
   woodSaturation: 1,
   cliffRock: true,
+  nitroLight: 1,
+  popLight: 1,
   flareElevation: 0.18,
   flareAzimuth: 54,
   flareColor: '#ffc966',

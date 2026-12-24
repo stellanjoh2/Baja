@@ -17,6 +17,7 @@ import {
 import { setAmbientDust } from '../ambientDust.js'
 import { setCruiseShipBrightness } from '../cruiseShip.js'
 import { setCliffRock } from '../track/cliffRock.js'
+import { setExhaustLights } from '../exhaustLights.js'
 import { setFoliageHue, setLeafFinish, setPalmBrightness, setWind } from '../flora.js'
 import { setGrassLook } from '../grass.js'
 import { LOOK } from '../look.js'
@@ -155,6 +156,7 @@ export async function createSky({ renderer, scene, debug }) {
     setCruiseShipBrightness(s.cruiseShipBrightness)
     setWoodLook(s.woodBrightness, s.woodSaturation)
     setCliffRock(s.cliffRock)
+    setExhaustLights(s.nitroLight, s.popLight)
     renderer.toneMappingExposure = s.exposure
     sun.color.set(s.sunColor)
     sun.intensity = s.sunIntensity

@@ -669,6 +669,8 @@ function createFlame(model) {
   const crack = { charge: 0, open: false, waitBoost: false, left: 0, wait: 0, heat: [0, 0], gas: false, soot: 0 }
   const api = {
     bang: 0,
+    // Light of the pops on the surroundings, 0..1 (exhaustLights.js).
+    glow: 0,
     tip: 0,
     soot: 0,
     pipes: jets,
@@ -683,6 +685,8 @@ function createFlame(model) {
         jet.scale.set(0.6 + level * 0.5, 0.6 + level * 0.5, level * flicker)
       }
       stepPops(on, dt, drive)
+      // Fades slower than the flames, so a burst of pops lights up as one flicker instead of a strobe.
+      api.glow = on ? 0 : Math.max(api.glow * Math.exp(-Math.max(0, dt) * 6), Math.sqrt(api.bang))
       const fade = Math.exp(-Math.max(0, dt) * 18)
       for (let i = 0; i < pops.length; i++) {
         crack.heat[i] *= fade
