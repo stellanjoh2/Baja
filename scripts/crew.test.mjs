@@ -18,7 +18,7 @@ assert.ok(GUNS.every((gun) => gun.at + gun.length < WORK))
 
 const geometry = new THREE.CylinderGeometry(0.54, 0.54, 0.3).rotateZ(Math.PI / 2).translate(0.12, 0, 0)
 const released = new Set()
-const people = BAY_FWD.map((f) => [[-3.6, -25], [3.6, -25], [-2.5, -31.1], [2.5, -31.1], [2.2, -25.6]].map(([df, l]) => {
+const people = BAY_FWD.map((f) => [[-3.6, -25], [3.6, -25], [-2.5, -31.1], [2.5, -31.1], [5.2, -26.25]].map(([df, l]) => {
   const p = framePoint(f + df, l)
   return { x: p.x, y: 0, z: p.z, yaw: 0, face: 0 }
 }))
@@ -121,6 +121,24 @@ for (let bay = 0; bay < 4; bay++) {
     crew.reset()
     assert.ok(Object.values(rig.wheels).every(isOn))
   }
+}
+// Nothing burns: the extinguisher stays at the tent, and the wheels start at once.
+{
+  const crew = createCrew(api, new THREE.Scene(), { geometry, material: new THREE.MeshBasicMaterial(), scale: SIZE })
+  const rig = rigAt(0)
+  for (let t = 0; t < 2; t += DT) { crew.ready(0, false); crew.update(DT) }
+  crew.work(0, rig, DOUSE)
+  let offAt = null
+  const helper = people[0][4]
+  for (let t = DOUSE + DT; t < WORK - 0.001; t += DT) {
+    crew.update(DT)
+    assert.ok(!crew.jet(0) && helper.wx === helper.x && helper.wz === helper.z, 'stays home')
+    if (offAt === null && !Object.values(rig.wheels).every(isOn)) offAt = t - DOUSE
+  }
+  assert.ok(Math.abs(offAt - PULL) < 0.05 && Object.values(rig.wheels).every(isOn))
+  crew.done(0)
+  for (let t = 0; t < 12; t += DT) crew.update(DT)
+  assert.ok(people[0].every((person) => released.has(person)), 'home again')
 }
 // The wheel in their arms is where the hub is as it comes off and as it goes on.
 for (const t of [PULL, SEAT - 1e-6]) {

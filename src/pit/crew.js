@@ -1,5 +1,5 @@
 // The five people of a pit crew. One runs out with an extinguisher as a truck comes in, and puts the fire out from in
-// front of it. The other four wait beside its box with a new wheel each until that is done, and change one wheel each.
+// front of it; if nothing burns they stay at the tent. The other four wait beside its box with a new wheel each until that is done, and change one wheel each.
 // Then they all cheer it off and run home. They are ordinary spectators (crowd.js), moved by hand for as long as it
 // lasts. How they move is in crewMoves.js, and what they carry is drawn by kit.js.
 import * as THREE from 'three/webgpu'
@@ -49,7 +49,7 @@ export function createCrew(crew, scene, wheel) {
     bay, all: people, people: people.slice(0, 4), firefighter: people[4],
     // Where the extinguisher's mouth is and points, while it runs.
     jet: { on: false, x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0 },
-    on: false, coming: 0, work: null, left: null, spots: null, truck: null,
+    fire: false, on: false, coming: 0, work: null, left: null, spots: null, truck: null,
   }))
 
   const matrix = new THREE.Matrix4()
@@ -286,6 +286,11 @@ export function createCrew(crew, scene, wheel) {
     const { firefighter: person, jet, work: t, left } = team
     const { box } = team.spots[0]
     jet.on = false
+    if (!team.fire) {
+      act(person, 'Idle', 1)
+      person.home = true
+      return
+    }
     person.grown = Math.min(1, person.grown + dt / 0.2)
     if (left !== null && left <= 0) {
       walkHome(person, dt, 'Fetch')
@@ -361,12 +366,15 @@ export function createCrew(crew, scene, wheel) {
   }
 
   return {
-    // The truck is on its way in. Say it again for as long as that is true.
-    ready(bay) {
+    // The truck is on its way in, burning or not. Say it again for as long as that is true.
+    ready(bay, fire = true) {
       const team = teams[bay]
       if (!team) return
       team.coming = GIVE_UP
-      if (team.on && team.left === null) return
+      if (team.on && team.left === null) {
+        team.fire ||= fire
+        return
+      }
       if (!team.on) {
         for (const person of team.all) {
           crew.hire(person)
@@ -375,11 +383,11 @@ export function createCrew(crew, scene, wheel) {
       }
       for (const person of team.all) Object.assign(person, { home: false, there: false, grown: 0, hop: undefined })
       showWheels(team)
-      Object.assign(team, { on: true, work: null, left: null, spots: plan(team), truck: null })
+      Object.assign(team, { on: true, fire, work: null, left: null, spots: plan(team), truck: null })
     },
-    // It stands still. rig: from rigTruck in truck.js.
-    work(bay, rig) {
-      if (teams[bay]?.on) Object.assign(teams[bay], { work: 0, truck: rig })
+    // It stands still. rig: from rigTruck in truck.js. at: where the clock of pitStop.js starts.
+    work(bay, rig, at = 0) {
+      if (teams[bay]?.on) Object.assign(teams[bay], { work: at, truck: rig })
     },
     // The extinguisher's jet: { x, y, z } and its direction { dx, dy, dz }, or null while it is not running.
     jet: (bay) => (teams[bay]?.jet.on ? teams[bay].jet : null),

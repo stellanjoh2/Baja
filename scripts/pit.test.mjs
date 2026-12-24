@@ -8,6 +8,7 @@ import { createTruckBody, createVehicle } from '../src/vehicle.js'
 import { BAY_FWD, BAY_LAT, BOX_LAT, boxPose, frameYaw, fromBox, onPitLane, TENT, toFrame, TURN_OFF_S } from '../src/pit/bays.js'
 import { PIT_SOLIDS } from '../src/pit/dressing.js'
 import { createLaneDriver } from '../src/pit/laneDriver.js'
+import { DOUSE } from '../src/pit/crewMoves.js'
 import { createPitStop, WORK } from '../src/pit/pitStop.js'
 import { GUNS } from '../src/pit/guns.js'
 import { wheelClunk, wheelGun } from '../src/wheelGunSound.js'
@@ -80,7 +81,10 @@ for (let bay = 0; bay < 4; bay++) {
       assert.ok(fromBox(bay, from.x, from.z) < 9)
       let done = false
       const stop = createPitStop(body, vehicle, { done: () => { done = true } })
-      stop.start(bay)
+      // The middle speed has no fire to put out, and is shorter by that much.
+      const fire = speed !== 11
+      const work = fire ? WORK : WORK - DOUSE
+      stop.start(bay, fire)
       let time = 0
       let standing = 0
       while (!done && time < WORK + 3) {
@@ -102,7 +106,7 @@ for (let bay = 0; bay < 4; bay++) {
         assert.ok(Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < 0.03, 'along the road')
       }
       assert.ok(done, 'the stop ends')
-      assert.ok(Math.abs(standing - WORK) < 0.1, `worked ${standing.toFixed(2)} s`)
+      assert.ok(Math.abs(standing - work) < 0.1, `worked ${standing.toFixed(2)} s`)
       assert.ok(body.isDynamic())
       // Let go: it rolls on along the lot by itself, upright and in bounds.
       for (let t = 0; t < 0.9; t += DT) {
