@@ -202,6 +202,16 @@ export function paddockCrew() {
   return people
 }
 
+// One more in front of each tent, who fetches the extinguisher. They stand where nothing is in the way to the front of
+// the box.
+export function paddockFirefighters() {
+  return BAY_FWD.map((fwd) => {
+    const at = framePoint(fwd + 2.2, BAY_LAT + 3.4)
+    const road = framePoint(fwd + 2.2, 0)
+    return { x: at.x, y: terrainHeight(at.x, at.z) - 0.04, z: at.z, yaw: Math.atan2(road.x - at.x, road.z - at.z) }
+  })
+}
+
 // Two mechanics waiting at the back of each tent. They run out to the box in front of it as a truck comes in.
 export function paddockMechanics() {
   const people = []

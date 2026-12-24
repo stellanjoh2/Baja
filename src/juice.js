@@ -9,6 +9,7 @@ import { createSplinters } from './splinters.js'
 import { createTireVoice, sliding } from './tireSound.js'
 import { createSunkMotor } from './sunkSound.js'
 import { createWoodThuds } from './woodSound.js'
+import { SPRAY } from './pit/crewMoves.js'
 import { createWheelGuns } from './wheelGunSound.js'
 import { assetUrl } from './assetUrl.js'
 import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from './puffs.js'
@@ -1446,6 +1447,7 @@ export function createJuice(scene) {
   }
 
   // The pits: 'stop' as the truck comes to rest, 'go' as it drives off. 'ignite': the engine catches fire.
+  // 'spray': the extinguisher, for as long as it runs.
   function pit(kind, x, z, involvesPlayer) {
     if (!nodes || muted || !ctx) return
     try {
@@ -1455,6 +1457,10 @@ export function createJuice(scene) {
         hiss('highpass', 2600, 5200, 0.3 * hear, 0.02, 0.35)
       } else if (kind === 'go') {
         hiss('bandpass', 700, 2300, 0.4 * hear, 0.05, 0.4)
+      } else if (kind === 'spray') {
+        // One burst fades too soon, so three overlap.
+        const long = SPRAY.until - SPRAY.from
+        for (const share of [0, 0.33, 0.66]) hiss('bandpass', 3400, 2200, 0.4 * hear, 0.05, long * 0.4, long * share)
       } else if (kind === 'ignite') {
         hiss('lowpass', 500, 2600, 0.9 * hear, 0.09, 0.7)
         tone('sine', 85, 38, 0.6 * hear, 0.02, 0.5)

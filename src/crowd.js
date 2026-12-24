@@ -12,7 +12,7 @@ import { nearTvVan } from './tvVan.js'
 import { onTerrace } from './neighbourhood.js'
 import { nearFence } from './fences.js'
 import { JUMP_S, nearBridge, nearestOnTrack, nearPaddock, nearStartArch, nearVillaLane, pointAtS, pointAtT, plotHeight, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
-import { paddockCrew, paddockMechanics, TEAM_COLORS } from './paddock.js'
+import { paddockCrew, paddockFirefighters, paddockMechanics, TEAM_COLORS } from './paddock.js'
 import { onPitLane } from './pit/bays.js'
 import { createBody } from './bodyPose.js'
 import { CREW_CLIPS, CREW_SCALE } from './pit/crewMoves.js'
@@ -1042,6 +1042,7 @@ export async function createCrowd(scene, waves = () => false) {
   // Last, so everyone before them keeps their looks.
   const mechanics = addCluster(paddockMechanics())
   const tvCrew = addCluster(tvCrewPeople(), { staff: true })
+  const firefighters = addCluster(paddockFirefighters())
   const cheer = await createCheer(clusters)
   const flashes = createFlashes(scene)
   const splash = createSplash(scene)
@@ -1396,9 +1397,10 @@ export async function createCrowd(scene, waves = () => false) {
   }
 
   // The pit crew at work (pit/crew.js): one person moved by hand, whom no truck can hit until released.
-  // Per bay: the two at the front corners, then the two at the back of the tent.
+  // Per bay: the two at the front corners, then the two at the back of the tent, then the one with the
+  // extinguisher.
   const bays = Array.from({ length: greeters.length / 2 }, (_, bay) => [
-    ...greeters.slice(bay * 2, bay * 2 + 2), ...mechanics.slice(bay * 2, bay * 2 + 2),
+    ...greeters.slice(bay * 2, bay * 2 + 2), ...mechanics.slice(bay * 2, bay * 2 + 2), firefighters[bay],
   ])
   // Shirt, shorts and cap in the truck's own color, all of one size and all with a cap.
   bays.forEach((people, bay) => {

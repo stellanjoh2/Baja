@@ -5,9 +5,10 @@
 import { framePoint } from '../track.js'
 import { clamp } from '../track/math.js'
 import { BOX_LAT, boxPose, toFrame } from './bays.js'
+import { DOUSE } from './crewMoves.js'
 
-// Seconds the crew has, from the truck standing still to driving off.
-export const WORK = 5
+// Seconds the crew has, from the truck standing still to driving off: first the fire, then the wheels.
+export const WORK = DOUSE + 5
 // How it leaves (m/s).
 const LAUNCH = 7.5
 // Waits no longer than this (s) for a truck in the box ahead.

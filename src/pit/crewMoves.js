@@ -12,6 +12,10 @@ const HUB = 0.565 / CREW_SCALE
 export const NEW_AT = { x: -1.12, z: 0.05 }
 export const OLD_AT = { x: 1.5, z: -0.2 }
 
+// Seconds into the stop: when the extinguisher runs, and when the fire is out and the other four start on the wheels.
+export const SPRAY = { from: 0.35, until: 1.85 }
+export const DOUSE = 2
+
 // Seconds into one person's change. They put the new wheel down first (until LAID). The gun runs from OFF and from ON.
 export const LAID = 0.42
 export const OFF = 0.75
@@ -153,6 +157,32 @@ export function cheer(t) {
   }
 }
 
+// The one with the extinguisher: the can hangs from the right hand, on the camera's side, and the horn is in the left.
+// can: its handle. horn: its grip, and how it points: up and to the left.
+const CAN = [-0.4, 0.62, 0.1]
+const withCan = (can, horn, pose) => ({ can, horn, pose: { ...pose, hands: { Right: [can[0], can[1] - 0.03, can[2]], Left: [horn[0], horn[1] - 0.05, horn[2]] } } })
+
+// Feet apart, leaning into it, sweeping the horn from side to side over the hood.
+export const SWEEP = 0.8
+export function spray(t) {
+  const side = Math.sin((t / SWEEP) * Math.PI * 2)
+  const jolt = Math.sin((t / SWEEP) * Math.PI * 22) * 0.006
+  return withCan([CAN[0], CAN[1] + jolt, CAN[2] - 0.04], [0.12 + side * 0.06, 0.86 + jolt, 0.44, 0.3, side * 0.24], {
+    hips: [0, 0.35, -0.03], lean: 0.12, twist: side * 0.16, look: -side * 0.08, feet: { Left: [0.24, 0.1, -0.22], Right: [-0.22, 0.1, 0.26] },
+  })
+}
+// Standing by, on their toes.
+export function standBy(t) {
+  const bob = Math.sin((t / HOLD) * Math.PI * 2) * 0.014
+  return withCan([CAN[0], CAN[1] + bob, CAN[2]], [0.2, 0.72 + bob, 0.36, 0.1, -0.15], { hips: [0, 0.4 + bob, 0], lean: 0.02, feet: FEET })
+}
+export const fetch = () => withCan(CAN, [0.24, 0.72, 0.32, 0.5, -0.2], { lean: 0.06 })
+// With the hands of cheer().
+export function cheerCan(t) {
+  const { pose } = cheer(t)
+  return { can: pose.hands.Right, horn: [...pose.hands.Left, 1.3, 0], pose }
+}
+
 // Laid over the running clip: arms round a wheel, and the gun on the hip.
 export const carry = () => ({ gun: HOLSTER, wheel: CARRIED, pose: { lean: -0.1, hands: handsOnWheel(CARRIED) } })
 export const holstered = HOLSTER
@@ -162,5 +192,8 @@ export const CREW_CLIPS = [
   { name: 'Change', length: LENGTH, pose: (t) => change(t).pose },
   { name: 'Hold', length: HOLD, pose: (t) => hold(t).pose },
   { name: 'Cheer', length: HOP, pose: (t) => cheer(t).pose },
+  { name: 'Spray', length: SWEEP, pose: (t) => spray(t).pose },
+  { name: 'StandBy', length: HOLD, pose: (t) => standBy(t).pose },
+  { name: 'Fetch', over: 'Run', pose: () => fetch().pose },
   { name: 'Carry', over: 'Run', pose: () => carry().pose },
 ]

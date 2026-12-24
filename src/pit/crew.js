@@ -1,11 +1,12 @@
-// The four people of a pit crew: they run out with a new wheel each as a truck comes in, wait beside its box, change
-// one wheel each, cheer it off and run home. They are ordinary spectators (crowd.js), moved by hand for as long as it
+// The five people of a pit crew. One runs out with an extinguisher as a truck comes in, and puts the fire out from in
+// front of it. The other four wait beside its box with a new wheel each until that is done, and change one wheel each.
+// Then they all cheer it off and run home. They are ordinary spectators (crowd.js), moved by hand for as long as it
 // lasts. How they move is in crewMoves.js, and what they carry is drawn by kit.js.
 import * as THREE from 'three/webgpu'
 import { terrainHeight } from '../track.js'
 import { CORNERS } from '../truck.js'
 import { boxPose } from './bays.js'
-import { carry, change, cheer, CREW_SCALE, DROP, FAR, GRAB, HOLD, hold, holstered, HOP, LAID, LENGTH, NEW_AT, OLD_AT, PULL, SEAT, WAITING } from './crewMoves.js'
+import { carry, change, cheer, cheerCan, CREW_SCALE, DOUSE, DROP, FAR, fetch, GRAB, HOLD, hold, holstered, HOP, LAID, LENGTH, NEW_AT, OLD_AT, PULL, SEAT, SPRAY, spray, standBy, SWEEP, WAITING } from './crewMoves.js'
 import { GAPS, WHEELS } from './guns.js'
 import { createKit } from './kit.js'
 import { WORK } from './pitStop.js'
@@ -24,6 +25,14 @@ const GIVE_UP = 2
 // The old wheel's flight to the ground (s), and how high it lies.
 const FLIGHT = 0.45
 const LYING = 0.17
+// Where the one with the extinguisher stands to use it, and out of the truck's way before and after, on the tents' side.
+// In truck space (x is left), from the middle of the box.
+const FRONT = { x: -0.5, z: 4.3 }
+const ASIDE = { x: -2.9, z: 5.4 }
+// The middle of the hood, and how far the horn's mouth is from the hand (model m).
+const HOOD_Z = 1.35
+const MOUTH = 0.34
+const WALK = 2.6
 const UP = new THREE.Vector3(0, 1, 0)
 
 const turnTo = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from))
@@ -36,7 +45,12 @@ export function createCrew(crew, scene, wheel) {
   const middle = wheel.geometry.boundingBox.getCenter(new THREE.Vector3())
   const size = wheel.scale
   const reach = Math.abs(middle.x) * size
-  const teams = crew.bays.map((people, bay) => ({ bay, people, on: false, coming: 0, work: null, left: null, spots: null, truck: null }))
+  const teams = crew.bays.map((people, bay) => ({
+    bay, all: people, people: people.slice(0, 4), firefighter: people[4],
+    // Where the extinguisher's mouth is and points, while it runs.
+    jet: { on: false, x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0 },
+    on: false, coming: 0, work: null, left: null, spots: null, truck: null,
+  }))
 
   const matrix = new THREE.Matrix4()
   const offset = new THREE.Matrix4()
@@ -134,6 +148,17 @@ export function createCrew(crew, scene, wheel) {
     euler.set(-up, person.wyaw + turn, 0)
     kit.gun(matrix.compose(toWorld(person, [x, y, z], place), quat.setFromEuler(euler), scale.setScalar(CREW_SCALE * grow)))
   }
+  // The can, the horn and the hose between them.
+  const hoseFrom = new THREE.Vector3()
+  function drawCan(person, { can, horn }, grow = 1) {
+    const [x, y, z, up, turn] = horn
+    quat.setFromEuler(euler.set(0, person.wyaw, 0))
+    kit.can(matrix.compose(toWorld(person, can, hoseFrom), quat, scale.setScalar(CREW_SCALE * grow)))
+    hoseFrom.y -= 0.05
+    quat.setFromEuler(euler.set(-up, person.wyaw + turn, 0))
+    kit.horn(matrix.compose(toWorld(person, [x, y, z], place), quat, scale.setScalar(CREW_SCALE * grow)))
+    kit.hose(hoseFrom, place, grow)
+  }
   // at: its middle. The outer face looks back at whoever holds it. spin: the way the truck's own wheel is turned.
   const facing = (yaw, spin, out) => out.setFromEuler(euler.set(0, yaw + Math.PI / 2, 0)).multiply(lying.setFromAxisAngle(place.set(1, 0, 0), spin))
   function drawWheel(at, turned, grow = 1) {
@@ -162,9 +187,9 @@ export function createCrew(crew, scene, wheel) {
 
   // One person's wheel change, t seconds in.
   function changeWheel(person, spot, t, dt) {
-    const now = change(Math.min(t, LENGTH))
+    const now = change(Math.max(0, Math.min(t, LENGTH)))
     const [x, z] = standAt(spot, now.back)
-    // Whoever is late runs the last bit, wheel in arms.
+    // Whoever is late runs the last bit, wheel in arms. t is negative until the fire is out.
     if (!person.there && !goRound(person, dt, spot, x, z)) {
       act(person, 'Carry', 1.5)
       drawGun(person, holstered)
@@ -175,6 +200,7 @@ export function createCrew(crew, scene, wheel) {
     person.wx = x
     person.wz = z
     person.wyaw += turnTo(person.wyaw, spot.yaw) * (1 - Math.exp(-22 * dt))
+    if (t < 0) return standReady(person, spot, dt)
     pose(person, 'Change', t)
     drawGun(person, now.gun)
     if (now.wheel) {
@@ -212,14 +238,14 @@ export function createCrew(crew, scene, wheel) {
     team.spots.forEach((spot, i) => {
       if (team.left === null) meet(team, spot)
       const person = team.people[i]
-      const t = team.work - GAPS[spot.wheel]
+      const t = team.work - DOUSE - GAPS[spot.wheel]
       looseWheels(spot, t, team.left === null ? 1 : Math.min(1, 1 + team.left / TIDY))
-      if (t < LENGTH) changeWheel(person, spot, Math.max(0, t), dt)
+      if (t < LENGTH) changeWheel(person, spot, t, dt)
       else celebrate(team, person, spot, dt)
     })
     if (team.left === null) {
       showWheels(team, (wheel) => {
-        const t = team.work - GAPS[wheel]
+        const t = team.work - DOUSE - GAPS[wheel]
         return t < PULL || t >= SEAT
       })
     }
@@ -234,13 +260,65 @@ export function createCrew(crew, scene, wheel) {
     drawGun(person, cheer(person.hop).gun)
   }
 
-  function goHome(person, dt) {
-    person.home = goTo(person, dt, person.x, person.z, 2.6)
+  function walkHome(person, dt, clip) {
+    person.home = goTo(person, dt, person.x, person.z, WALK)
     if (person.home) {
       act(person, 'Idle', 1)
       person.wyaw += turnTo(person.wyaw, person.yaw) * (1 - Math.exp(-12 * dt))
-    } else act(person, 'Run', 0.75)
+    } else act(person, clip, 0.75)
+  }
+  function goHome(person, dt) {
+    walkHome(person, dt, 'Run')
     drawGun(person, holstered)
+  }
+
+  // Beside the box with the new wheel in their arms.
+  function standReady(person, spot, dt, grow = 1) {
+    person.hop = ((person.hop ?? spot.wheel * 0.13) + dt) % HOLD
+    pose(person, 'Hold', person.hop)
+    const held = hold(person.hop)
+    drawGun(person, held.gun, grow)
+    drawWheel(toWorld(person, held.wheel, from), facing(person.wyaw, 0, quat), grow)
+  }
+
+  // The one with the extinguisher, all the way from the tent and back.
+  function fightFire(team, dt) {
+    const { firefighter: person, jet, work: t, left } = team
+    const { box } = team.spots[0]
+    jet.on = false
+    person.grown = Math.min(1, person.grown + dt / 0.2)
+    if (left !== null && left <= 0) {
+      walkHome(person, dt, 'Fetch')
+      drawCan(person, fetch())
+      return
+    }
+    const sin = Math.sin(box.yaw)
+    const cos = Math.cos(box.yaw)
+    const inFront = t !== null && t < DOUSE
+    const { x, z } = inFront ? FRONT : ASIDE
+    const pace = t === null || inFront ? RUN : WALK
+    if (!goTo(person, dt, box.x + cos * x + sin * z, box.z - sin * x + cos * z, pace)) {
+      act(person, 'Fetch', pace === RUN ? 1.4 : 0.75)
+      drawCan(person, fetch(), person.grown)
+      return
+    }
+    const toHood = turnTo(person.wyaw, Math.atan2(box.x + sin * HOOD_Z - person.wx, box.z + cos * HOOD_Z - person.wz))
+    person.wyaw += toHood * (1 - Math.exp(-18 * dt))
+    person.hop = (person.hop ?? 0) + dt
+    const spraying = inFront && Math.abs(toHood) < 0.25 && t >= SPRAY.from && t < SPRAY.until
+    const [name, move, length] = spraying ? ['Spray', spray, SWEEP] : left !== null ? ['Cheer', cheerCan, HOP] : ['StandBy', standBy, HOLD]
+    const now = move(person.hop % length)
+    pose(person, name, person.hop % length)
+    drawCan(person, now, person.grown)
+    if (!spraying) return
+    const [hx, hy, hz, up, turn] = now.horn
+    const yaw = person.wyaw + turn
+    const flat = Math.cos(up)
+    Object.assign(jet, { on: true, dx: Math.sin(yaw) * flat, dy: Math.sin(up), dz: Math.cos(yaw) * flat })
+    toWorld(person, [hx, hy, hz], place)
+    jet.x = place.x + jet.dx * MOUTH * CREW_SCALE
+    jet.y = place.y + jet.dy * MOUTH * CREW_SCALE
+    jet.z = place.z + jet.dz * MOUTH * CREW_SCALE
   }
 
   // On their way out, and waiting.
@@ -248,13 +326,12 @@ export function createCrew(crew, scene, wheel) {
     const [x, z] = standAt(spot, WAITING)
     // Out of nothing, but quickly: they picked it up in the tent.
     person.grown = Math.min(1, person.grown + dt / 0.2)
-    let held = carry()
     if (goTo(person, dt, x, z, RUN)) {
       person.wyaw += turnTo(person.wyaw, spot.yaw) * (1 - Math.exp(-14 * dt))
-      person.hop = ((person.hop ?? spot.wheel * 0.13) + dt) % HOLD
-      pose(person, 'Hold', person.hop)
-      held = hold(person.hop)
-    } else act(person, 'Carry', 1.4)
+      return standReady(person, spot, dt, person.grown)
+    }
+    act(person, 'Carry', 1.4)
+    const held = carry()
     drawGun(person, held.gun, person.grown)
     drawWheel(toWorld(person, held.wheel, from), facing(person.wyaw, 0, quat), person.grown)
   }
@@ -268,8 +345,9 @@ export function createCrew(crew, scene, wheel) {
       if (team.left !== null) team.left -= dt
       if (team.work !== null) work(team, dt)
       else team.people.forEach((person, i) => (team.left === null ? comeOut(person, team.spots[i], dt) : goHome(person, dt)))
-      for (const person of team.people) crew.pose(person, person.wx, footing(person), person.wz, person.wyaw, 0)
-      if (team.left !== null && team.left <= -TIDY && team.people.every((person) => person.home)) free(team)
+      fightFire(team, dt)
+      for (const person of team.all) crew.pose(person, person.wx, footing(person), person.wz, person.wyaw, 0)
+      if (team.left !== null && team.left <= -TIDY && team.all.every((person) => person.home)) free(team)
     }
     kit.finish()
   }
@@ -278,7 +356,8 @@ export function createCrew(crew, scene, wheel) {
     showWheels(team)
     team.on = false
     team.truck = null
-    for (const person of team.people) crew.release(person)
+    team.jet.on = false
+    for (const person of team.all) crew.release(person)
   }
 
   return {
@@ -289,12 +368,12 @@ export function createCrew(crew, scene, wheel) {
       team.coming = GIVE_UP
       if (team.on && team.left === null) return
       if (!team.on) {
-        for (const person of team.people) {
+        for (const person of team.all) {
           crew.hire(person)
           Object.assign(person, { wx: person.x, wz: person.z, wyaw: person.face, doing: '' })
         }
       }
-      for (const person of team.people) Object.assign(person, { home: false, there: false, grown: 0, hop: undefined })
+      for (const person of team.all) Object.assign(person, { home: false, there: false, grown: 0, hop: undefined })
       showWheels(team)
       Object.assign(team, { on: true, work: null, left: null, spots: plan(team), truck: null })
     },
@@ -302,6 +381,8 @@ export function createCrew(crew, scene, wheel) {
     work(bay, rig) {
       if (teams[bay]?.on) Object.assign(teams[bay], { work: 0, truck: rig })
     },
+    // The extinguisher's jet: { x, y, z } and its direction { dx, dy, dz }, or null while it is not running.
+    jet: (bay) => (teams[bay]?.jet.on ? teams[bay].jet : null),
     // It has gone, with all its wheels.
     done(bay) {
       const team = teams[bay]

@@ -1,10 +1,10 @@
-// The pit crew's wheel change (src/pit/crew.js) without a picture: every truck wheel comes off once and is back on
+// The pit crew at work (src/pit/crew.js) without a picture: the fire is put out before anyone touches a wheel, every truck wheel comes off once and is back on
 // before it drives, the wheel in somebody's hands meets the hub, heads stay clear of the truck, and everyone gets home.
 import assert from 'node:assert/strict'
 import * as THREE from 'three/webgpu'
 import { BAY_FWD, boxPose, toFrame } from '../src/pit/bays.js'
 import { createCrew } from '../src/pit/crew.js'
-import { change, CREW_SCALE, LENGTH, PULL, SEAT } from '../src/pit/crewMoves.js'
+import { change, CREW_SCALE, DOUSE, LENGTH, PULL, SEAT, SPRAY } from '../src/pit/crewMoves.js'
 import { PIT_SOLIDS } from '../src/pit/dressing.js'
 import { GAPS, GUNS } from '../src/pit/guns.js'
 import { WORK } from '../src/pit/pitStop.js'
@@ -12,12 +12,13 @@ import { framePoint } from '../src/track.js'
 
 const DT = 1 / 60
 const SIZE = 1.05
-assert.ok(LENGTH + Math.max(...GAPS) < WORK, 'done before the truck goes')
+assert.ok(SPRAY.until < DOUSE && GUNS.every((gun) => gun.at > DOUSE), 'fire first')
+assert.ok(DOUSE + LENGTH + Math.max(...GAPS) < WORK, 'done before the truck goes')
 assert.ok(GUNS.every((gun) => gun.at + gun.length < WORK))
 
 const geometry = new THREE.CylinderGeometry(0.54, 0.54, 0.3).rotateZ(Math.PI / 2).translate(0.12, 0, 0)
 const released = new Set()
-const people = BAY_FWD.map((f) => [[-3.6, -25], [3.6, -25], [-2.5, -31.1], [2.5, -31.1]].map(([df, l]) => {
+const people = BAY_FWD.map((f) => [[-3.6, -25], [3.6, -25], [-2.5, -31.1], [2.5, -31.1], [2.2, -25.6]].map(([df, l]) => {
   const p = framePoint(f + df, l)
   return { x: p.x, y: 0, z: p.z, yaw: 0, face: 0 }
 }))
@@ -74,9 +75,21 @@ for (let bay = 0; bay < 4; bay++) {
     assert.equal(loose.count, 4)
     crew.work(bay, rig)
     const off = [0, 0, 0, 0]
+    let sprayed = 0
+    const hood = new THREE.Vector3(0, 1.6, 1.35).applyMatrix4(rig.model.matrixWorld)
     let most = 0
     for (let t = DT; t < WORK - 0.001; t += DT) {
       crew.update(DT)
+      const jet = crew.jet(bay)
+      if (jet) {
+        sprayed += DT
+        assert.ok(t < DOUSE && Object.values(rig.wheels).every(isOn), 'fire first')
+        // Straight along the jet, how far it misses the middle of the hood.
+        const way = new THREE.Vector3(jet.dx, jet.dy, jet.dz)
+        const to = hood.clone().sub(jet)
+        const along = to.dot(way)
+        assert.ok(along > 1.5 && along < 3.5 && to.addScaledVector(way, -along).length() < 1.1, 'at the hood')
+      }
       Object.values(rig.wheels).forEach((part, i) => {
         if (!isOn(part)) off[i] += DT
       })
@@ -87,6 +100,11 @@ for (let bay = 0; bay < 4; bay++) {
         assert.ok(Math.abs(head.x) > 1.3 || Math.abs(head.z) > 2.6, `bay ${bay}, notice ${notice}, ${t.toFixed(2)} s: a face ${Math.abs(head.x).toFixed(2)} m from the middle`)
       }
     }
+    assert.ok(sprayed > 1.2, `sprayed for ${sprayed.toFixed(2)} s`)
+    // Out of the truck's way as it leaves.
+    const last = people[bay][4]
+    head.set(last.wx, 0, last.wz).applyMatrix4(toTruck)
+    assert.ok(Math.abs(head.x) > 1.8, 'clear of the way out')
     for (const seconds of off) assert.ok(Math.abs(seconds - (SEAT - PULL)) < 0.05, `off for ${seconds.toFixed(2)} s`)
     assert.ok(most <= 8)
     assert.ok(Object.values(rig.wheels).every(isOn), 'all wheels on')
@@ -98,7 +116,7 @@ for (let bay = 0; bay < 4; bay++) {
     // Broken off halfway, as by a restart: the truck gets its wheels back.
     crew.ready(bay)
     crew.work(bay, rig)
-    for (let t = 0; t < (PULL + SEAT) / 2; t += DT) crew.update(DT)
+    for (let t = 0; t < DOUSE + (PULL + SEAT) / 2; t += DT) crew.update(DT)
     assert.ok(!Object.values(rig.wheels).every(isOn))
     crew.reset()
     assert.ok(Object.values(rig.wheels).every(isOn))
@@ -109,5 +127,5 @@ for (const t of [PULL, SEAT - 1e-6]) {
   const now = change(t)
   assert.ok(Math.abs(now.wheel[2] * CREW_SCALE - now.back) < 0.01 && Math.abs(now.wheel[0]) < 0.01)
 }
-for (const name of ['Carry', 'Hold', 'Change', 'Cheer', 'Run']) assert.ok(clips.has(name), name)
+for (const name of ['Carry', 'Hold', 'Change', 'Cheer', 'Run', 'Fetch', 'StandBy', 'Spray']) assert.ok(clips.has(name), name)
 console.log('crew ok')

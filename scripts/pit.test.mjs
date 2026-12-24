@@ -83,7 +83,7 @@ for (let bay = 0; bay < 4; bay++) {
       stop.start(bay)
       let time = 0
       let standing = 0
-      while (!done && time < 8) {
+      while (!done && time < WORK + 3) {
         stop.step(DT)
         world.step()
         time += DT

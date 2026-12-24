@@ -82,6 +82,17 @@ export function createFire(scene) {
     }
   }
 
+  // The extinguisher's jet, from its mouth { x, y, z } along { dx, dy, dz }: thin and fast, and wide where it lands.
+  function spray(debt, dt, jet) {
+    for (let n = due(debt, 'spray', 70, dt); n > 0; n--) {
+      const speed = rand(8.5, 10.5)
+      const late = Math.random() * dt * speed
+      puffs.smoke(jet.x + jet.dx * late, jet.y + jet.dy * late, jet.z + jet.dz * late,
+        jet.dx * speed + rand(-0.6, 0.6), jet.dy * speed + rand(-0.5, 0.5), jet.dz * speed + rand(-0.6, 0.6),
+        { life: rand(0.45, 0.65), size0: 0.14, size1: rand(0.9, 1.4), kind: WHITE, drag: 2.2, pull: -0.6, strength: 0.85 })
+    }
+  }
+
   // A wheel gun biting: a few short sparks at a wheel.
   function wrench(x, y, z, nx, nz) {
     for (let i = 0; i < 5; i++) {
@@ -155,7 +166,7 @@ export function createFire(scene) {
   }
 
   return {
-    engine, douse, wrench, explode,
+    engine, douse, spray, wrench, explode,
     update(dt) {
       puffs.update(dt)
       blobs.update(dt)
