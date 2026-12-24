@@ -30,6 +30,8 @@ export const SECTIONS = [
     items: [
       { key: 'bloom', label: 'Bloom', type: 'toggle', default: true },
       { key: 'ambientOcclusion', label: 'Ambient occlusion', type: 'toggle', default: true },
+      { key: 'reflections', label: 'Puddle reflections', type: 'toggle', default: true,
+        hint: 'Trucks and palms mirrored in the wet road by the sea. Off shows only the sky' },
       { key: 'sunFlare', label: 'Sun flare', type: 'toggle', default: true },
       { key: 'lensDirt', label: 'Lens dirt', type: 'toggle', default: true },
       { key: 'tiltShift', label: 'Tilt-shift blur', type: 'toggle', default: true },

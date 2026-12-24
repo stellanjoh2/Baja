@@ -1,4 +1,5 @@
 // Marks the tires leave while a truck brakes or drifts: black rubber on asphalt, brown scuffs on dirt and sand.
+// Wet tires print too (puddleSplash.js), in a set of their own that dries off the road.
 // One mesh and one draw for every truck. The CPU writes a piece of a mark once, as the tire lays it, and the
 // shader fades it, so marks on the ground cost no work per frame.
 import * as THREE from 'three/webgpu'
@@ -38,6 +39,10 @@ const RUBBER = [0.13, 0.13, 0.14]
 const SCUFF = [0.44, 0.33, 0.25]
 // How much of that shows, on both. 1 looked too dark.
 const DARKNESS = 0.8
+// Water on the road, and how long it stays whole and until it has dried (s).
+const WATER = [0.36, 0.35, 0.36]
+const DRY_HOLD = 3.5
+const DRY_GONE = 11
 
 const ramp = (v, [from, to]) => {
   const t = clamp((v - from) / (to - from), 0, 1)
@@ -106,7 +111,7 @@ function grainTexture() {
   return map
 }
 
-function markMaterial(clock, laid, fogRange) {
+function markMaterial(clock, laid, fogRange, { wet, hold, gone }) {
   // Multiplies what is drawn already, and leaves the frame's alpha alone: that carries the ambient
   // occlusion marks (aoMarks.js).
   const material = new THREE.MeshBasicNodeMaterial({
@@ -120,8 +125,8 @@ function markMaterial(clock, laid, fogRange) {
   const born = attribute('born', 'vec2')
   const age = clock.sub(born.x)
   // Gone ones shrink to nothing, so they cost no pixels.
-  material.positionNode = age.greaterThan(GONE + 1).select(vec3(0), positionGeometry)
-  const left = smoothstep(HOLD, GONE, age).oneMinus()
+  material.positionNode = age.greaterThan(gone + 1).select(vec3(0), positionGeometry)
+  const left = smoothstep(hold, gone, age).oneMinus()
     .mul(smoothstep(POOL * 0.75, POOL * 0.97, laid.sub(born.y)).oneMinus())
   const strength = varying(mark.z.mul(left))
   const paved = varying(mark.w)
@@ -136,14 +141,23 @@ function markMaterial(clock, laid, fogRange) {
   // Dirt: pushed about, so its edge is ragged and patches stay bare.
   const scuff = smoothstep(1, 0.6, out.add(grain.g.sub(0.5).mul(0.55)))
     .mul(grain.g.mul(0.9).add(0.45).min(1))
+  // Water: the tire's blocks in rows, slanting out from the middle, run together where there is plenty.
+  const row = varying(mark.y).div(0.17).add(out.mul(0.7)).fract().sub(0.5).abs().mul(2)
+  const blocks = smoothstep(0.12, 0.45, row).mul(smoothstep(0.03, 0.14, abs(out.sub(0.42))))
+  const print = smoothstep(1, 0.8, out.add(grain.g.sub(0.5).mul(0.2)))
+    .mul(mix(blocks.mul(0.75).add(0.25), float(1), smoothstep(0.55, 1, strength)))
+    .mul(grain.g.mul(0.6).add(0.6).min(1))
   // Fades with the fog, which is in the ground's color already.
   const clear = smoothstep(fogRange.x, fogRange.y, positionView.z.negate()).oneMinus()
-  const cover = mix(scuff, rubber, paved).mul(strength).mul(clear).mul(DARKNESS)
-  material.colorNode = mix(vec3(1), mix(vec3(...SCUFF), vec3(...RUBBER), paved), cover)
+  const cover = (wet ? print : mix(scuff, rubber, paved)).mul(strength).mul(clear).mul(DARKNESS)
+  material.colorNode = mix(vec3(1), wet ? vec3(...WATER) : mix(vec3(...SCUFF), vec3(...RUBBER), paved), cover)
   return material
 }
 
-export function createSkidmarks(scene, trucks) {
+// wet: the prints of wet tires, for which lay() is told how wet each one is.
+export function createSkidmarks(scene, trucks, { wet = false } = {}) {
+  const hold = wet ? DRY_HOLD : HOLD
+  const gone = wet ? DRY_GONE : GONE
   const clock = uniform(0)
   const laid = uniform(0)
   const fogRange = uniform(new THREE.Vector2(90, 240))
@@ -159,8 +173,8 @@ export function createSkidmarks(scene, trucks) {
   geometry.setAttribute('mark', mark)
   geometry.setAttribute('born', born)
   geometry.setIndex(new THREE.BufferAttribute(index, 1))
-  const mesh = new THREE.Mesh(geometry, markMaterial(clock, laid, fogRange))
-  mesh.name = 'Skidmarks'
+  const mesh = new THREE.Mesh(geometry, markMaterial(clock, laid, fogRange, { wet, hold, gone }))
+  mesh.name = wet ? 'WetTracks' : 'Skidmarks'
   mesh.frustumCulled = false
   mesh.renderOrder = -2 // on the ground: under the water, the dust and everything else see-through
   // Visible until the first update, so its shader compiles behind the loading screen.
@@ -303,11 +317,11 @@ export function createSkidmarks(scene, trucks) {
   return {
     mesh,
     // One truck for one frame. contacts: its four wheels, with x, y, z where each touches, grounded, paved and front.
-    // brake: the pedal, 0 to 1.
+    // brake: the pedal, 0 to 1. levels: how strongly each wheel marks, instead of working it out.
     lay(dt, truck, state) {
       if (dt <= 0) return
-      const { front, rear } = markStrength(state)
-      state.contacts.forEach((contact, i) => layTire(dt, tires[truck][i], contact, contact.front ? front : rear, state.heading))
+      const { front, rear } = state.levels ? {} : markStrength(state)
+      state.contacts.forEach((contact, i) => layTire(dt, tires[truck][i], contact, state.levels?.[i] ?? (contact.front ? front : rear), state.heading))
     },
     // Once a frame, after every truck.
     update(dt) {
@@ -324,7 +338,7 @@ export function createSkidmarks(scene, trucks) {
         }
         laid.value = count
         dirtyFrom = Infinity
-        restAt = clock.value + GONE + 1
+        restAt = clock.value + gone + 1
       }
       clock.value += dt
       mesh.visible = clock.value < restAt

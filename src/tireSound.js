@@ -19,6 +19,11 @@ const REAR_SLIP = 4.5
 const FRONT_SPAN = 6
 const REAR_SPAN = 8
 
+// Water under the tires: loud in a puddle, and a thin hiss off wet tires after it.
+const WATER_LEVEL = 1.5
+const WET_LEVEL = 0.3
+const WATER_SPEED = 20
+
 // Into the sfx bus. A full screech cuts through the engine around its own pitch.
 const SKID_LEVEL = 1.8 * 10 ** (10 / 20)
 
@@ -138,7 +143,15 @@ export function createTireVoice(ctx) {
   const skid = gain(ctx, 0)
   ring.connect(soft).connect(skid).connect(out)
 
+  // Water: the same patchy noise played faster, wide and bright.
+  const wash = loop(ctx, scrub.buffer)
+  wash.playbackRate.value = 1.7
+  const washBand = filter(ctx, 'bandpass', 1800, 0.35)
+  const water = gain(ctx, 0)
+  wash.connect(washBand).connect(water).connect(out)
+
   const t = ctx.currentTime
+  wash.start(t, 2)
   shake.start(t)
   scrub.start(t)
   for (const tone of tones) tone.osc.start(t)
@@ -156,11 +169,23 @@ export function createTireVoice(ctx) {
         for (const { osc, ratio } of tones) osc.frequency.setTargetAtTime(hz * ratio, now, 0.09)
         ring.frequency.setTargetAtTime(hz * 1.1, now, 0.09)
       }
+      const pace = clamp(speed / WATER_SPEED, 0, 1)
+      let deep = 0
+      let damp = 0
+      for (const w of wheels) {
+        if (!w.grounded) continue
+        deep = Math.max(deep, w.water ?? 0)
+        damp += (w.wet ?? 0) / 4
+      }
+      const splashing = Math.max(WATER_LEVEL * deep, WET_LEVEL * damp) * pace * hear
+      water.gain.setTargetAtTime(splashing, now, deep ? 0.02 : 0.12)
+      washBand.frequency.setTargetAtTime(deep ? 1100 + 900 * pace : 3200, now, 0.08)
       out.pan.setTargetAtTime(pan, now, 0.08)
     },
     silence(now) {
       ground.silence(now)
       skid.gain.setTargetAtTime(0, now, 0.015)
+      water.gain.setTargetAtTime(0, now, 0.015)
     },
   }
 }

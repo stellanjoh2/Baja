@@ -10,7 +10,7 @@ import { game } from './state.js'
 import { addExhaustLight, beginExhaustLights } from '../exhaustLights.js'
 import { settings } from '../settings.js'
 
-export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks }) {
+export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks, puddleSplash }) {
   const { model, truck, body, vehicle, nitro, velocity, forward } = car
   const { crowd, heli } = props
   const wheels = truck.wheels
@@ -94,11 +94,14 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       groundColorAt(contact.x, contact.z, contact.color, contact.ground)
     })
     skidmarks.lay(simDt, 0, { contacts: tireContacts, velocity, heading: forward, brake: vehicle.brakePedal, handbrake: car.input.handbrake })
+    puddleSplash.drive(simDt, 0, { contacts: tireContacts, velocity, heading: forward, player: true })
     rivals.list.forEach((r, i) => {
       if (r.gone) return
       skidmarks.lay(simDt, i + 1, { contacts: r.contacts, velocity: r.velocity, heading: r.heading, brake: r.vehicle.brakePedal, handbrake: r.racer.input.handbrake })
+      puddleSplash.drive(simDt, i + 1, { contacts: r.contacts, velocity: r.velocity, heading: r.heading })
     })
     skidmarks.update(simDt)
+    puddleSplash.update(simDt)
     juice.rotorWash(simDt, heli)
     camera.getWorldDirection(hearDir)
     const replayHear = game.autoRace && !game.placeMode && !document.body.classList.contains('hud-free')

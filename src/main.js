@@ -8,6 +8,8 @@ import { createHud } from './hud.js'
 import { createJuice } from './juice.js'
 import { createPhotoMode } from './photoMode.js'
 import { createPlacer } from './placer.js'
+import { createPuddles } from './puddles.js'
+import { createPuddleSplash } from './puddleSplash.js'
 import { preloadAssets, releasePreload } from './preload.js'
 import { createRace } from './race.js'
 import { PLAYER_SLOT } from './rivals.js'
@@ -91,6 +93,8 @@ async function main() {
   showLoading('Loading truck')
   const { car, rivals, racers, truckBodies, driverHeads } = await createTrucks({ world, scene, sky, tuner })
   const { model, forward } = car
+  const puddles = createPuddles(scene, { renderer, sun: sky.sun, sunDir: flareDir, skyAt })
+  puddles.tagForMirror(racers.map((r) => r.model))
   sky.made.lampFlares = createLampFlares(scene, [car.truck, ...rivals.list.map((r) => r.rig)])
   applyLook(tuner.settings)
   const race = createRace()
@@ -138,9 +142,10 @@ async function main() {
   rivals.connectLife(life)
   const contacts = createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion, report: life.report })
   const skidmarks = createSkidmarks(scene, 1 + rivals.list.length)
-  const visuals = createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks })
+  const puddleSplash = createPuddleSplash(scene, { trucks: 1 + rivals.list.length, puddles, juice })
+  const visuals = createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks, puddleSplash })
   const sim = createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals, sinking, life })
-  if (import.meta.env.DEV) Object.assign(globalThis.__baja, { car, rivals, skidmarks, sinking, sinkCam, fish, life, dramaCam, victoryCam })
+  if (import.meta.env.DEV) Object.assign(globalThis.__baja, { car, rivals, skidmarks, puddles, puddleSplash, sinking, sinkCam, fish, life, dramaCam, victoryCam })
   const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam, victoryCam })
 
   const placer = import.meta.env.DEV
@@ -336,6 +341,7 @@ async function main() {
     }
     game.online?.placeTag(camera)
     try {
+      puddles.update(ambientDt, camera, settings.reflections && !debug.raw)
       if (debug.raw) renderer.render(scene, camera)
       else {
         grade.setSun(flareDir)
@@ -365,7 +371,7 @@ async function main() {
   rivals.reset()
   // Build every pipeline behind the overlay so the first frames don't stall on shader compiles.
   showLoading('Compiling shaders')
-  const warm = await warmPipelines({ renderer, scene, grade, lost, onProgress: showCompiled })
+  const warm = await warmPipelines({ renderer, scene, grade, lost, onProgress: showCompiled, more: () => puddles.warm(camera) })
   if (!warm) {
     // The page is on its way out and starts over; stay behind the loading screen until it does.
     if (fallBackToWebGL(renderer)) return

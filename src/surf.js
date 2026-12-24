@@ -110,6 +110,7 @@ function foamTexture() {
 // Shapes of thrown water, ACROSS x ACROSS of them. r: bursts of beads round a torn middle. g: soft mist.
 // Both are heights, not opacity: the shader cuts them at a rising level, so a burst breaks up into beads.
 const ACROSS = 4
+let sprayShapes = null
 function sprayTexture() {
   const tile = 128
   const size = tile * ACROSS
@@ -242,15 +243,16 @@ function wetMaterial(foam, time) {
   return material
 }
 
-function createSpray(time) {
+// drops: how many can be in the air at once.
+export function createSpray(time, drops = DROPS, name = 'SurfSpray') {
   const quad = new THREE.PlaneGeometry(1, 1)
   const geometry = new THREE.InstancedBufferGeometry()
   geometry.index = quad.index
   geometry.setAttribute('position', quad.attributes.position)
   geometry.setAttribute('uv', quad.attributes.uv)
-  geometry.instanceCount = DROPS
+  geometry.instanceCount = drops
   const attr = (name) => {
-    const a = new THREE.InstancedBufferAttribute(new Float32Array(DROPS * 4), 4).setUsage(THREE.DynamicDrawUsage)
+    const a = new THREE.InstancedBufferAttribute(new Float32Array(drops * 4), 4).setUsage(THREE.DynamicDrawUsage)
     geometry.setAttribute(name, a)
     return a
   }
@@ -287,7 +289,7 @@ function createSpray(time) {
   const turned = vec2(corner.x.mul(along.x).sub(corner.y.mul(along.y)), corner.x.mul(along.y).add(corner.y.mul(along.x)))
   material.positionNode = centre.add(right.mul(turned.x)).add(up.mul(turned.y))
 
-  const shapes = sprayTexture()
+  const shapes = (sprayShapes ??= sprayTexture())
   const n = floor(kind.y.mul(ACROSS * ACROSS * 0.999))
   const tile = vec2(mod(n, ACROSS), floor(n.div(ACROSS)))
   const shape = texture(shapes, varying(uv().add(tile).div(ACROSS)))
@@ -304,7 +306,7 @@ function createSpray(time) {
   material.opacityNode = mix(beads, cloud, mist).mul(clear)
 
   const mesh = new THREE.Mesh(geometry, material)
-  mesh.name = 'SurfSpray'
+  mesh.name = name
   mesh.renderOrder = 4
   mesh.frustumCulled = false
 
@@ -313,7 +315,7 @@ function createSpray(time) {
     mesh,
     add(now, x, y, z, vx, vy, vz, seconds, size, soft, drag) {
       const o = head * 4
-      head = (head + 1) % DROPS
+      head = (head + 1) % drops
       from.array.set([x, y, z, now], o)
       throwing.array.set([vx, vy, vz, seconds], o)
       look.array.set([size, Math.random(), soft, drag], o)

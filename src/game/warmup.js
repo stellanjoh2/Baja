@@ -14,7 +14,8 @@ const SETTLE = 5
 const wait = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000))
 
 // lost: a promise that settles if the graphics card drops the game. onProgress: gets 0 to 1.
-export async function warmPipelines({ renderer, scene, grade, lost, onProgress }) {
+// more: draws anything else that needs its shaders built, after the first whole frame.
+export async function warmPipelines({ renderer, scene, grade, lost, onProgress, more }) {
   const culled = []
   scene.traverse((o) => {
     if (o.frustumCulled && (o.isMesh || o.isLine || o.isPoints || o.isSprite)) {
@@ -43,6 +44,7 @@ export async function warmPipelines({ renderer, scene, grade, lost, onProgress }
     // One frame through the whole look builds the shadow and effect passes, with every shadow caster
     // in it; the wait lets the graphics card finish them before the loading screen goes.
     grade.render()
+    more?.()
   } finally {
     clearInterval(watch)
     delete renderer.compileAsync

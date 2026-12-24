@@ -50,6 +50,10 @@ const SPLASH_URL = '/sounds/water-splash.opus'
 const SPLASH_LEVEL = 2.96
 // Meters a rival's is heard from.
 const SPLASH_HEAR = 120
+// A wheel hitting a puddle: the same recording higher and cut short, with a hiss of its own on top.
+const PUDDLE_LEVEL = 1.1
+const PUDDLE_LENGTH = 0.3
+const PUDDLE_HEAR = 70
 // Soft clipping rounds off its sharpest spikes, so it is louder without a higher peak.
 const SPLASH_DRIVE = 2.2
 // The engine and the song drop to these shares under it, for this long (s), to leave it room.
@@ -1381,6 +1385,24 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  // A truck driving into a puddle. speed in m/s. at: where, for a rival; left out for the player's.
+  // The water under the tires after that is in the tire voice (tireSound.js).
+  function puddle(speed, at = null) {
+    if (!nodes || muted || !ctx) return
+    try {
+      const hear = at ? hearAt(at.x, at.z, false, PUDDLE_HEAR) : playerHear
+      const loud = clamp(speed / 22, 0.12, 1) * hear
+      if (loud < 0.02) return
+      if (splashSample.buffer) {
+        const { source, gain } = playSample(splashSample.buffer, PUDDLE_LEVEL * loud, rand(1.35, 1.6) - 0.15 * loud)
+        const now = ctx.currentTime
+        gain.gain.setTargetAtTime(0, now + PUDDLE_LENGTH, 0.16)
+        source.stop(now + PUDDLE_LENGTH + 1)
+      }
+      hiss('bandpass', 2600, 900, 0.5 * loud, 0.012, 0.4)
+    } catch (err) {}
+  }
+
   // The lens is under water: the splash up there is not heard down here. Gone in about a tenth of a second,
   // which is a cut without a click. Everything else plays on.
   function cutSplash() {
@@ -1949,6 +1971,7 @@ export function createJuice(scene) {
     landing,
     splash,
     cutSplash,
+    puddle,
     gurgle,
     driveSunk,
     explode,
