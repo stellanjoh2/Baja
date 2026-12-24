@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu'
 import { seaAt } from '../game/sinking.js'
 import { game } from '../game/state.js'
 import { BAY_FWD, BAY_LAT, TENT, toFrame } from '../pit/bays.js'
+import { DOUSE } from '../pit/crewMoves.js'
 import { WORK } from '../pit/pitStop.js'
 import { settings } from '../settings.js'
 import { setSlowmo } from '../slowmoAudio.js'
@@ -19,15 +20,17 @@ const AWAY = 5.5
 const FREE_MOST = 1.1
 // The pit stop in cuts. f and l: ahead of the box, and from the finish line's middle as in pit/bays.js (the box is
 // at l -23.4, the tents behind it). h: over the ground. Pairs are start and end. from: seconds into the work.
-// aim: over the truck's place. to: where the lens ends up looking, ahead and to the left of the truck's middle.
-// roll: how far the picture leans (degrees).
+// aim: over the truck's place. at and to: where the lens looks at first (0, 0 if not given) and at the end, ahead and to the left of the truck's middle.
+// fire: only when there is one to put out. roll: how far the picture leans (degrees).
 const CUTS = [
   // Rolling in, from up ahead: the truck comes to the lens, the tents beside it.
   { from: -9, f: [9, 6.9], l: [-19.1, -20.2], h: [1.45, 1], aim: [1.15, 0.95], to: [0.5, 0.4], roll: [-2.5, 1.5], fov: [48, 37], length: 2.6 },
+  // From high up on the road side, down onto the hood: the extinguisher on the left, the burning hood on the right.
+  { from: 0, fire: true, f: [6.6, 5.6], l: [-19, -19.5], h: [5, 4.4], aim: [1.1, 1.2], at: [2.5, 0], to: [2.1, 0], roll: [-2, 1.5], fov: [48, 42], length: 2.2 },
   // Low behind the rear wheel, along the two at work on the road side: in on the wheel as it comes off.
-  { from: 1.05, f: [-6.4, -5], l: [-19.1, -20.3], h: [0.65, 1.05], aim: [1.1, 0.8], to: [-1, 0.9], roll: [3.5, -2.5], fov: [48, 35], length: 1.75 },
-  // Over the hood through the last of the smoke, from the tent side: down to the front wheel as it is drilled tight.
-  { from: 2.8, f: [6, 4.7], l: [-24.6, -25.8], h: [2.4, 1.8], aim: [1.1, 0.75], to: [1.1, -0.8], roll: [-3.5, 2.5], fov: [50, 36], length: 1.55 },
+  { from: DOUSE + 0.35, f: [-6.4, -5], l: [-19.1, -20.3], h: [0.65, 1.05], aim: [1.1, 0.8], to: [-1, 0.9], roll: [3.5, -2.5], fov: [48, 35], length: 2.45 },
+  // Over the hood from the tent side, past the one with the extinguisher: down to the front wheel as it is drilled tight.
+  { from: DOUSE + 2.8, f: [6, 5.4], l: [-24.6, -24.9], h: [2.4, 1.8], aim: [1.1, 0.75], to: [1.1, -0.8], roll: [-3.5, 2.5], fov: [50, 36], length: 1.55 },
   // On the ground beside the way out as it drives off.
   { from: WORK - 0.65, f: [7.4, 8.3], l: [-20.6, -20], h: [0.55, 0.8], aim: [1, 1], to: [0, 0], roll: [2.5, -1.5], fov: [43, 54], length: 1.7 },
 ]
@@ -100,7 +103,7 @@ export function createDramaCam({ car, camera, heli }) {
     }
     const time = pit.stage === 'work' ? pit.time : pit.on ? -1 : 9
     let i = CUTS.length - 1
-    while (CUTS[i].from > time) i--
+    while (CUTS[i].from > time || (CUTS[i].fire && !pit.fire)) i--
     if (i !== shot.cut) {
       shot.cut = i
       shot.cutAt = shot.t
@@ -113,11 +116,13 @@ export function createDramaCam({ car, camera, heli }) {
     // Along the box, which is how the truck stands.
     const ahead = framePoint(1, 0)
     const start = framePoint(0, 0)
-    const [toF, toL] = cut.to
+    const [atF, atL] = cut.at ?? [0, 0]
+    const toF = atF + (cut.to[0] - atF) * u
+    const toL = atL + (cut.to[1] - atL) * u
     aim.copy(model.position)
-    aim.x += ((ahead.x - start.x) * toF + (ahead.z - start.z) * toL) * u
+    aim.x += (ahead.x - start.x) * toF + (ahead.z - start.z) * toL
     aim.y += at(cut.aim)
-    aim.z += ((ahead.z - start.z) * toF - (ahead.x - start.x) * toL) * u
+    aim.z += (ahead.z - start.z) * toF - (ahead.x - start.x) * toL
     roll = THREE.MathUtils.degToRad(at(cut.roll)) * motionShare()
     return at(cut.fov)
   }

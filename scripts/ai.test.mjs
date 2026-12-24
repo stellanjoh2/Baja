@@ -1,13 +1,17 @@
 import RAPIER from '@dimforge/rapier3d-compat'
-import { DIFFICULTY, DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from '../src/ai.js'
+import { DIFFICULTY, DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, slipShare, startRacer, trackRacer } from '../src/ai.js'
 import { TRACK_HALF, TRACK_LENGTH, addBridgeCollider, addGroundCollider, gridPose, groundGrid } from '../src/track.js'
 import { createBarrierGlide } from '../src/barrierGlide.js'
 import { addHairpinCollider } from '../src/track/hairpinWall.js'
-import { hitCost } from '../src/game/damage.js'
+import { burnStep, createHealth, hit, hitCost, repair, SMOKE } from '../src/game/damage.js'
+import { ENTRY_S, fromBox, TURN_OFF_S } from '../src/pit/bays.js'
+import { createLaneDriver } from '../src/pit/laneDriver.js'
+import { createPitStop } from '../src/pit/pitStop.js'
 import { createTruckBody, createVehicle, forEachShellContact } from '../src/vehicle.js'
 
 // Headless race: the three AI drivers plus a stand-in for the player, driven by the
 // same AI but slower and flagged as the player so the others have to respect it.
+// The rivals take damage and go in for repairs by the rules of truckLife.js, and each has to do so once.
 const DT = 1 / 60
 const CORNERS = [
   { x: 1, y: 0.56385, z: 1.45, radius: 0.564, front: true },
@@ -39,6 +43,55 @@ addGroundCollider(world, RAPIER, positions, indices)
 addBridgeCollider(world, RAPIER)
 addHairpinCollider(world, RAPIER)
 
+// What truckLife.js does for a rival: its health, turning off for the pits, and the stop.
+function addPits(racer, bay) {
+  const health = createHealth()
+  racer.health = health
+  const lane = createLaneDriver(racer)
+  let began = 0
+  const stop = createPitStop(racer.body, racer.vehicle, {
+    done: () => {
+      racer.stats.stops.push({ lap: Math.ceil(racer.progress.value / TRACK_LENGTH), fire: stop.fire, lost: t - began })
+      repair(health)
+      racer.mended = true
+      lane.leave(bay)
+    },
+  })
+  const past = (s) => ((racer.me.s - s) % TRACK_LENGTH + TRACK_LENGTH) % TRACK_LENGTH
+  const toPit = () => ((ENTRY_S - racer.me.s) % TRACK_LENGTH + TRACK_LENGTH) % TRACK_LENGTH
+  racer.pits = {
+    get away() { return lane.on || stop.on },
+    // Whether the pits drove it this step.
+    drive(others) {
+      if (health.burning) racer.stats.burned = true
+      if (stop.on) {
+        stop.step(DT)
+        if (stop.stage === 'work') health.health = Math.max(health.health, stop.done)
+        return true
+      }
+      if (!lane.on && health.health < SMOKE && racer.progress.value <= RACE_DISTANCE - 160 && past(TURN_OFF_S) <= 16 && racer.me.dist <= 9) {
+        lane.enter(bay)
+        began = t
+      }
+      if (burnStep(health, DT, lane.on) === 'out') racer.stats.out = true
+      if (!lane.on) return false
+      const p = racer.body.translation()
+      if (!lane.leaving && fromBox(bay, p.x, p.z) < 7.5) {
+        lane.stop()
+        stop.start(bay, health.burning)
+        stop.step(DT)
+      } else lane.drive(DT, others)
+      return true
+    },
+    hit(kind, speed, share) {
+      if (stop.on || racer.finished) return
+      const before = health.health
+      if (hit(health, kind, speed, toPit(), share) === 'out') racer.stats.out = true
+      if (trace) console.log(`  HURT ${racer.spec.name} s ${racer.me.s.toFixed(0)} ${kind} at ${speed.toFixed(1)} x${share}: ${before.toFixed(2)} -> ${health.health.toFixed(2)}`)
+    },
+  }
+}
+
 const random = rng(seed)
 const specs = solo ? [DRIVERS[0]] : [...DRIVERS, { name: 'Player', pace: 0.9, nitroChance: 0.5, bias: 0, isPlayer: true }].map((d) => (calm ? { ...d, wild: 0 } : d))
 const racers = specs.map((spec, i) => {
@@ -46,8 +99,9 @@ const racers = specs.map((spec, i) => {
   const vehicle = createVehicle(world, body, CORNERS)
   const racer = createRacer(world, body, vehicle, spec, random)
   if (easy && !spec.isPlayer) racer.level = DIFFICULTY.easy
+  if (!spec.isPlayer) addPits(racer, i)
   startRacer(racer, gridPose(solo ? 0 : [0, 1, 2, 3][i]))
-  racer.stats = { laps: [], lapStart: 0, minUp: 1, maxLean: 0, offRoad: 0, nitro: 0, top: 0, reasons: [], playerHits: 0, rivalHits: 0, hurt: 0 }
+  racer.stats = { laps: [], lapStart: 0, minUp: 1, maxLean: 0, offRoad: 0, nitro: 0, top: 0, reasons: [], playerHits: 0, rivalHits: 0, hurt: 0, stops: [], burned: false, out: false, slips: 0 }
   return racer
 })
 world.propagateModifiedBodyPositionsToColliders()
@@ -100,15 +154,21 @@ while (t < GO + 300) {
   }
   const raceTime = Math.max(0, t - GO)
   const views = racers.map(snapshot)
-  racers.forEach((r, i) => driveRacer(r, DT, views.filter((_, j) => j !== i), phase))
+  racers.forEach((r, i) => {
+    const others = views.filter((_, j) => j !== i)
+    if (phase !== 'racing' || !r.pits?.drive(others)) driveRacer(r, DT, others, phase)
+  })
   barrierGlide.step(bodies, DT, (i) => racers[i].input.throttle > 0.1 && !(racers[i].input.brake > 0.1), (i, touch) => {
     if (!touch.first) return
     scrapes++
+    const share = slipShare(racers[i])
+    if (share > 1) racers[i].stats.slips++
+    if (phase === 'racing') racers[i].pits?.hit('wall', touch.into, share)
     if (phase === 'racing' && !racers[i].finished) racers[i].stats.hurt += hitCost('wall', touch.into)
   })
   const pre = bodies.map((b) => b.linvel())
   world.step()
-  // What truck contacts cost, by the rules of contacts.js and truckLife.js. Nobody pits or burns here.
+  // What truck contacts cost, by the rules of contacts.js and truckLife.js. The rest is in addPits.
   const touchingNow = new Set()
   forEachShellContact(world, bodies, (i, j) => {
     const key = `${i}-${j}`
@@ -121,12 +181,13 @@ while (t < GO + 300) {
     const pa = bodies[i].translation(), pb = bodies[j].translation()
     const toward = (v, sign) => sign * (v.x * (pb.x - pa.x) + v.z * (pb.z - pa.z))
     const striker = toward(a, 1) > toward(b, -1) ? i : j
+    for (const k of [i, j]) racers[k].pits?.hit('truck', closing, k === striker ? 0.6 : 1.2)
     for (const k of [i, j]) if (!racers[k].finished) racers[k].stats.hurt += hitCost('truck', closing) * (k === striker ? 0.6 : 1.2)
   })
   touchingPairs = touchingNow
   racers.forEach((r, i) => {
     const before = Math.floor(r.progress.value / TRACK_LENGTH)
-    const reason = settleRacer(r, DT, views.filter((_, j) => j !== i), phase, raceTime)
+    const reason = r.pits?.away ? trackRacer(r, raceTime) : settleRacer(r, DT, views.filter((_, j) => j !== i), phase, raceTime)
     const st = r.stats
     if (reason) st.reasons.push(`${reason}@${r.me.s.toFixed(0)}`)
     if (reason && trace) console.log(`  RESPAWN ${r.spec.name} t ${raceTime.toFixed(1)} ${reason}`)
@@ -171,8 +232,11 @@ for (const r of order) {
     + `health lost ${(s.hurt * 100).toFixed(0)}%  respawns ${r.respawns}${s.reasons.length ? ` (${s.reasons.join(', ')})` : ''}${r.spec.isPlayer ? '' : `  playerHits ${s.playerHits}  rivalHits ${s.rivalHits}`}`,
   )
   if (!r.finished) failed = true
+  if (r.spec.isPlayer) continue
+  console.log(`        slips ${s.slips}  stops ${s.stops.map((x) => `lap ${x.lap}, ${x.lost.toFixed(1)} s${x.fire ? ', on fire' : ''}`).join('; ') || 'none'}${s.burned ? '  burned' : ''}${s.out ? '  BLEW UP' : ''}`)
+  if (!calm && (s.stops.length < 1 || s.out)) failed = true
 }
 if (failed || badStart) {
-  console.error('not every racer finished')
+  console.error('not every racer finished, or a rival never had to stop')
   process.exit(1)
 }

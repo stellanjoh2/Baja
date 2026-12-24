@@ -2,11 +2,12 @@
 // the parts together: the rules (damage.js), the stop itself (pit/pitStop.js), the way in and out (pit/laneDriver.js),
 // the crew (pit/crew.js) and the fire (fire/index.js). simulate.js and contacts.js only report what happened to whom.
 import * as THREE from 'three/webgpu'
-import { RACE_DISTANCE, trackRacer } from '../ai.js'
+import { RACE_DISTANCE, slipShare, trackRacer } from '../ai.js'
 import { WAVE, waveAt } from '../blastWave.js'
 import { createCrew } from '../pit/crew.js'
 import { addSpareTires } from '../pit/dressing.js'
 import { BAY_FWD, BOX_LAT, ENTRY_S, fromBox, PLAYER_BAY, toFrame, TURN_OFF_S } from '../pit/bays.js'
+import { SPRAY } from '../pit/crewMoves.js'
 import { GUNS, hammering, WHEELS } from '../pit/guns.js'
 import { createLaneDriver } from '../pit/laneDriver.js'
 import { createPitMarker } from '../pit/marker.js'
@@ -36,6 +37,8 @@ const BLAST = 11
 const DROWNED = -60
 // A burning wreck going under steams this long (s), straight up from the surface.
 const STEAM = 2.2
+// Smoke still curls off the hood this long (s) after the fire is out.
+const WISPS = 1.2
 const LEVEL = { forward: { x: 0, y: 0, z: 0 }, left: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 } }
 // The pit prompt shows from here (m before the lane).
 const PROMPT = 300
@@ -71,25 +74,30 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
       steam: 0,
       // How many of the wheel guns' turns (pit/guns.js) have started.
       guns: 0,
+      spraying: false,
       axes: { forward: new THREE.Vector3(), left: new THREE.Vector3(), up: new THREE.Vector3() },
     }
+    // A rival drives into things until it has to stop once (ai.js).
+    source.racer.health = truck.health
     truck.lane = createLaneDriver(source.racer)
     truck.pit = createPitStop(source.body, source.vehicle, {
       start(bay) {
-        crew.ready(bay)
+        crew.ready(bay, truck.health.burning)
         truck.guns = 0
+        truck.spraying = false
         if (!isPlayer) return
         // GET TO THE PIT may still be waiting its turn.
         game.hud?.clearCallouts?.()
         onCinema('pit', truck)
       },
       work(bay) {
-        crew.work(bay, source.rig ?? source.truck)
+        crew.work(bay, source.rig ?? source.truck, truck.pit.time)
         juice.pit('stop', truck.model.position.x, truck.model.position.z, isPlayer)
       },
       done(bay) {
         crew.done(bay)
         repair(truck.health)
+        source.racer.mended = true
         juice.pit('go', truck.model.position.x, truck.model.position.z, isPlayer)
         if (isPlayer) {
           game.hud?.callout('GOOD AS NEW', 2)
@@ -297,7 +305,7 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
       if (pit.on) {
         pit.step(dt)
         if (pit.stage === 'work') health.health = Math.max(health.health, pit.done)
-        if (pit.done > 0.22) health.burning = false
+        if (pit.stage === 'work' && pit.time > SPRAY.until) health.burning = false
         continue
       }
       // A rival already in the lane when the player finishes still gets its stop.
@@ -308,10 +316,10 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
       const driven = !truck.isPlayer || game.autoRace
       const bay = bayOf(truck)
       const wanted = health.health < WORN && !lane.leaving && (!driven || lane.on)
-      if (wanted && f.l < -7 && f.l > -36 && f.f > -48 && f.f < BAY_FWD[bay] + 4) crew.ready(bay)
+      if (wanted && f.l < -7 && f.l > -36 && f.f > -48 && f.f < BAY_FWD[bay] + 4) crew.ready(bay, health.burning)
       if (wanted && fromBox(bay, p.x, p.z) < REACH) {
         lane.stop()
-        pit.start(bay)
+        pit.start(bay, health.burning)
         pit.step(dt)
         continue
       }
@@ -345,7 +353,8 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
     },
     wall(who, into, soft = false) {
       const truck = of(who)
-      if (mine(truck)) settle(truck, hit(truck.health, soft ? 'soft' : 'wall', into, toPit(truck)))
+      const share = truck ? slipShare(truck.racer) : 1
+      if (mine(truck)) settle(truck, hit(truck.health, soft ? 'soft' : 'wall', into, toPit(truck), share))
     },
     fence(who, speed) {
       const truck = of(who)
@@ -363,7 +372,11 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
     for (const truck of trucks) {
       if (truck.gone) continue
       const { health, model, axes, pit } = truck
-      const smoke = health.out ? Math.max(0.35, 1 - truck.wreck * 0.05) : smokeOf(health)
+      // The fire gives way to the extinguisher, and the smoke a little later.
+      const working = pit.stage === 'work' && pit.fire ? pit.time : 0
+      const fought = clamp((working - SPRAY.from) / (SPRAY.until - SPRAY.from), 0, 1)
+      const cleared = clamp((working - SPRAY.from) / (SPRAY.until + WISPS - SPRAY.from), 0, 1)
+      const smoke = health.out ? Math.max(0.35, 1 - truck.wreck * 0.05) : smokeOf(health) * (1 - cleared)
       if (!health.out) setSoot(model, health.health >= SMOKE ? 0 : Math.round((SMOKE - health.health) * 14) / 20)
       if (smoke === 0 && pit.stage !== 'work') continue
       axes.forward.set(0, 0, 1).applyQuaternion(model.quaternion)
@@ -376,7 +389,7 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
         continue
       }
       const v = truck.isPlayer ? car.velocity : truck.source.velocity
-      const flames = health.out ? clamp(1.3 - truck.wreck * 0.09, 0.45, 1.2) : health.burning ? 0.75 + 0.25 * (1 - health.health / FIRE) : 0
+      const flames = health.out ? clamp(1.3 - truck.wreck * 0.09, 0.45, 1.2) : health.burning ? (0.75 + 0.25 * clamp(1 - health.health / FIRE, 0, 1)) * (1 - fought) : 0
       fire.engine(truck.debt, simDt, model.position, axes, pit.on ? zero : v, smoke, flames)
       if (pit.stage === 'work') workshop(truck, simDt)
     }
@@ -392,7 +405,13 @@ export function createTruckLife({ scene, race, car, rivals, truckBodies, props, 
   function workshop(truck, dt) {
     if (dt <= 0) return
     const { pit, model, axes, debt, isPlayer } = truck
-    if (pit.time < 1.25) fire.douse(debt, dt, model.position, axes)
+    const jet = crew.jet(pit.bay)
+    if (jet) {
+      fire.spray(debt, dt, jet)
+      fire.douse(debt, dt, model.position, axes)
+      if (!truck.spraying) juice.pit('spray', model.position.x, model.position.z, isPlayer)
+    }
+    truck.spraying = jet !== null
     const at = ({ x, z }) => [model.position.x + axes.left.x * x + axes.forward.x * z, model.position.z + axes.left.z * x + axes.forward.z * z]
     for (; truck.guns < GUNS.length && GUNS[truck.guns].at <= pit.time; truck.guns++) {
       const { kind, wheel } = GUNS[truck.guns]

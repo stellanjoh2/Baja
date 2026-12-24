@@ -1,7 +1,9 @@
 import { BRIDGE_END, BRIDGE_S, GORGE_S, JUMP_S, TRACK_HALF, TRACK_LENGTH, isOffLimits, nearestOnTrack, pointAtS, terrainHeight } from './track.js'
+import { SMOKE } from './game/damage.js'
 import { createPowerslide } from './game/powerslide.js'
 import { AIR, airControl, applyDrag, createNitro, FLOW_ARC, inPowerDrift, NITRO, placeBody, steerLock, stepNitro } from './vehicle.js'
 import { BLUE, GREEN, RED } from './palette.js'
+import { RUNS as BARRIERS } from './roadBarriers.js'
 
 const L = TRACK_LENGTH
 const N = Math.round(L / 2)
@@ -112,6 +114,21 @@ const TEMPER = {
   drop: 16, // no tricks where the ground is off limits this close to the middle of the road, m...
   ahead: 60, // ...from this far before it, m
   room: 4, // and where the road leaves this much to each side: never on the bridges or the jump, m
+}
+// Mistakes: now and then a rival comes into a bend too fast and runs wide into the barrier on the outside. It goes on
+// until the engine smokes, so that every rival has to stop at the pits once in a race, as the player does.
+const SLIP = {
+  early: 0.75, // starts this long before the barrier, s
+  long: 2.2, // and gives up after this, s
+  push: 1.3, // carries this much more speed into the bend
+  wide: 3.5, // and aims this far past the edge of the road, m
+  speed: 9, // only at this speed or more, m/s
+  chance: 0.55, // at each barrier it comes to, and always once it has to hurry: by the end of lap two it must need the pits
+  hurry: 1.4, // laps
+  from: 120, // never this soon after the start, m
+  late: 0.5, // chance that it drives its first lap clean
+  clear: 14, // nobody this close ahead or behind, so it takes no one along, m
+  cost: 4, // such a hit costs this much more than the same hit otherwise
 }
 const slideZones = []
 
@@ -421,6 +438,13 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
     slideOut: false,
     slides: 0,
     mood: createMood(),
+    // The barrier it is running into, the last one thought about, and from what distance on it makes mistakes.
+    slip: null,
+    slipSeen: null,
+    slipFrom: 0,
+    // Given by truckLife.js: its health, and whether it has had its stop.
+    health: null,
+    mended: false,
     judge: null,
     lastV: null,
     random,
@@ -447,6 +471,8 @@ export function placeRacer(racer, pose) {
   racer.nitroOn = false
   racer.slide = null
   racer.slideSeen = null
+  racer.slip = null
+  racer.slipSeen = null
   racer.input.drift = false
   racer.judge.reset()
   racer.mood = createMood()
@@ -460,6 +486,8 @@ export function startRacer(racer, pose, midLap = false) {
   racer.finished = false
   racer.finishTime = null
   racer.respawns = 0
+  racer.mended = false
+  racer.slipFrom = SLIP.from + (racer.random() < SLIP.late ? L : 0)
   racer.tank = createNitro(0.4 + racer.random() * 0.4)
   racer.pace.fill(1)
 }
@@ -502,6 +530,32 @@ function stepMood(racer, dt, others) {
     mood.shove = TEMPER.shove
   }
   return mood
+}
+
+// Starts a mistake at a barrier, and ends it if it comes to nothing. The barrier itself ends it otherwise (slipShare).
+function stepSlip(racer, dt, others, v) {
+  const { me } = racer
+  if (racer.slip) {
+    racer.slip.left -= dt
+    if (racer.slip.left <= 0 || gapS(racer.slip.wall.s1, me.s) > 0) racer.slip = null
+    return racer.slip
+  }
+  if (!racer.spec.wild || !racer.health || racer.mended || racer.health.health < SMOKE || racer.progress.value < racer.slipFrom) return null
+  const wall = BARRIERS.find((w) => gapS(me.s, w.s0) < v * SLIP.early && gapS(me.s, w.s1) > 4)
+  if (!wall) racer.slipSeen = null
+  if (!wall || racer.slipSeen === wall || v < SLIP.speed || me.grounded < 4 || racer.danger > 0.2 || racer.slide || racer.nitroOn) return null
+  if (others.some((o) => Math.abs(gapS(me.s, o.s)) < SLIP.clear)) return null
+  racer.slipSeen = wall
+  const hurry = racer.progress.value > SLIP.hurry * L
+  if (hurry || racer.random() < SLIP.chance) racer.slip = { wall, left: SLIP.long }
+  return racer.slip
+}
+
+// For whoever counts the damage as a truck meets a wall: how much of it this one takes. The mistake ends there.
+export function slipShare(racer) {
+  if (!racer.slip) return 1
+  racer.slip = null
+  return SLIP.cost
 }
 
 // Decide how to get past whatever is ahead: a lateral target, how much to trust it,
@@ -713,6 +767,8 @@ export function driveRacer(racer, dt, others, phase) {
     const past = victim.lat + Math.sign(victim.lat - me.lat) * TEMPER.into
     aimLat = clamp(clamp(past, -room, room), Math.max(traffic.lo, -TRACK_HALF), Math.min(traffic.hi, TRACK_HALF))
   }
+  const slip = stepSlip(racer, dt, others, v)
+  if (slip) aimLat = slip.wall.side * (TRACK_HALF + SLIP.wide)
   const aim = trackPoint(me.s + look, aimLat)
 
   // Pure pursuit to the aim point, then into wheel lock at this speed.
@@ -730,7 +786,7 @@ export function driveRacer(racer, dt, others, phase) {
   const lock = steerLock(v)
   let steer = clamp(-wheel / lock, -1, 1)
 
-  const sliding = stepSlide(racer, dt, others, v)
+  const sliding = !slip && stepSlide(racer, dt, others, v)
   input.drift = sliding
   if (sliding) {
     // Steer by where the truck goes, not where it points: the sideways pull that brings that onto the
@@ -748,7 +804,7 @@ export function driveRacer(racer, dt, others, phase) {
 
   // Target speed from the plan, read far enough ahead to cover reaction and pedal lag.
   const seg = Math.floor(wrapS(me.s) / 10) % racer.pace.length
-  const pace = racer.pace[seg] * spec.pace * level.pace * mood.push
+  const pace = racer.pace[seg] * spec.pace * level.pace * (slip ? SLIP.push : mood.push)
   // Short look-ahead: brake later and carry more speed into the corner.
   const reaction = 1.3 + v * 0.3
   let target = Math.min(sample(vmax, me.s + reaction), sample(vmax, me.s + reaction + v * 0.26)) * pace

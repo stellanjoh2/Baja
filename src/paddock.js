@@ -202,6 +202,16 @@ export function paddockCrew() {
   return people
 }
 
+// One more in front of each tent, who fetches the extinguisher. They stand by the gap between the tents, near where the
+// truck's nose will be and out of the way of the others and the camera.
+export function paddockFirefighters() {
+  return BAY_FWD.map((fwd) => {
+    const at = framePoint(fwd + 5.2, BAY_LAT + 2.75)
+    const road = framePoint(fwd, BAY_LAT + 5.6)
+    return { x: at.x, y: terrainHeight(at.x, at.z) - 0.04, z: at.z, yaw: Math.atan2(road.x - at.x, road.z - at.z) }
+  })
+}
+
 // Two mechanics waiting at the back of each tent. They run out to the box in front of it as a truck comes in.
 export function paddockMechanics() {
   const people = []

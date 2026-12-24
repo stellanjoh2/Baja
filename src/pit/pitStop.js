@@ -5,9 +5,11 @@
 import { framePoint } from '../track.js'
 import { clamp } from '../track/math.js'
 import { BOX_LAT, boxPose, toFrame } from './bays.js'
+import { DOUSE } from './crewMoves.js'
 
-// Seconds the crew has, from the truck standing still to driving off.
-export const WORK = 5
+// Seconds the crew has, from the truck standing still to driving off: first the fire, then the wheels. Without a fire the clock starts at DOUSE,
+// so everyone goes straight to the wheels.
+export const WORK = DOUSE + 5
 // How it leaves (m/s).
 const LAUNCH = 7.5
 // Waits no longer than this (s) for a truck in the box ahead.
@@ -34,10 +36,12 @@ export function createPitStop(body, vehicle, on = {}) {
   let rollIn = 1
   let box = null
   let index = 0
+  let fire = true
   const from = { x: 0, z: 0, vx: 0, vz: 0, yaw: 0, l: 0 }
 
-  function start(bay) {
+  function start(bay, burning = true) {
     index = bay
+    fire = burning
     box = boxPose(bay)
     const p = body.translation()
     const v = body.linvel()
@@ -88,7 +92,7 @@ export function createPitStop(body, vehicle, on = {}) {
     hold(dt, x, z, from.yaw + turnTo(from.yaw, box.yaw) * smooth(u * 1.15))
     if (u < 1) return
     stage = 'work'
-    time = 0
+    time = fire ? 0 : DOUSE
     on.work?.(index)
   }
 
@@ -115,8 +119,10 @@ export function createPitStop(body, vehicle, on = {}) {
     get on() { return stage !== null },
     get stage() { return stage },
     get bay() { return index },
+    // Whether there is a fire to put out.
+    get fire() { return fire },
     // Seconds into the stage, and the work done from 0 to 1.
     get time() { return time },
-    get done() { return stage === 'work' ? clamp(time / WORK, 0, 1) : 0 },
+    get done() { return stage === 'work' ? clamp(fire ? time / WORK : (time - DOUSE) / (WORK - DOUSE), 0, 1) : 0 },
   }
 }
