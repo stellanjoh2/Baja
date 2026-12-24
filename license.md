@@ -26,6 +26,52 @@ Work by others used in this game.
 (https://www.fab.com/sellers/Charlie%20catling) is licensed under CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/).
 
+## Yacht
+
+- **Title:** [Yacht](https://sketchfab.com/3d-models/yacht-0dd451f295d049cea20c17d3ffa87ee3)
+- **Author:** [Sergei](https://sketchfab.com/sergeif)
+- **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
+- **File:** `public/models/yacht.glb`
+- **Changes:** optimized, smaller compressed textures, and resized
+
+"Yacht" (https://sketchfab.com/3d-models/yacht-0dd451f295d049cea20c17d3ffa87ee3) by Sergei
+(https://sketchfab.com/sergeif) is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+## Jetski
+
+- **Title:** [Jetski Red low poly cel shaded](https://sketchfab.com/3d-models/jetski-red-low-poly-cel-shaded-34f497f71c59430b9360fa2e9192ae6c)
+- **Author:** [yagnav](https://sketchfab.com/yagnav)
+- **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
+- **File:** `public/models/jetski_red_low_poly_cel_shaded.glb`
+- **Changes:** recolored, parts merged, and animated in the game
+
+"Jetski Red low poly cel shaded" (https://sketchfab.com/3d-models/jetski-red-low-poly-cel-shaded-34f497f71c59430b9360fa2e9192ae6c) by yagnav
+(https://sketchfab.com/yagnav) is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+## Seagulls
+
+- **Title:** [Seagulls animated](https://sketchfab.com/3d-models/seagulls-animated-73aed843190a4dfda55f2b65cc0f8d63)
+- **Author:** [vicente betoret ferrero](https://sketchfab.com/deathcow)
+- **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
+- **File:** `public/models/seagulls_animated.glb`
+- **Changes:** optimized, resized, and flown as a flock in the game
+
+"Seagulls animated" (https://sketchfab.com/3d-models/seagulls-animated-73aed843190a4dfda55f2b65cc0f8d63) by vicente betoret ferrero
+(https://sketchfab.com/deathcow) is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+## Ground and road textures
+
+- **Titles:** [Road008A](https://ambientcg.com/view?id=Road008A) (asphalt, also on the bridge decks), [Ground062S](https://ambientcg.com/view?id=Ground062S) (gravel), [Gravel036S](https://ambientcg.com/view?id=Gravel036S) (road gravel),
+  [Ground089](https://ambientcg.com/view?id=Ground089) (worn sand), [Grass007](https://ambientcg.com/view?id=Grass007) (grass). The set names behind `desert`, `dirt`, `sand` and `cleansand`
+  were not written down.
+- **Author:** [ambientCG](https://ambientcg.com)
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **Files:** everything in `public/textures/ground/`
+- **Changes:** resized, some maps packed together, and tinted in the game
+
 ## Wood texture
 
 - **Title:** [Wood019](https://ambientcg.com/view?id=Wood019)
@@ -60,17 +106,17 @@ Work by others used in this game.
 
 ## Wall scrape sound
 
-- **Title:** Scraping metal sheet in an underpass, Freesound no. 646698 (from the file name)
-- **Author:** sounddesignforyou, on Freesound
-- **License:** not checked yet; look it up on the sound's Freesound page before release
+- **Title:** [Scraping Metal Sheet in an Underpass](https://freesound.org/people/SoundDesignForYou/sounds/646698/)
+- **Author:** [SoundDesignForYou](https://freesound.org/people/SoundDesignForYou/), on Freesound
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 - **File:** `public/sounds/wall-scrape.opus`
 - **Changes:** a 1.9 s stretch cut out, evened in level, made louder and looped
 
 ## Water splash sound
 
-- **Title:** Rocks thrown in water, Freesound no. 737644 (from the file name)
-- **Author:** kraftaggregat, on Freesound
-- **License:** not checked yet; look it up on the sound's Freesound page before release
+- **Title:** [Rocks Thrown in Water](https://freesound.org/people/Kraftaggregat/sounds/737644/)
+- **Author:** [Kraftaggregat](https://freesound.org/people/Kraftaggregat/), on Freesound
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 - **File:** `public/sounds/water-splash.opus`
 - **Changes:** the last splash cut out, faded at the end and compressed
 
@@ -84,8 +130,169 @@ Work by others used in this game.
 
 ## Nitro reward sound (placeholder)
 
-- **Title:** WarpDrive_02, Freesound no. 270554 (from the file name)
-- **Author:** LittleRobotSoundFactory, on Freesound
-- **License:** not checked yet; look it up on the sound's Freesound page before release
+- **Title:** [WarpDrive_02.wav](https://freesound.org/people/LittleRobotSoundFactory/sounds/270554/)
+- **Author:** [LittleRobotSoundFactory](https://freesound.org/people/LittleRobotSoundFactory/), on Freesound
+- **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
 - **File:** `public/sounds/270554__littlerobotsoundfactory__warpdrive_02.wav`
 - **Changes:** none
+
+"WarpDrive_02.wav" (https://freesound.org/people/LittleRobotSoundFactory/sounds/270554/) by LittleRobotSoundFactory
+(https://freesound.org/people/LittleRobotSoundFactory/) is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+## Engine loop and revs
+
+- **Title:** [4500 HP ENGINE SOUND!!!](https://freesound.org/people/Walking.With.Microphones/sounds/650639/)
+- **Author:** [Walking.With.Microphones](https://freesound.org/people/Walking.With.Microphones/), on Freesound
+- **License:** [Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)](https://creativecommons.org/licenses/by-nc/4.0/). **Not for commercial use: replace before the game earns money**
+- **Files:** `public/sounds/engine-run.opus`, `public/sounds/engine-rev-1.opus`, `public/sounds/engine-rev-2.opus`, `public/sounds/engine-rev-3.opus`, `public/sounds/engine-rev-4.opus`, `public/sounds/engine-rev-5.opus`
+- **Changes:** one loop and five short revs cut out, and compressed
+
+"4500 HP ENGINE SOUND!!!" (https://freesound.org/people/Walking.With.Microphones/sounds/650639/) by Walking.With.Microphones
+(https://freesound.org/people/Walking.With.Microphones/) is licensed under CC BY-NC 4.0
+(https://creativecommons.org/licenses/by-nc/4.0/).
+
+## Engine start
+
+- **Title:** [Diesel V8 Engine Start.wav](https://freesound.org/people/vanishing_points/sounds/276477/)
+- **Author:** [vanishing_points](https://freesound.org/people/vanishing_points/), on Freesound
+- **License:** [Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)](https://creativecommons.org/licenses/by-nc/4.0/). **Not for commercial use: replace before the game earns money**
+- **Files:** `public/sounds/v8-engine-start.opus`, `public/sounds/engine-start.opus`
+- **Changes:** cut and compressed
+
+"Diesel V8 Engine Start.wav" (https://freesound.org/people/vanishing_points/sounds/276477/) by vanishing_points
+(https://freesound.org/people/vanishing_points/) is licensed under CC BY-NC 4.0
+(https://creativecommons.org/licenses/by-nc/4.0/).
+
+## Nitro sound
+
+- **Title:** [EXPLDsgn_Engine Ignition Burst.Engine Start.Nitro.Flare.Blast.Explosion 1-3_EM](https://freesound.org/people/newlocknew/sounds/716972/)
+- **Author:** [newlocknew](https://freesound.org/people/newlocknew/), on Freesound
+- **License:** [Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)](https://creativecommons.org/licenses/by-nc/4.0/). **Not for commercial use: replace before the game earns money**
+- **File:** `public/sounds/nitro.opus`
+- **Changes:** cut and compressed
+
+"EXPLDsgn_Engine Ignition Burst.Engine Start.Nitro.Flare.Blast.Explosion 1-3_EM" (https://freesound.org/people/newlocknew/sounds/716972/) by newlocknew
+(https://freesound.org/people/newlocknew/) is licensed under CC BY-NC 4.0
+(https://creativecommons.org/licenses/by-nc/4.0/).
+
+## Crowd at the start line
+
+- **Title:** [240414_191448_IT_Supporters_during_basketball_game_in_Florence](https://freesound.org/people/kevp888/sounds/735058/)
+- **Author:** [kevp888](https://freesound.org/people/kevp888/), on Freesound
+- **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
+- **File:** `public/sounds/735058__kevp888__240414_191448_it_supporters_during_basketball_game_in_florence.opus`
+- **Changes:** cut and compressed
+
+"240414_191448_IT_Supporters_during_basketball_game_in_Florence" (https://freesound.org/people/kevp888/sounds/735058/) by kevp888
+(https://freesound.org/people/kevp888/) is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+## Crowd cheer 1
+
+- **Title:** [Crowd Cheer 5](https://freesound.org/people/Krizin/sounds/651646/)
+- **Author:** [Krizin](https://freesound.org/people/Krizin/), on Freesound
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **File:** `public/sounds/crowd-cheer.opus`
+- **Changes:** cut and compressed
+
+## Crowd cheer 2
+
+- **Title:** [SPORTS8.aiff](https://freesound.org/people/thorvandahl/sounds/383908/)
+- **Author:** [thorvandahl](https://freesound.org/people/thorvandahl/), on Freesound
+- **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
+- **File:** `public/sounds/crowd-cheer-2.opus`
+- **Changes:** cut and compressed
+
+"SPORTS8.aiff" (https://freesound.org/people/thorvandahl/sounds/383908/) by thorvandahl
+(https://freesound.org/people/thorvandahl/) is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+## Crowd yelp 1
+
+- **Title:** [Ow.wav](https://freesound.org/people/balloonhead/sounds/362335/)
+- **Author:** [balloonhead](https://freesound.org/people/balloonhead/), on Freesound
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **File:** `public/sounds/crowd-ouch-1.opus`
+- **Changes:** cut and compressed
+
+## Crowd yelp 2
+
+- **Title:** [ow voice 1](https://freesound.org/people/alex36917/sounds/585605/)
+- **Author:** [alex36917](https://freesound.org/people/alex36917/), on Freesound
+- **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
+- **File:** `public/sounds/crowd-ouch-2.opus`
+- **Changes:** cut and compressed
+
+"ow voice 1" (https://freesound.org/people/alex36917/sounds/585605/) by alex36917
+(https://freesound.org/people/alex36917/) is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+## Crowd yelp 3
+
+- **Title:** [hurt3.wav](https://freesound.org/people/thecheeseman/sounds/44430/)
+- **Author:** [thecheeseman](https://freesound.org/people/thecheeseman/), on Freesound
+- **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
+- **File:** `public/sounds/crowd-ouch-3.opus`
+- **Changes:** cut and compressed
+
+"hurt3.wav" (https://freesound.org/people/thecheeseman/sounds/44430/) by thecheeseman
+(https://freesound.org/people/thecheeseman/) is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+## Crowd thump
+
+- **Title:** [Thump_004.wav](https://freesound.org/people/Brokenphono/sounds/344151/)
+- **Author:** [Brokenphono](https://freesound.org/people/Brokenphono/), on Freesound
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **File:** `public/sounds/crowd-thump.opus`
+- **Changes:** cut and compressed
+
+## Camera flash sound
+
+- **Title:** [Single Camera Click With Flash.wav](https://freesound.org/people/theplax/sounds/624923/)
+- **Author:** [theplax](https://freesound.org/people/theplax/), on Freesound
+- **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
+- **File:** `public/sounds/camera-flash.opus`
+- **Changes:** cut and compressed
+
+"Single Camera Click With Flash.wav" (https://freesound.org/people/theplax/sounds/624923/) by theplax
+(https://freesound.org/people/theplax/) is licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+## Desert wind
+
+- **Title:** [Wind in the Mexican Desert](https://freesound.org/people/Sassaby/sounds/827840/)
+- **Author:** [Sassaby](https://freesound.org/people/Sassaby/), on Freesound
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **File:** `public/sounds/desert-wind.opus`
+- **Changes:** cut and compressed
+
+## Exhaust pop
+
+- **Title:** [Homemade Gunshots 01](https://freesound.org/people/MalikArsYasakani/sounds/833318/)
+- **Author:** [MalikArsYasakani](https://freesound.org/people/MalikArsYasakani/), on Freesound
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **File:** `public/sounds/exhaust-pop.opus`
+- **Changes:** the first shot cut out, and compressed
+
+## Landing thud
+
+- **Title:** [Human Impact on Ground](https://freesound.org/people/alegemaate/sounds/364690/)
+- **Author:** [alegemaate](https://freesound.org/people/alegemaate/), on Freesound
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **File:** `public/sounds/wheel-landing.wav`
+- **Changes:** trimmed
+
+## Seagull calls
+
+- **Title:** [Seagulls_short.wav](https://freesound.org/people/Lydmakeren/sounds/510917/)
+- **Author:** [Lydmakeren](https://freesound.org/people/Lydmakeren/), on Freesound
+- **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- **File:** `public/sounds/510917__lydmakeren__seagulls_short.opus`
+- **Changes:** cut and compressed
+
+## Sounds made for the game
+
+`car-bump-1.opus`, `car-bump-2.opus` and `landing.opus` in `public/sounds/` are generated by
+`scripts/make_placeholder_sfx.mjs`. The helicopter and drone sounds are generated in code.

@@ -357,6 +357,8 @@ const SHELL = [
   { half: [0.86, 0.4, 1.4], at: [0, 2.25, -0.7] }, // cage and roof
 ]
 const SHELL_ROUND = 0.08
+// How much of the closing speed two trucks bump apart with.
+const SHELL_BOUNCE = 0.25
 
 export function createTruckBody(world) {
   const body = world.createRigidBody(
@@ -378,7 +380,7 @@ export function createTruckBody(world) {
         .setTranslation(at[0], at[1], at[2])
         .setDensity(0)
         .setFriction(0.3)
-        .setRestitution(0.15)
+        .setRestitution(SHELL_BOUNCE)
         .setCollisionGroups(SHELL_GROUPS),
       body,
     )

@@ -1,11 +1,11 @@
-// The player's truck hitting water: a crown of water thrown up round it, drops, and rings on the surface.
+// A truck hitting water: a crown of water thrown up round it, and drops. The surface itself gives way
+// in waterImpact.js.
 // The crown is two flared tubes with a torn, streaky wall, so the truck shows through. Hidden when it is over.
 import * as THREE from 'three/webgpu'
 import { float, mix, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
 import { aoVeil } from './aoMarks.js'
 import { createSplash } from './splash.js'
 
-const DROPS = 420
 // Seconds of world time the crown stands, and to its full height.
 const LIFE = 1.25
 const RISE = 0.24
@@ -15,8 +15,9 @@ const CROWNS = [
   { height: 2.5, from: 2, to: 5.6, peak: 0.7 },
 ]
 
-export function createTruckSplash(scene, seaAt) {
-  const splash = createSplash(scene, { rings: 8, columns: 1, drops: DROPS })
+// drops: how many it may throw.
+export function createTruckSplash(scene, seaAt, DROPS = 420) {
+  const splash = createSplash(scene, { rings: 0, columns: 1, drops: DROPS })
   // Open tube, one meter tall from y = 0, wider at the top.
   const geometry = new THREE.CylinderGeometry(1.25, 0.8, 1, 64, 6, true).translate(0, 0.5, 0)
   const seed = uniform(0)

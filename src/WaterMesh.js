@@ -91,6 +91,9 @@ const HORIZON_CEILING = 1.5
 const SWELL_RELIEF = 4
 // How much a full crest brightens the water, and a trough darkens it.
 const SWELL_TINT = 0.16
+// The same for the waves a truck makes (waterImpact.js), whose slopes are steep enough as they are.
+const IMPACT_RELIEF = 1.7
+const IMPACT_TINT = 0.45
 
 // The drawn depth, read by the seabed's mask and by the water. Each viewportDepthTexture() node
 // copies the depth buffer once per render, and a copy breaks the multisampled scene pass in two
@@ -141,23 +144,31 @@ export class WaterMesh extends Mesh {
     this.swellHeight = uniform(1)
     this.swellContrast = uniform(1)
     // Swell, worked out per vertex: x and z hold the slope, y the lift in meters.
-    const swellNode = Fn(() => {
-      const p = positionGeometry.xz
+    const swellOf = Fn(([p, amount]) => {
       const sum = vec3(0).toVar()
       for (const w of options.swell ?? []) {
         const phase = p.x.mul(w.kx).add(p.y.mul(w.kz)).sub(this.time.mul(w.speed)).toVar()
         const slope = cos(phase).mul(w.height)
         sum.addAssign(vec3(slope.mul(w.kx), sin(phase).mul(w.height), slope.mul(w.kz)))
       }
-      return sum.mul(attribute('swellAmount', 'float')).mul(this.swellHeight)
-    })()
-    material.positionNode = positionGeometry.add(vec3(0, swellNode.y, 0))
+      return sum.mul(amount).mul(this.swellHeight)
+    })
+    // Set on the fine patch that stands in for part of the sheet where a truck hit the water.
+    const { patch } = options
+    const swellNode = patch ? patch.swell(swellOf) : swellOf(positionGeometry.xz, attribute('swellAmount', 'float'))
+    material.positionNode = patch
+      ? vec3(patch.at.x, swellNode.y.add(patch.impact.x), patch.at.y)
+      : positionGeometry.add(vec3(0, swellNode.y, 0))
+    const impact = patch ? varying(patch.impact) : null
     const swell = varying(swellNode)
     const swellTop = (options.swell ?? []).reduce((top, w) => top + w.height, 0) || 1
-    const swellTint = swell.y.div(swellTop).mul(this.swellContrast).mul(SWELL_TINT).add(1)
-    const surfaceNormal = normalize(
-      noise.xzy.mul(vec3(1.5, 1.0, 1.5)).sub(vec3(swell.x, 0, swell.z).mul(this.swellContrast).mul(SWELL_RELIEF)),
-    )
+    let swellTint = swell.y.div(swellTop).mul(this.swellContrast).mul(SWELL_TINT).add(1)
+    let slope = vec3(swell.x, 0, swell.z).mul(this.swellContrast).mul(SWELL_RELIEF)
+    if (patch) {
+      swellTint = swellTint.mul(impact.x.mul(IMPACT_TINT).add(1).clamp(0.62, 1.35))
+      slope = slope.add(vec3(impact.y, 0, impact.z).mul(IMPACT_RELIEF))
+    }
+    const surfaceNormal = normalize(noise.xzy.mul(vec3(1.5, 1.0, 1.5)).sub(slope))
 
     const worldToEye = cameraPosition.sub(positionWorld)
     const invDistance = inverseSqrt(dot(worldToEye, worldToEye))
@@ -238,8 +249,13 @@ export class WaterMesh extends Mesh {
     this.foamAmount = uniform(1)
     this.foamColor = uniform(new Color(0xffffff))
     const foamEdge = add(1, noise.x.mul(0.47)).mul(this.foamWidth)
-    const patch = smoothstep(float(-0.15), float(0.5), noise.y)
-    const foam = smoothstep(foamEdge.mul(0.15), foamEdge, gap).oneMinus().mul(mix(float(0.35), float(1), patch)).mul(this.foamAmount)
+    const patchy = smoothstep(float(-0.15), float(0.5), noise.y)
+    let foam = smoothstep(foamEdge.mul(0.15), foamEdge, gap).oneMinus().mul(mix(float(0.35), float(1), patchy)).mul(this.foamAmount)
+    if (patch) {
+      // Torn white water that thins into lace as it dies.
+      const lace = valueNoise(w.mul(1.3)).mul(0.5).add(valueNoise(w.mul(3.7).add(this.time.mul(0.4))).mul(0.5))
+      foam = max(foam, smoothstep(0, 0.45, impact.w.sub(lace)).mul(0.9))
+    }
     // Baked distance from land (x with a wandering rim, y plain; z is reef), so the beach
     // stays lighter even when the view-space gap reads as deep water.
     const shoreOrigin = uniform(new Vector2(options.shoreOrigin.x, options.shoreOrigin.y))
@@ -321,6 +337,13 @@ export class WaterMesh extends Mesh {
 
   advance(dt) {
     this.time.value += dt
+  }
+
+  // Takes on another water's look, sun and clock.
+  follow(water) {
+    for (const key in water) {
+      if (water[key]?.isUniformNode) this[key].value = water[key].value
+    }
   }
 
   get resolutionScale() {

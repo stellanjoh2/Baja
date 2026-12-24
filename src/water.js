@@ -14,6 +14,7 @@ import {
 } from 'three/tsl'
 import { WATER_LEVEL, terrainHeight } from './track.js'
 import { SHORE_RANGE, WaterMesh, sceneDepth } from './WaterMesh.js'
+import { createWaterImpact } from './waterImpact.js'
 
 // Low-poly sheet on a slow swell, with drifting normal-map ripples, reflecting a sky color rather than the scene. It spans well past the ground
 // grid so the basins at the map edge read as open water fading into the fog.
@@ -246,7 +247,7 @@ export function createWater(scene, sun, skyAt) {
   farMap.minFilter = THREE.LinearFilter
   farMap.needsUpdate = true
 
-  const water = new WaterMesh(seaGeometry(), {
+  const looks = {
     farMap,
     farHalf: FAR_HALF,
     swell: SWELL,
@@ -265,12 +266,37 @@ export function createWater(scene, sun, skyAt) {
     shoreMap,
     shoreOrigin: new THREE.Vector2(SHORE_X0, SHORE_Z0),
     shoreSize: new THREE.Vector2((SHORE_COLS - 1) * SHORE_STEP, (SHORE_ROWS - 1) * SHORE_STEP),
-  })
+  }
+  const water = new WaterMesh(seaGeometry(), looks)
   water.position.y = WATER_LEVEL
   scene.add(water)
+
+  const impact = createWaterImpact(SWELL_CELL, swellAmount)
+  const patch = new WaterMesh(impact.geometry, { ...looks, patch: impact.nodes })
+  patch.name = 'WaterImpact'
+  // Its waves can stand in front of each other, which the flat sheet's can't.
+  patch.material.depthWrite = true
+  patch.renderOrder = -0.9
+  patch.frustumCulled = false
+  patch.position.y = -999
+  scene.add(patch)
+  const across = Math.sqrt(water.geometry.attributes.position.count)
+  impact.connect({
+    patch,
+    level: WATER_LEVEL,
+    sheet: {
+      water,
+      index: water.geometry.index,
+      across,
+      reach: SWELL_REACH,
+      first: (x) => (across - 1) / 2 + Math.round(x / SWELL_CELL),
+    },
+  })
   globalThis.__water = water // TEMP-DEBUG
 
   return {
+    // Where the truck splashed down (waterImpact.js).
+    impact,
     setSun(direction, color) {
       water.sunDirection.value.copy(direction).normalize()
       water.sunColor.value.set(color)

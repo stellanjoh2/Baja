@@ -435,6 +435,8 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
 
 export function placeRacer(racer, pose) {
   placeBody(racer.body, racer.vehicle, pose)
+  racer.water?.reset()
+  racer.leftS = null
   racer.airTime = 0
   racer.upsideTime = 0
   racer.stuckTime = 0
@@ -659,7 +661,8 @@ export function freePose(others, s) {
 }
 
 export function respawnRacer(racer, others, reason) {
-  const pose = freePose(others, racer.me.s - 4)
+  // Where it left the track, if it went on from there into the water.
+  const pose = freePose(others, (racer.leftS ?? racer.me.s) - 4)
   placeRacer(racer, pose)
   lowerPace(racer, pose.s + 30, 60, 0.9)
   racer.respawns++
@@ -910,6 +913,17 @@ export function settleRacer(racer, dt, others, phase, raceTime) {
     racer.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
     racer.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
   }
+  // Past the reset line it may still reach the water, and there it stays until the splash has been seen
+  // (game/sinking.js, given by rivals.js). No distance counts meanwhile.
+  const off = isOffLimits(racer.body.translation().x, racer.body.translation().y, racer.body.translation().z)
+  const water = racer.water && phase === 'racing' ? racer.water.step(dt, off) : null
+  if (water) {
+    racer.leftS ??= racer.me.s
+    if (water !== 'wait') respawnRacer(racer, others, water)
+    else observe(racer.body, racer.vehicle, me)
+    return water === 'wait' ? null : water
+  }
+  racer.leftS = null
   trackRacer(racer, raceTime)
   if (phase !== 'racing') return null
 

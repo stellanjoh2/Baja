@@ -46,6 +46,8 @@ const LAND_URL = '/sounds/wheel-landing.wav'
 // The truck hitting water. A slap first, the big hit 0.1 s later, then the drops coming down.
 const SPLASH_URL = '/sounds/water-splash.opus'
 const SPLASH_LEVEL = 2.96
+// Meters a rival's is heard from.
+const SPLASH_HEAR = 120
 // Soft clipping rounds off its sharpest spikes, so it is louder without a higher peak.
 const SPLASH_DRIVE = 2.2
 // The engine and the song drop to these shares under it, for this long (s), to leave it room.
@@ -251,6 +253,8 @@ export function createJuice(scene) {
   const landDuck = { until: 0, level: 1 }
   // How well the live camera hears the player's truck, 0..1.
   let playerHear = 1
+  // The last water hits, while they sound, to cut off as the lens goes under.
+  let splashVoices = []
   const splashSample = { raw: null, buffer: null, decoding: null }
   const bumpSamples = BUMP_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
   const engineSample = { raw: null, buffer: null, decoding: null }
@@ -800,6 +804,7 @@ export function createJuice(scene) {
       const index = bursts.indexOf(gain)
       if (index >= 0) bursts.splice(index, 1)
     }
+    return { source, gain }
   }
 
   // One axle touching down after a jump. impact: how fast it was dropping, in m/s.
@@ -1341,26 +1346,52 @@ export function createJuice(scene) {
       const index = bursts.indexOf(gain)
       if (index >= 0) bursts.splice(index, 1)
     }
+    return { source, gain }
   }
 
-  // The player's truck hitting water, with a thump for its weight. speed in m/s: faster is louder and deeper.
+  // A truck hitting water, with a thump for its weight. speed in m/s: faster is louder and deeper.
+  // at: where, for a rival, which fades with distance; left out for the player's.
   // Until the recording is in, noise stands in for it.
-  function splash(speed) {
+  function splash(speed, at = null) {
     if (!nodes || muted || !ctx) return
     try {
+      const hear = at ? hearAt(at.x, at.z, false, SPLASH_HEAR) : 1
+      if (hear < 0.01) return
       const hard = clamp(speed / 22, 0.35, 1)
+      if (at) {
+        if (splashSample.buffer) splashVoices.push(playSample(splashSample.buffer, SPLASH_LEVEL * hard * hear, rand(0.97, 1.03) - 0.1 * hard, splashCurve))
+        if (splashVoices.length > 6) splashVoices.shift()
+        return
+      }
       thump(8 + 10 * hard)
       if (splashSample.buffer) {
-        playSample(splashSample.buffer, SPLASH_LEVEL * hard, rand(0.97, 1.03) - 0.1 * hard, splashCurve)
+        splashVoices.push(playSample(splashSample.buffer, SPLASH_LEVEL * hard, rand(0.97, 1.03) - 0.1 * hard, splashCurve))
         splashUntil = ctx.currentTime + SPLASH_DUCK_TIME
         landDuck.level = SPLASH_DUCK
         landDuck.until = splashUntil
         return
       }
-      hiss('lowpass', 2600, 260, 0.85 * hard, 0.015, 0.8)
-      hiss('bandpass', 1500, 3400, 0.5 * hard, 0.12, 0.9, 0.05)
-      hiss('highpass', 3200, 5200, 0.16 * hard, 0.4, 1.3, 0.3)
+      splashVoices.push(
+        hiss('lowpass', 2600, 260, 0.85 * hard, 0.015, 0.8),
+        hiss('bandpass', 1500, 3400, 0.5 * hard, 0.12, 0.9, 0.05),
+        hiss('highpass', 3200, 5200, 0.16 * hard, 0.4, 1.3, 0.3),
+      )
     } catch (err) {}
+  }
+
+  // The lens is under water: the splash up there is not heard down here. Gone in about a tenth of a second,
+  // which is a cut without a click. Everything else plays on.
+  function cutSplash() {
+    if (!ctx) return
+    const now = ctx.currentTime
+    for (const { source, gain } of splashVoices) {
+      try {
+        gain.gain.cancelScheduledValues(now)
+        gain.gain.setTargetAtTime(0, now, 0.025)
+        source.stop(now + 0.2)
+      } catch (err) {}
+    }
+    splashVoices = []
   }
 
   // How loud something at x, z is from here.
@@ -1883,6 +1914,7 @@ export function createJuice(scene) {
     scrape,
     landing,
     splash,
+    cutSplash,
     gurgle,
     explode,
     pit,

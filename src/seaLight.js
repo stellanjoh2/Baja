@@ -1,9 +1,11 @@
 // The sky/ground light, with a second ground color for things on or over the sea: their sides and
 // undersides face water, not sand. It stays one light and one shader. Each mesh carries a flag that
 // picks the color, so boats can share materials with props on land.
-// It also carries the Fresnel (rimLight) and the light of exhausts (exhaustLights.js).
+// It also carries the Fresnel (rimLight) and the light of explosions (blastLight.js)
+// and exhausts (exhaustLights.js).
 import * as THREE from 'three/webgpu'
 import { float, mix, normalView, normalWorld, positionViewDirection, renderGroup, smoothstep, uniform } from 'three/tsl'
+import { addBlastLight } from './blastLight.js'
 import { addExhaustGlow } from './exhaustLights.js'
 
 // The Fresnel: light added along the edges of everything lit, where a surface turns away from the camera.
@@ -62,6 +64,7 @@ class SeaHemisphereLightNode extends THREE.HemisphereLightNode {
     this.groundColorNode = this.pickedColorNode
     super.setup(builder)
     this.groundColorNode = this.landColorNode
+    addBlastLight(builder)
     addExhaustGlow(builder)
     if (shares.get(builder.material) === 0) return
     builder.context.reflectedLight.directSpecular.addAssign(rimLight(builder.material))

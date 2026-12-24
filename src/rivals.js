@@ -1,13 +1,17 @@
 import * as THREE from 'three/webgpu'
 import { DIFFICULTY, DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from './ai.js'
+import { createSinking, depthAt, seaAt } from './game/sinking.js'
 import { gridPose, groundColorAt, onPavement } from './track.js'
 import { CORNERS, paintTruck, poseWheels, rigTruck } from './truck.js'
-import { createTruckBody, createVehicle } from './vehicle.js'
+import { applyDrag, createTruckBody, createVehicle } from './vehicle.js'
 
 // Last on the grid so the player has to chase.
 export const PLAYER_SLOT = 3
 const RIVAL_SLOTS = [0, 1, 2]
 const tmp = new THREE.Vector3()
+// Seconds a rival is left in the water: until it has all but gone under, so it isn't seen to vanish.
+const SPLASH_SECONDS = 2.4
+const DROWNED = { throttle: 0, brake: 0, steer: 0, pitch: 0, handbrake: false, nitro: 0 }
 
 // AI trucks: physics bodies driven by ai.js, and the models that follow them.
 export function createRivals(world, scene, template) {
@@ -30,6 +34,7 @@ export function createRivals(world, scene, template) {
       view: { isPlayer: false, progress: 0 },
       // Set while a friend drives this truck (net/remoteTruck.js).
       remote: null,
+      inWater: false,
       prevPos: new THREE.Vector3(),
       prevQuat: new THREE.Quaternion(),
       currPos: new THREE.Vector3(),
@@ -48,6 +53,29 @@ export function createRivals(world, scene, template) {
   const brakeListeners = new Set()
   // game/truckLife.js, which drives a rival itself through the pits and after it has blown up.
   let life = null
+
+  // Told of every rival that hits the water: (at, velocity, its position).
+  let onWater = null
+  for (const r of list) {
+    // The splash alone: the sinking scene is the player's.
+    r.racer.water = createSinking({
+      body: r.body,
+      canSink: () => false,
+      splashSeconds: SPLASH_SECONDS,
+      onSplash: (at, v) => onWater?.(at, v, r.model.position),
+    })
+  }
+
+  // A friend's truck sinks on their screen and is only followed here, so its splash is set off by where it is.
+  function watchWater(r) {
+    const p = r.body.translation()
+    const sea = seaAt(p.x, p.z)
+    if (p.y > sea) r.inWater = false
+    else if (!r.inWater && p.y < sea - 0.3 && depthAt(p.x, p.z) > 1) {
+      r.inWater = true
+      onWater?.(p, r.body.linvel(), r.model.position)
+    }
+  }
 
   function capture(r, pos, quat) {
     const t = r.body.translation()
@@ -70,6 +98,7 @@ export function createRivals(world, scene, template) {
   return {
     list,
     connectLife(made) { life = made },
+    connectWater(listener) { onWater = listener },
     // `start` is one of START_POINTS, or null for the start line. `difficulty` is a key of DIFFICULTY in ai.js.
     reset(start = null, difficulty = 'hard') {
       for (const r of list) {
@@ -89,7 +118,12 @@ export function createRivals(world, scene, template) {
         const vy = r.body.linvel().y
         if (life?.drive(r.racer, dt, viewsFor(r, player), phase)) { /* The pits or the wreck have it. */ }
         else if (r.remote) r.remote.drive(dt, phase === 'countdown')
-        else driveRacer(r.racer, dt, viewsFor(r, player), phase)
+        else if (r.racer.water.wet) {
+          Object.assign(r.racer.input, DROWNED)
+          r.vehicle.step(dt, r.racer.input)
+          r.racer.water.hold(dt)
+          applyDrag(r.body, dt)
+        } else driveRacer(r.racer, dt, viewsFor(r, player), phase)
         if (before === 0 && r.vehicle.grounded > 0 && vy < -2.5) r.impact = Math.max(r.impact, -vy)
         r.grounded = r.vehicle.grounded
         r.reversing = r.vehicle.reversing
@@ -107,7 +141,10 @@ export function createRivals(world, scene, template) {
     },
     settle(dt, phase, player, raceTime) {
       for (const r of list) {
-        if (r.remote) continue
+        if (r.remote) {
+          watchWater(r)
+          continue
+        }
         if (life?.away(r.racer)) life.settle(r.racer, raceTime)
         else settleRacer(r.racer, dt, viewsFor(r, player), phase, raceTime)
       }

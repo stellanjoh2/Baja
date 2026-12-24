@@ -5,6 +5,7 @@
 globalThis.self = globalThis
 const { default: RAPIER } = await import('@dimforge/rapier3d-compat')
 const THREE = await import('three/webgpu')
+const { createWaterImpact } = await import('../src/waterImpact.js')
 const { createSinkCam } = await import('../src/cameras/sink.js')
 const { createSinking, floorAt } = await import('../src/game/sinking.js')
 const { WORLD_GROUPS, applyDrag, createTruckBody, createVehicle, placeBody } = await import('../src/vehicle.js')
@@ -35,7 +36,7 @@ const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
 const truck = { lights: [], chassis: model }
 const cam = createSinkCam({
   scene: new THREE.Scene(), car: { model, velocity, driverActor: null, truck }, camera,
-  sky: { setUnderwater: quiet }, grade: { water: { set: quiet } }, juice: { splash: quiet, gurgle: quiet },
+  sky: { setUnderwater: quiet, water: { impact: { ...createWaterImpact(10, () => 0), hit: quiet, update: quiet, show: quiet, live: false } } }, grade: { water: { set: quiet } }, juice: { splash: quiet, cutSplash: quiet, gurgle: quiet },
   heli: { root: {} }, fish: { update: quiet },
 })
 

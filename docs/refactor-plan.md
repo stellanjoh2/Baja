@@ -108,6 +108,7 @@ who holds a truck. Nothing else decides about health. Tests: `scripts/damage.tes
 | `fire/blobs.js` | the cartoon flames and fireball | 73 |
 | `fire/puffs.js` | smoke, glow and sparks | 105 |
 | `fire/groundBurst.js` | the burning star, the shock wave, the swirl ring and the light on the ground | 157 |
+| `blastLight.js` | the light an explosion throws on everything lit, carried by the sky light in `seaLight.js` | 60 |
 
 ## Keep in mind when editing
 

@@ -45,15 +45,29 @@ const RADIUS = 7.6
 const NEAREST = 4.6
 const ROOM = 1.9
 const FOV = 46
+// Under water it drifts this far round the truck and up over it (radians), one slow way till the end: back and forth
+// would look like the truck wobbling, and down would show its belly.
+const ORBIT = 0.105
+// The truck's outline in its own space: hood, tail, roof and the outsides of the wheels. The picture is centered on
+// these as the lens sees them. The truck's middle won't do: the near end looks bigger and pulls it off to one side.
+const OUTLINE = [
+  [0.85, 1.15, 2.2], [0.85, 1.4, -2.1], [0.7, 2.3, -0.3], [1.1, 0, 1.45], [1.1, 0, -1.55], [1.1, 0.56, 2], [1.1, 0.56, -2.1],
+].flatMap(([x, y, z]) => [new THREE.Vector3(x, y, z), new THREE.Vector3(-x, y, z)])
+// Meters over a splash's waves that already count as under them.
+const LAP = 0.15
 
 const turnTo = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from))
 
 export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fish }) {
   const { model, velocity, driverActor, truck } = car
+  const { impact } = sky.water
   const splash = createTruckSplash(scene, seaAt)
-  const underwater = createUnderwater(scene)
+  // The rivals', taken in turn, so all three can go in at once.
+  const rivalSplashes = Array.from({ length: 3 }, () => createTruckSplash(scene, seaAt, 200))
+  let nextSplash = 0
+  const underwater = createUnderwater(scene, impact)
   const shafts = createLampShafts(scene, truck)
-  const shot = { on: false, placed: false, deep: false, slow: 0, t: 0, dive: 0, turning: 0, aimAt: 0, angle: 0, goal: 0, ahead: 0, side: 1, next: 1, rise: 0, radius: RADIUS, x: 0, y: 0, z: 0 }
+  const shot = { on: false, placed: false, deep: false, slow: 0, t: 0, dive: 0, turning: 0, aimAt: 0, angle: 0, goal: 0, ahead: 0, side: 1, next: 1, rise: 0, radius: RADIUS, x: 0, y: 0, z: 0, pan: 0, tilt: 0 }
   // Water on the glass, 1 as it hits. Runs off by itself.
   let wash = 0
   let under = false
@@ -72,7 +86,16 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
   function hit(at, v, sinks) {
     juice.splash(Math.hypot(v.x, v.y, v.z))
     splash.hit(at, v)
+    impact.hit(at, v, WATER_LEVEL - floorAt(at.x, at.z), model.position)
     if (!sinks) wash = 0.75
+  }
+
+  // A rival going in: the splash and the waves alone, never the scene. truck: its position. Unheard from under water.
+  function rivalHit(at, v, truck) {
+    if (!under) juice.splash(Math.hypot(v.x, v.y, v.z), at)
+    rivalSplashes[nextSplash].hit(at, v)
+    nextSplash = (nextSplash + 1) % rivalSplashes.length
+    impact.hit(at, v, WATER_LEVEL - floorAt(at.x, at.z), truck, camera.position)
   }
 
   function start() {
@@ -148,7 +171,28 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     shot.side = Math.sign(turnTo(Math.atan2(nose.x, nose.z), from)) || 1
     shot.angle = shot.ahead + clamp(turnTo(shot.ahead, from), -START, START)
     shot.radius = RADIUS
+    shot.pan = 0
+    shot.tilt = 0
     shot.placed = true
+  }
+
+  // Turns the lens, already aimed at the truck, so its outline sits in the middle. Eased, so it never twitches.
+  function center(dt, share) {
+    let [left, right, low, high] = [Infinity, -Infinity, Infinity, -Infinity]
+    quat.copy(camera.quaternion).invert()
+    for (const point of OUTLINE) {
+      up.copy(point).applyQuaternion(model.quaternion).add(model.position).sub(camera.position).applyQuaternion(quat)
+      const deep = Math.max(0.5, -up.z)
+      left = Math.min(left, up.x / deep)
+      right = Math.max(right, up.x / deep)
+      low = Math.min(low, up.y / deep)
+      high = Math.max(high, up.y / deep)
+    }
+    const ease = 1 - Math.exp(-5 * dt)
+    shot.pan += (-Math.atan((left + right) / 2) - shot.pan) * ease
+    shot.tilt += (Math.atan((low + high) / 2) - shot.tilt) * ease
+    camera.rotateY(shot.pan * share)
+    camera.rotateX(shot.tilt * share)
   }
 
   function film(dt) {
@@ -166,15 +210,18 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     }
     shot.angle += turnTo(shot.angle, shot.goal) * (1 - Math.exp(-(shot.dive ? SWING_RATE : SWING_DRY) * dt))
     const down = smooth01((shot.t - DIP) / DIP_TIME)
-    const near = clamp(room(shot.angle), NEAREST, RADIUS)
+    const drift = ORBIT * smooth01((shot.t - DIP) / (LENGTH - DIP)) * motionShare()
+    // Toward the nose, the way it is already swinging.
+    const angle = shot.angle - drift * shot.side
+    const near = clamp(room(angle), NEAREST, RADIUS)
     shot.radius += (RADIUS + (near - RADIUS) * down - shot.radius) * (1 - Math.exp(-5 * dt))
-    const x = shot.x + Math.sin(shot.angle) * shot.radius
-    const z = shot.z + Math.cos(shot.angle) * shot.radius
+    const x = shot.x + Math.sin(angle) * shot.radius
+    const z = shot.z + Math.cos(angle) * shot.radius
     const sea = seaAt(x, z)
     const above = Math.max(sea + 1.7, terrainHeight(x, z) + 1.2)
-    shot.rise += (rise(shot.angle, shot.radius) - shot.rise) * (1 - Math.exp(-(shot.dive ? 3 : 12) * dt))
+    shot.rise += (rise(angle, shot.radius) - shot.rise) * (1 - Math.exp(-(shot.dive ? 3 : 12) * dt))
     // As low as it can go without seeing the belly, so the truck hangs against the bright surface.
-    let below = Math.max(floorAt(x, z) + 0.8, Math.min(shot.y + shot.rise, sea - 0.8))
+    let below = Math.max(floorAt(x, z) + 0.8, Math.min(shot.y + shot.rise + drift * shot.radius, sea - 0.8))
     // High enough to see it over whatever floor lies between.
     if (down > 0) {
       for (const f of [0.15, 0.3, 0.45, 0.6]) {
@@ -190,6 +237,7 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     mid.set(shot.x, shot.y + 0.4 * (1 - down), shot.z)
     camera.up.set(0, 1, 0)
     camera.lookAt(mid)
+    center(dt, down)
     // Rocks with the water once it is in it.
     camera.rotateZ((0.05 + Math.sin(shot.t * 1.3) * 0.015 * down) * motionShare())
     quat.copy(camera.quaternion)
@@ -229,16 +277,21 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     if (shot.on && !sinking.sinking) stop()
     const view = filming(hudFree)
     if (view) film(dt)
-    const sea = seaAt(camera.position.x, camera.position.z)
+    impact.update(simDt)
+    // A wave from the splash can close over the lens before the sea does.
+    const calm = seaAt(camera.position.x, camera.position.z)
+    const sea = calm + Math.max(0, view ? impact.shapeAt(camera.position.x, camera.position.z) : 0)
     // The live camera follows the truck down but stays dry.
     if (sinking.wet && !view && !hudFree && !game.placeMode) camera.position.y = Math.max(camera.position.y, sea + 0.7)
     const was = under
-    under = view && camera.position.y < sea
+    // While the waves run it counts a little early: a frame too late and the lens would look through a gap in the sea.
+    under = view && camera.position.y < sea + (impact.live ? LAP : 0)
     if (under && !was) {
       wash = 1
       shot.dive ||= shot.t
       nextGurgle = 0
       setSlowmo(1)
+      juice.cutSplash()
     }
     const live = game.paused ? 0 : dt
     if (under) {
@@ -249,12 +302,14 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
       }
     }
     shafts.update(simDt, { show: under, level: sea })
-    // A rush of air as it goes down, a trickle, and one last big breath as the cab fills.
-    const breath = sinking.aired >= 0 ? 255 * Math.exp(-sinking.aired * 2.5) : 0
-    bubbles = shot.on && !hudFree ? 36 + 225 * Math.exp(-shot.t * 0.9) + breath : 0
-    underwater.update(simDt, { show: under, sea, rate: game.paused ? 0 : bubbles, camera, model, velocity })
+    // The slam churns up a cloud of bubbles, then a trickle, and one last rush as the cab fills.
+    const breath = sinking.aired >= 0 ? 510 * Math.exp(-sinking.aired * 2.5) : 0
+    bubbles = shot.on && !hudFree ? 72 + 450 * Math.exp(-shot.t * 0.9) + breath : 0
+    underwater.update(simDt, { show: under, sea: calm, rate: game.paused ? 0 : bubbles, force: Math.exp(-shot.t * 0.9), camera, model, velocity })
     fish.update(simDt, { on: shot.on, show: under, model, camera })
     splash.update(simDt)
+    for (const one of rivalSplashes) one.update(simDt)
+    impact.show(!under)
     sky.setUnderwater(under)
     wash = wash < 0.02 ? 0 : wash * Math.exp(-2.6 * live)
     const wet = view || (!hudFree && !game.placeMode)
@@ -267,5 +322,5 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     return view
   }
 
-  return { shot, hit, start, scale, advance, update, filming, get under() { return under }, get side() { return shot.side } }
+  return { shot, hit, rivalHit, start, scale, advance, update, filming, get under() { return under }, get side() { return shot.side } }
 }

@@ -119,6 +119,7 @@ async function main() {
       sinkCam.start()
     },
   })
+  rivals.connectWater(sinkCam.rivalHit)
   const hudMotion = createHudMotion({ car, landCam: chase.landCam })
   const dramaCam = createDramaCam({ car, camera, heli: props.heli })
   const victoryCam = createVictoryCam({ world, race, car, crowd: props.crowd, heli: props.heli, plane: props.plane, balloons: props.balloons, camera })

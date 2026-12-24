@@ -98,8 +98,8 @@ export function headedForWater(p, v) {
 }
 
 // canSink(): whether the sinking scene may run. viewSide(): which of the truck's sides the lens is on, 1 for its own +X.
-// pace(): how fast the world runs, under 1 in slow motion. onSplash(at, velocity, sinks) and onSink() as each starts.
-export function createSinking({ body, canSink, viewSide = () => 1, pace = () => 1, onSplash, onSink }) {
+// splashSeconds: how long a splash is shown before the reset. pace(): how fast the world runs, under 1 in slow motion. onSplash(at, velocity, sinks) and onSink() as each starts.
+export function createSinking({ body, canSink, viewSide = () => 1, pace = () => 1, splashSeconds = SPLASH_SECONDS, onSplash, onSink }) {
   // 'dry', 'splash' (shown, then reset) or 'sink' (the scene runs until finish()).
   let state = 'dry'
   let time = 0
@@ -244,7 +244,7 @@ export function createSinking({ body, canSink, viewSide = () => 1, pace = () => 
       onSink()
       return 'wait'
     }
-    return time >= SPLASH_SECONDS ? 'Splashdown' : 'wait'
+    return time >= splashSeconds ? 'Splashdown' : 'wait'
   }
 
   return {

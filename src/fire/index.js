@@ -1,4 +1,5 @@
 // All the fire in the game: a smoking engine, a burning one, the extinguisher, and a truck blowing up.
+import { clearBlastLight, fireBlastLight, updateBlastLight } from '../blastLight.js'
 import { createBlobs, FIREBALL, FLAME } from './blobs.js'
 import { createGroundBurst } from './groundBurst.js'
 import { BLACK, createPuffs, GREY, WHITE } from './puffs.js'
@@ -94,6 +95,7 @@ export function createFire(scene) {
     const dx = v.x * 0.18
     const dz = v.z * 0.18
     ground.fire(x, y + 0.4, z)
+    fireBlastLight(x, y, z)
     puffs.glow(x, y + 0.6, z, dx, 0, dz, { life: 0.16, size0: 10, size1: 22, drag: 1, bright: 2.4 })
     // The halo sits in the middle of the ball, so the front of it stays clear and the glow shows all round.
     puffs.glow(x, y + 2.2, z, dx, 1, dz, { life: 1.7, size0: 16, size1: 30, drag: 1, bright: 0.85 })
@@ -158,11 +160,13 @@ export function createFire(scene) {
       puffs.update(dt)
       blobs.update(dt)
       ground.update(dt)
+      updateBlastLight(dt)
     },
     clear() {
       puffs.clear()
       blobs.clear()
       ground.clear()
+      clearBlastLight()
     },
   }
 }
