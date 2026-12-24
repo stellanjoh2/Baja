@@ -446,16 +446,17 @@ const ROOF_GLOW = 1.1
 // Material name: color and strength of its steady light. The dials are backlit to read in the shade.
 const LIT = { M_LightBar: [0xffeccc, ROOF_GLOW], M_Dial_Mark: [0xfff2dc, 0.45], M_Dial_Red: [0xff2a1c, 0.8] }
 
-// Where the lamps that shine ahead are, in the chassis' own space, for their flares (lampFlares.js).
+// Where the lamps that shine ahead and the brake lights are, in the chassis' own space, for their flares (lampFlares.js).
 function findLights(model, chassis) {
   const lights = []
   const toChassis = chassis.matrixWorld.clone().invert()
   model.traverse((o) => {
-    if (!o.isMesh || !['M_LightBar', 'M_Headlight'].includes(o.material.name)) return
+    if (!o.isMesh || !['M_LightBar', 'M_Headlight', 'M_Brake'].includes(o.material.name)) return
     const box = new THREE.Box3().setFromObject(o).applyMatrix4(toChassis)
-    const at = box.getCenter(new THREE.Vector3()).setZ(box.max.z)
+    const brake = o.material.name === 'M_Brake'
+    const at = box.getCenter(new THREE.Vector3()).setZ(brake ? box.min.z : box.max.z)
     // The bar in the bumper is the one wide, flat lamp.
-    const kind = o.material.name === 'M_Headlight' ? 'head' : box.max.x - box.min.x > 0.5 ? 'bar' : 'roof'
+    const kind = brake ? 'brake' : o.material.name === 'M_Headlight' ? 'head' : box.max.x - box.min.x > 0.5 ? 'bar' : 'roof'
     lights.push({ kind, at })
   })
   return lights
@@ -535,6 +536,8 @@ function createLamps(model) {
   }
   apply()
   return {
+    // How far the brake lights are up, 0 to 1.
+    get brake() { return brakeLevel },
     update(braking, reversing, dt) {
       brakeLevel = approach(brakeLevel, braking, dt)
       reverseLevel = approach(reverseLevel, reversing, dt)

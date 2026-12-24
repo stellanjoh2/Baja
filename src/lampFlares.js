@@ -1,12 +1,12 @@
-// Flares on the trucks' roof lamps, headlights and bumper bar: a hot core, a star and a wide streak, as a film lens
+// Flares on the trucks' roof lamps, headlights and bumper bar, and small red ones on the brake lights: a hot core, a star and a wide streak, as a film lens
 // makes of a lamp that looks straight at it. A lighter cousin of the sun's flare (lensFlare.js): one draw for every
 // lamp of every truck, painted by the shader without textures, and none at all while no lamp faces the camera.
 import * as THREE from 'three/webgpu'
-import { abs, cameraProjectionMatrix, cameraViewMatrix, exp, instancedBufferAttribute, length, max, min, positionGeometry, smoothstep, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { abs, cameraProjectionMatrix, cameraViewMatrix, exp, instancedBufferAttribute, length, max, min, mix, positionGeometry, smoothstep, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
 
 // Half the height of the flare at NEAR meters away, per kind of lamp. Its strength, shape and colors are in look.js,
 // with sliders in the dev panel under Lens > Truck lamp flares.
-const SIZES = { head: 0.95, roof: 0.62, bar: 0.6 }
+const SIZES = { head: 0.95, roof: 0.62, bar: 0.6, brake: 0.5 }
 const NEAR = 12
 // A lamp shows from this far off its axis (cosine), and is at its full strength from there.
 const SIDE = 0.25
@@ -16,19 +16,20 @@ const FAR = 170
 // rigs: from rigTruck in truck.js, with the lamps in `lights`.
 export function createLampFlares(scene, rigs) {
   const lamps = rigs.flatMap((rig) => rig.lights.map((light) => ({ rig, light })))
-  // Where it is and how strong, then its size.
+  // Where it is and how strong, then its size and whether it is a red one.
   const spots = new THREE.InstancedBufferAttribute(new Float32Array(lamps.length * 4), 4).setUsage(THREE.DynamicDrawUsage)
-  const sizes = new THREE.InstancedBufferAttribute(new Float32Array(lamps.length), 1).setUsage(THREE.DynamicDrawUsage)
+  const sizes = new THREE.InstancedBufferAttribute(new Float32Array(lamps.length * 2), 2).setUsage(THREE.DynamicDrawUsage)
   const u = {
     intensity: uniform(1), size: uniform(1), core: uniform(1), halo: uniform(1), star: uniform(1), streak: uniform(1),
     // How much wider than high the whole flare is: the streak's length.
     wide: uniform(3.4),
-    color: uniform(new THREE.Color()), streakColor: uniform(new THREE.Color()),
+    color: uniform(new THREE.Color()), streakColor: uniform(new THREE.Color()), brakeColor: uniform(new THREE.Color()),
   }
-  const strengths = { head: 1, roof: 1, bar: 1 }
+  const strengths = { head: 1, roof: 1, bar: 1, brake: 1 }
 
   const spot = instancedBufferAttribute(spots)
-  const size = instancedBufferAttribute(sizes)
+  const size = instancedBufferAttribute(sizes).x
+  const red = varying(instancedBufferAttribute(sizes).y)
   const seen = cameraViewMatrix.mul(vec4(spot.xyz, 1)).xyz
   const far = length(seen)
   // Drawn a little nearer than the lamp and as much smaller, so it looks the same but the hood and the ground right
@@ -57,7 +58,7 @@ export function createLampFlares(scene, rigs) {
   const star = exp(p.mul(-46).sub(q.mul(5))).add(exp(q.mul(-46).sub(p.mul(5)))).mul(u.star).mul(inside)
   const out = abs(at.x).div(u.wide).oneMinus().max(0)
   const streak = exp(abs(at.y).mul(-38)).mul(out.mul(out).mul(out)).mul(u.streak)
-  material.colorNode = u.color.mul(core.add(halo).add(star)).add(u.streakColor.mul(streak)).mul(strength).mul(u.intensity)
+  material.colorNode = mix(u.color, u.brakeColor, red).mul(core.add(halo).add(star)).add(mix(u.streakColor, u.brakeColor, red).mul(streak)).mul(strength).mul(u.intensity)
 
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material)
   mesh.count = lamps.length
@@ -90,20 +91,23 @@ export function createLampFlares(scene, rigs) {
             }
           }
           if (!shown) continue
+          const brake = light.kind === 'brake'
+          const lit = brake ? rig.lamps.brake : 1
+          if (lit < 0.02) continue
           world.copy(light.at).applyMatrix4(rig.chassis.matrixWorld)
           const dx = camera.position.x - world.x
           const dy = camera.position.y - world.y
           const dz = camera.position.z - world.z
           const d = Math.hypot(dx, dy, dz)
           if (d > FAR || d < 0.5) continue
-          const facing = (dx * ahead.x + dy * ahead.y + dz * ahead.z) / d
+          const facing = ((dx * ahead.x + dy * ahead.y + dz * ahead.z) / d) * (brake ? -1 : 1)
           if (facing <= SIDE) continue
           const turned = Math.min(1, (facing - SIDE) / (FRONT - SIDE))
           const close = Math.min(1, (d - 0.5) / 5)
-          const strength = strengths[light.kind] * turned * turned * (3 - 2 * turned) * close * Math.min(1, (FAR - d) / 50)
+          const strength = strengths[light.kind] * lit * turned * turned * (3 - 2 * turned) * close * Math.min(1, (FAR - d) / 50)
           spots.setXYZW(n, world.x, world.y, world.z, strength)
           // Between a real thing, which shrinks with distance, and a flare, which does not.
-          sizes.setX(n, SIZES[light.kind] * (0.55 + 0.45 * turned) * Math.sqrt(d / NEAR))
+          sizes.setXY(n, SIZES[light.kind] * (0.55 + 0.45 * turned) * Math.sqrt(d / NEAR), brake ? 1 : 0)
           n++
         }
       }
@@ -126,6 +130,8 @@ export function createLampFlares(scene, rigs) {
       strengths.head = s.lampHead
       strengths.roof = s.lampRoof
       strengths.bar = s.lampBar
+      strengths.brake = s.lampBrake
+      u.brakeColor.value.set(s.lampBrakeColor)
     },
   }
 }

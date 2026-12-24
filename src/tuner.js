@@ -56,6 +56,7 @@ const POST = [
       ['lampHead', 'Headlights', 0, 3, 0.01],
       ['lampRoof', 'Roof lamps', 0, 3, 0.01],
       ['lampBar', 'Bumper bar', 0, 3, 0.01],
+      ['lampBrake', 'Brake lights', 0, 3, 0.01],
       ['lampCore', 'Core', 0, 15, 0.1],
       ['lampHalo', 'Halo', 0, 3, 0.01],
       ['lampStar', 'Star', 0, 4, 0.01],
@@ -63,6 +64,7 @@ const POST = [
       ['lampStreakWidth', 'Streak length', 1, 10, 0.1],
       ['lampColor', 'Color'],
       ['lampStreakColor', 'Streak color'],
+      ['lampBrakeColor', 'Brake light color'],
     ]],
     ['Lens dirt', [
       ['lensDirt', 'Strength', 0, 4, 0.01],
