@@ -838,7 +838,8 @@ export function createVehicle(world, body, corners, paveAt = null) {
     const wheelOmega = Math.max(Math.abs(rearOmega), 7)
     const roadGear = Math.max(Math.abs(along) / (wheels[2].radius || 0.56), 7)
     const gearOmega = wheelOmega + (Math.min(wheelOmega, roadGear) - wheelOmega) * low
-    const offBoost = input.steady ? 0 : 1 - Math.min(1, nitro)
+    // input.engine and input.keen: the share of a person's extra engine and bite that a rival gets (DIFFICULTY in ai.js).
+    const offBoost = (input.steady ? input.engine ?? 0 : 1) * (1 - Math.min(1, nitro))
     const powered = (POWER * (1 + NITRO_POWER * nitro + DRIVER_POWER * offBoost)) / gearOmega
     const axleCap = MAX_AXLE * (1 + LOW_TORQUE * low + DRIVER_TORQUE * offBoost * (1 - low))
     const urge = Math.min(axleCap, powered)
@@ -896,9 +897,11 @@ export function createVehicle(world, body, corners, paveAt = null) {
       const at = body.translation()
       paved = paveAt(at.x, at.y, at.z) * (1 - drift) * (1 - flow)
     }
+    // Extra side grip for a rival that hunts somebody (RUTHLESS in ai.js).
+    const claw = 1 + (input.steady ? input.claw ?? 0 : 0)
     const hold = 1 - LOOSE_GRIP * clamp(input.loose ?? 0, 0, 1)
     const fade = (v, [from, to]) => 1 - clamp((v - from) / (to - from), 0, 1)
-    const keen = input.steady ? 0 : (1 - flow) * Math.min(1, Math.abs(steerCmd) / KEEN_STEER) * fade(beta, KEEN_SLIDE) * fade(ground, KEEN_FAST)
+    const keen = (input.steady ? input.keen ?? 0 : 1) * (1 - flow) * Math.min(1, Math.abs(steerCmd) / KEEN_STEER) * fade(beta, KEEN_SLIDE) * fade(ground, KEEN_FAST)
     for (let i = 0; i < wheels.length; i++) {
       const wheel = wheels[i]
       const driveTorque = i === 0 ? torqueFL : i === 1 ? torqueFR : i === 2 ? torqueL : i === 3 ? torqueR : 0
@@ -939,7 +942,7 @@ export function createVehicle(world, body, corners, paveAt = null) {
       let muLat = MU_LAT * sens * hold
       let muLong = MU_LONG * sens * hold
       if (!wheel.front || frontDriven) muLong *= grip
-      const turn = 1 + (TURN + (wheel.front ? DRIVER_TURN_F : DRIVER_TURN_R) * keen) * (1 - drift)
+      const turn = (1 + (TURN + (wheel.front ? DRIVER_TURN_F : DRIVER_TURN_R) * keen) * (1 - drift)) * claw
       muLat *= turn * (1 + PAVED_SIDE * paved)
       muLong *= 1 + PAVED_BRAKE * paved * brakeIn
       let corner = (wheel.front ? CORNER_F : CORNER_R) * load * turn

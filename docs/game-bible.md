@@ -230,9 +230,15 @@ where the road runs beside a drop. The knobs are `TEMPER` and each driver's `wil
 - **Rook**, the brawler. Defends the inside, leans on you in the corners.
 - **Moss**, the local hero. Slowest, loved by the crowd, cheered louder than anyone.
 
-**Difficulty [Built].** RACE asks for NOOB or PRO, and the last choice is kept. PRO is the rivals as described
+**Difficulty [Built].** RACE asks for NOOB, PRO or ULTRA-PRO, and the last choice is kept. PRO is the rivals as described
 above. On NOOB they take bends slower, have a lower top speed, use a weaker nitro less often and don't lean on other
-trucks (`DIFFICULTY` in `ai.js`, as `easy` and `hard`). There is no rubber-banding. Auto-race is always PRO.
+trucks (`DIFFICULTY` in `ai.js`, as `easy` and `hard`). Neither has rubber-banding. Auto-race is always PRO.
+
+**ULTRA-PRO** (`ultra`) is for a player who leaves PRO behind. The rivals get the engine and tire bite a person has,
+make no mistakes on purpose and only stop at the pits when they are really hurt. They go after people, not each other:
+they lean on you often and for longer, push you from behind when there is no way past, and move over to block you. One
+that falls behind you hunts you down with extra engine, grip and nitro, full from 60 m. It never waits for you when it is
+ahead. The knobs are `RUTHLESS` in `ai.js`. In a friend race they hunt everyone who isn't AI.
 
 ---
 
@@ -463,7 +469,7 @@ should use invented names. Are any of today's billboards or the promo video a re
 2. **Crowd:** keep slapstick crowd hits, make the crowd dodge, or fence it off? (§4)
 3. **Platform:** are phones and tablets a target? (§3)
 4. **Trucks:** one truck with liveries, several classes, or upgrades? (§5.4)
-5. **Difficulty:** decided, NOOB and PRO (§7.3)
+5. **Difficulty:** decided, NOOB, PRO and ULTRA-PRO (§7.3)
 6. **Rival personalities:** yes to Vega, Rook and Moss as characters? (§7.3)
 7. **Stretch names and order:** please correct §8.1 from your own laps.
 8. **More tracks:** reverse first, other routes, or a new place? (§8.4)

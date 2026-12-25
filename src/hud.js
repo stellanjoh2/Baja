@@ -99,7 +99,7 @@ export function createHud(startNames = []) {
   levelPage.inert = true
   add('div', 'menu-label', levelPage, 'Difficulty')
   // What the player reads for each level of DIFFICULTY in ai.js.
-  const levelBtns = [['easy', 'NOOB'], ['hard', 'PRO']].map(([level, name]) => {
+  const levelBtns = [['easy', 'NOOB'], ['hard', 'PRO'], ['ultra', 'ULTRA-PRO']].map(([level, name]) => {
     const btn = add('button', 'btn', levelPage, name)
     btn.type = 'button'
     btn.dataset.level = level
@@ -118,7 +118,10 @@ export function createHud(startNames = []) {
   friendBackBtn.type = 'button'
   // The last choice is kept. It is the yellow button, and what driving off the menu starts.
   let difficulty = 'hard'
-  try { if (localStorage.getItem(DIFFICULTY_KEY) === 'easy') difficulty = 'easy' } catch {}
+  try {
+    const kept = localStorage.getItem(DIFFICULTY_KEY)
+    if (levelBtns.some((btn) => btn.dataset.level === kept)) difficulty = kept
+  } catch {}
   function setDifficulty(level) {
     difficulty = level
     for (const btn of levelBtns) {
@@ -956,7 +959,7 @@ export function createHud(startNames = []) {
     startHealth() {
       return devMenu?.startHealth() ?? 1
     },
-    // 'easy' (NOOB) or 'hard' (PRO): the last one picked under SOLO RACE.
+    // 'easy' (NOOB), 'hard' (PRO) or 'ultra' (ULTRA-PRO): the last one picked under SOLO RACE.
     difficulty() {
       return difficulty
     },

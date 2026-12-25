@@ -93,6 +93,8 @@ export function createRivals(world, scene, template) {
       if (r === self || r.gone) continue
       Object.assign(r.view, r.racer.me)
       r.view.progress = r.racer.progress.value
+      // A friend drives it: on the computer that drives the rivals, only friends' trucks are remote.
+      r.view.human = !!r.remote
       out.push(r.view)
     }
     return out

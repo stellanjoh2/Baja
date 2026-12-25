@@ -78,7 +78,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     const grid = gridPose(car.slot, car.startPoint?.s)
     begin(race, car.startPoint ? nearestOnTrack(grid.x, grid.z).s : null)
     respawn(null, grid)
-    // Auto-race always shows the rivals at their best.
+    // Auto-race always shows the rivals as on PRO.
     rivals.reset(car.startPoint, online ? level : asAuto ? 'hard' : game.hud.difficulty())
     fences.reset()
     looseCacti.reset()

@@ -26,6 +26,13 @@ const traceAll = process.argv.includes('--all')
 const calm = process.argv.includes('--calm')
 // --easy: the rivals as they drive on Easy. The stand-in for the player stays the same.
 const easy = process.argv.includes('--easy')
+// --ultra: the rivals as on Ultra-pro. --fast=1.4: the stand-in for the player has a person's engine and tires, and this pace.
+const ultra = process.argv.includes('--ultra')
+const fast = Number(process.argv.find((a) => a.startsWith('--fast='))?.slice(7) ?? 0)
+// --set=pace:1.05,keen:0.5: other values for Ultra-pro, to tune it with.
+// --lead=200: the stand-in starts this many meters ahead of the line, to see the others hunt it.
+const lead = Number(process.argv.find((a) => a.startsWith('--lead='))?.slice(7) ?? 0)
+const tweak = Object.fromEntries((process.argv.find((a) => a.startsWith('--set='))?.slice(6).split(',') ?? []).map((kv) => [kv.split(':')[0], Number(kv.split(':')[1])]))
 const seed = Number(process.argv.find((a) => a.startsWith('--seed='))?.slice(7) ?? 1)
 
 function rng(s) {
@@ -99,6 +106,11 @@ const racers = specs.map((spec, i) => {
   const vehicle = createVehicle(world, body, CORNERS)
   const racer = createRacer(world, body, vehicle, spec, random)
   if (easy && !spec.isPlayer) racer.level = DIFFICULTY.easy
+  if (ultra && !spec.isPlayer) racer.level = { ...DIFFICULTY.ultra, ...tweak }
+  if (fast && spec.isPlayer) {
+    racer.spec = { ...spec, pace: fast, nitroChance: 1 }
+    racer.level = { ...DIFFICULTY.ultra, ruthless: false, nitro: 1, refill: 1 / 0.61 }
+  }
   if (!spec.isPlayer) addPits(racer, i)
   startRacer(racer, gridPose(solo ? 0 : [0, 1, 2, 3][i]))
   racer.stats = { laps: [], lapStart: 0, minUp: 1, maxLean: 0, offRoad: 0, nitro: 0, top: 0, reasons: [], playerHits: 0, rivalHits: 0, hurt: 0, stops: [], burned: false, out: false, slips: 0 }
@@ -137,7 +149,7 @@ let badStart = false
 while (t < GO + 300) {
   const phase = t < MENU ? 'menu' : t < GO ? 'countdown' : 'racing'
   if (phase === 'countdown' && !regridded) {
-    racers.forEach((r, i) => startRacer(r, gridPose(slots[i])))
+    racers.forEach((r, i) => (lead && r.spec.isPlayer ? startRacer(r, gridPose(slots[i], lead), true) : startRacer(r, gridPose(slots[i]))))
     world.propagateModifiedBodyPositionsToColliders()
     regridded = true
   }
@@ -234,7 +246,7 @@ for (const r of order) {
   if (!r.finished) failed = true
   if (r.spec.isPlayer) continue
   console.log(`        slips ${s.slips}  stops ${s.stops.map((x) => `lap ${x.lap}, ${x.lost.toFixed(1)} s${x.fire ? ', on fire' : ''}`).join('; ') || 'none'}${s.burned ? '  burned' : ''}${s.out ? '  BLEW UP' : ''}`)
-  if (!calm && (s.stops.length < 1 || s.out)) failed = true
+  if (!calm && ((!ultra && s.stops.length < 1) || s.out)) failed = true
 }
 if (failed || badStart) {
   console.error('not every racer finished, or a rival never had to stop')

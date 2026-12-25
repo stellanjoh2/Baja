@@ -313,6 +313,16 @@ function minAhead(arr, s, span) {
   return m
 }
 
+// How far the racing line falls over the next stretch, m.
+const STEEP = { from: 6, span: 30, fall: 5 }
+function fallAhead(s) {
+  const at = (d) => {
+    const p = trackPoint(s + d, sample(line, s + d))
+    return terrainHeight(p.x, p.z)
+  }
+  return at(STEEP.from) - at(STEEP.from + STEEP.span)
+}
+
 function trackPoint(s, lat) {
   const f = wrapS(s) / STEP
   const i = Math.floor(f) % N
@@ -407,8 +417,8 @@ export const DRIVERS = [
   { name: 'Moss', color: RED, pace: 1.28, nitroChance: 0.88, slideChance: 0.75, bias: 0.0, wild: 1.1 },
 ]
 
-// What the race's difficulty does to every rival, on top of its own spec. The menu calls easy NOOB and
-// hard PRO. Hard is the drivers as they are above.
+// What the race's difficulty does to every rival, on top of its own spec. The menu calls easy NOOB, hard PRO and
+// ultra ULTRA-PRO. Hard is the drivers as they are above.
 export const DIFFICULTY = {
   hard: {
     pace: 1, // share of the driver's own pace through the bends
@@ -419,10 +429,41 @@ export const DIFFICULTY = {
     eager: 1, // share of the chances to light the nitro that it takes
   },
   easy: { pace: 0.66, top: 24, wild: 0.6, shove: false, nitro: 1, eager: 0.4 },
+  // The engine and tires a person has, no mistakes on purpose, no manners, and they come after whoever is ahead.
+  ultra: {
+    pace: 1, // more than this only puts them off the road
+    brink: 1.12, // no more than this times the planned speed where the road tips steeply downhill, or they fly off it
+    top: Infinity,
+    wild: 0.8,
+    shove: true,
+    nitro: 1.6,
+    eager: 1,
+    engine: 1, // share of a person's extra engine (DRIVER_POWER in vehicle.js)
+    keen: 1, // share of a person's extra bite in bends
+    lateral: 1.2, // plans on this much more side grip
+    clean: true, // never runs into a barrier on purpose (SLIP), so it only stops at the pits when it is really hurt
+    refill: 1.6, // its nitro comes back this much faster
+    claw: 0.25, // extra side grip while it hunts flat out, and the speed through the bends that goes with it
+    ruthless: true, // see RUTHLESS
+  },
+}
+
+// Ultra-pro only: how the rivals go after the people in the race.
+const RUTHLESS = {
+  rest: [0.3, 1.1], // leaves them alone for this long between shoves, s
+  shove: 1.8, // leans on them for this long, s
+  beside: 5.5, // from this far ahead or behind, m
+  nudge: 1.5, // pushes from behind this much faster than they go when there is no way past, m/s
+  block: [4, 24], // moves in front of one this far behind, m...
+  share: 0.7, // ...this much of the way over...
+  open: 15, // ...where the bends allow this speed, m/s
+  hunt: [5, 60], // hunts one this far ahead: not at all at the first, flat out at the second, m
+  engine: 1.2, // extra engine then, in shares as in DIFFICULTY.engine
+  refill: 1.2, // and nitro back this much faster still
 }
 
 function createMood() {
-  return { hold: 0, aim: 0, sway: 0, push: 1, victim: null, shove: 0, rest: 6 }
+  return { hold: 0, aim: 0, sway: 0, push: 1, victim: null, shove: 0, rest: 6, block: 0, blockLat: 0 }
 }
 
 export function createRacer(world, body, vehicle, spec, random = Math.random) {
@@ -535,6 +576,32 @@ export function startRacer(racer, pose, midLap = false) {
   racer.slipFrom = SLIP.from + (racer.random() < SLIP.late ? L : 0)
   racer.tank = createNitro(0.4 + racer.random() * 0.4)
   racer.pace.fill(1)
+  // driveRacer() keeps these up to date. In a friend race the computers that only follow the truck use them as they are.
+  racer.input.engine = racer.level.engine ?? 0
+  racer.input.keen = racer.level.keen ?? 0
+  racer.input.claw = 0
+}
+
+// Somebody a ruthless rival goes after: the player here, or a friend.
+const isPrey = (racer, o) => !!racer.level.ruthless && (o.isPlayer || !!o.human)
+
+// How hard it hunts, 0 to 1, by how far ahead the first person is. It never eases off for one behind.
+function huntOf(racer, others) {
+  let lead = 0
+  for (const o of others) if (isPrey(racer, o)) lead = Math.max(lead, o.progress - racer.progress.value)
+  const [from, full] = RUTHLESS.hunt
+  return clamp((lead - from) / (full - from), 0, 1)
+}
+
+// The one right behind to keep from passing, if any.
+function toBlock(racer, others) {
+  const { me } = racer
+  if (!racer.level.ruthless || me.grounded < 4 || racer.danger > 0.1 || racer.slide) return null
+  if (minAhead(vmax, me.s, 40) < RUTHLESS.open || minAhead(limit, me.s, 40) <= TEMPER.room || minAhead(forgiving, me.s, TEMPER.ahead) === 0) return null
+  return others.find((o) => {
+    const back = gapS(o.s, me.s) - CAR_LENGTH
+    return isPrey(racer, o) && back > RUTHLESS.block[0] && back < RUTHLESS.block[1] && o.vAlong > me.vAlong - 2 && o.dist < TRACK_HALF
+  }) ?? null
 }
 
 function lowerPace(racer, s, span, factor) {
@@ -561,18 +628,19 @@ function stepMood(racer, dt, others) {
   if (!free || me.speed > TEMPER.fast) mood.push = 1
   mood.sway += ((free ? mood.aim : 0) - mood.sway) * Math.min(1, TEMPER.ease * dt)
 
-  const fits = (o) => Math.abs(gapS(me.s, o.s)) < TEMPER.beside && Math.abs(o.lat - me.lat) < TEMPER.near
+  const fits = (o) => Math.abs(gapS(me.s, o.s)) < (isPrey(racer, o) ? RUTHLESS.beside : TEMPER.beside) && Math.abs(o.lat - me.lat) < TEMPER.near
   const able = free && me.speed > TEMPER.speed && me.grounded === 4 && racer.danger < 0.2 && !racer.slide
     && minAhead(limit, me.s, 40) > TEMPER.room && minAhead(crestCap, me.s - 4, 34) >= 15
   mood.rest -= dt
   mood.shove -= dt
   if (mood.victim && (mood.shove <= 0 || !able || !fits(mood.victim))) {
     mood.victim = null
-    mood.rest = between(TEMPER.rest) / wild
+    mood.rest = between(racer.level.ruthless ? RUTHLESS.rest : TEMPER.rest) / wild
   }
   if (!mood.victim && mood.rest <= 0 && able && racer.level.shove) {
-    mood.victim = others.find(fits) ?? null
-    mood.shove = TEMPER.shove
+    // People first. A ruthless rival leaves the other rivals alone.
+    mood.victim = others.find((o) => (!racer.level.ruthless || isPrey(racer, o)) && fits(o)) ?? null
+    mood.shove = racer.level.ruthless ? RUTHLESS.shove : TEMPER.shove
   }
   return mood
 }
@@ -585,7 +653,7 @@ function stepSlip(racer, dt, others, v) {
     if (racer.slip.left <= 0 || gapS(racer.slip.wall.s1, me.s) > 0) racer.slip = null
     return racer.slip
   }
-  if (!racer.spec.wild || !racer.health || racer.mended || racer.health.health < SMOKE || racer.progress.value < racer.slipFrom) return null
+  if (!racer.spec.wild || racer.level.clean || !racer.health || racer.mended || racer.health.health < SMOKE || racer.progress.value < racer.slipFrom) return null
   const wall = BARRIERS.find((w) => gapS(me.s, w.s0) < v * SLIP.early && gapS(me.s, w.s1) > 4)
   if (!wall) racer.slipSeen = null
   if (!wall || racer.slipSeen === wall || v < SLIP.speed || me.grounded < 4 || racer.danger > 0.2 || racer.slide || racer.nitroOn) return null
@@ -621,7 +689,9 @@ function planTraffic(racer, others, lineLat) {
     const ds = gapS(me.s, o.s)
     if (ds < -CAR_LENGTH - 1 || ds > 50) continue
     const dlat = o.lat - me.lat
-    const margin = (o.isPlayer ? PASS_PLAYER : PASS_RIVAL) + (tight ? 1 : 0)
+    const prey = isPrey(racer, o)
+    const polite = o.isPlayer && !prey
+    const margin = (polite ? PASS_PLAYER : PASS_RIVAL) + (tight && !prey ? 1 : 0)
     if (ds < CAR_LENGTH + 4 && Math.abs(dlat) < margin + 1.5) {
       if (dlat < 0) lo = Math.max(lo, o.lat + margin)
       else hi = Math.min(hi, o.lat - margin)
@@ -630,7 +700,7 @@ function planTraffic(racer, others, lineLat) {
       const gap = ds - CAR_LENGTH
       const closing = me.vAlong - o.vAlong
       const ttc = closing > 0.2 ? gap / closing : Infinity
-      const horizon = o.isPlayer ? 3.1 : 2.2
+      const horizon = polite ? 3.1 : 2.2
       const planned = sample(line, me.s + ds) + racer.spec.bias
       const inPath = Math.abs(o.lat - planned) < margin || Math.abs(dlat) < margin
       if (!inPath) continue
@@ -656,7 +726,9 @@ function planTraffic(racer, others, lineLat) {
         }
       } else {
         // Boxed in: close up behind it instead of punting it.
-        const follow = o.vAlong + Math.max(gap - 2.7, 0) * 0.88 - (o.isPlayer ? 1.35 : 0.45)
+        const follow = prey && !tight
+          ? o.vAlong + gap * 0.88 + RUTHLESS.nudge
+          : o.vAlong + Math.max(gap - 2.7, 0) * 0.88 - (polite ? 1.35 : 0.45)
         speedCap = Math.min(speedCap, Math.max(follow, 0))
       }
     } else if (Math.abs(dlat) < margin) {
@@ -668,7 +740,7 @@ function planTraffic(racer, others, lineLat) {
         bestW = w
         bestLat = clamp(away, -room - 0.8, room + 0.8)
       }
-      if (ds > 0.5 && Math.abs(dlat) < 2.9) speedCap = Math.min(speedCap, o.vAlong - (o.isPlayer ? 1.8 : 0.9))
+      if (!prey && ds > 0.5 && Math.abs(dlat) < 2.9) speedCap = Math.min(speedCap, o.vAlong - (o.isPlayer ? 1.8 : 0.9))
       // Only the truck behind yields; if both did, a pair alongside would brake each other to a stop.
       if (tight && ds > 0.5) speedCap = Math.min(speedCap, o.vAlong - 2)
     }
@@ -912,8 +984,16 @@ export function driveRacer(racer, dt, others, phase) {
     racer.reverseTime = 0
   }
   me.detouring = !!detour
+  const hunt = huntOf(racer, others)
+  input.engine = (level.engine ?? 0) + RUTHLESS.engine * hunt
+  input.keen = level.keen ?? 0
+  input.claw = (level.claw ?? 0) * hunt
   const mood = stepMood(racer, dt, detour ? others.filter((o) => o !== detour.who) : others)
-  const lineLat = sample(line, me.s + look) + bias + mood.sway
+  const blocked = detour ? null : toBlock(racer, others)
+  mood.block += ((blocked ? RUTHLESS.share : 0) - mood.block) * Math.min(1, 2 * dt)
+  if (blocked) mood.blockLat = blocked.lat
+  const freeLat = sample(line, me.s + look) + bias + mood.sway
+  const lineLat = freeLat + (mood.blockLat - freeLat) * mood.block
   const victim = detour ? null : mood.victim
   const traffic = planTraffic(racer, victim || detour ? others.filter((o) => o !== victim && o !== detour?.who) : others, lineLat)
   const rise = traffic.w > racer.avoidW ? 5.5 : 1.5
@@ -985,7 +1065,8 @@ export function driveRacer(racer, dt, others, phase) {
 
   // Target speed from the plan, read far enough ahead to cover reaction and pedal lag.
   const seg = Math.floor(wrapS(me.s) / 10) % racer.pace.length
-  const pace = racer.pace[seg] * spec.pace * level.pace * (slip ? SLIP.push : mood.push)
+  const share = racer.pace[seg] * spec.pace * level.pace * Math.sqrt(1 + input.claw) * (slip ? SLIP.push : mood.push)
+  const pace = level.brink && fallAhead(me.s) > STEEP.fall ? Math.min(share, level.brink) : share
   // Short look-ahead: brake later and carry more speed into the corner.
   const reaction = 1.3 + v * 0.3
   let target = Math.min(sample(vmax, me.s + reaction), sample(vmax, me.s + reaction + v * 0.26)) * pace
@@ -993,8 +1074,9 @@ export function driveRacer(racer, dt, others, phase) {
   target = Math.min(target, minAhead(crestCap, me.s, Math.max(18, v * 0.4)))
   target = Math.min(target, traffic.speedCap, level.top, detour ? detour.cap : Infinity)
   // Can the truck actually bend onto the aim point at this speed? If not, slow until it can.
+  const lateral = TUNE.lateral * (level.lateral ?? 1) * (1 + input.claw)
   const needed = Math.abs(2 * Math.sin(alpha)) / reach
-  if (needed > 1e-3) target = Math.min(target, Math.max(Math.sqrt((sliding ? SLIDE.lateral : TUNE.lateral * 1.28) / needed), 5))
+  if (needed > 1e-3) target = Math.min(target, Math.max(Math.sqrt((sliding ? SLIDE.lateral : lateral * 1.28) / needed), 5))
   // Knocked off line or pointed across the track: slow enough to turn back before driving on.
   const headingErr = Math.acos(clamp((me.fwd.x * me.tfx + me.fwd.z * me.tfz) / (Math.hypot(me.fwd.x, me.fwd.z) || 1), -1, 1))
   const wide = me.dist - sample(limit, me.s) - 1.5
@@ -1011,7 +1093,7 @@ export function driveRacer(racer, dt, others, phase) {
   const rightDown = contact(1) || contact(3)
   const tipping = me.grounded > 0 && v > 6 && leftDown !== rightDown
   const hardLean = Math.abs(lean) > 0.16
-  const overload = Math.abs(latAcc) > TUNE.lateral * 1.25
+  const overload = Math.abs(latAcc) > lateral * 1.25
   const spinning = v > 8 && Math.abs(beta) > 0.55
   const danger = sliding ? Math.abs(lean) > 0.3 : tipping || hardLean || overload || spinning
   racer.danger = danger ? Math.min(racer.danger + dt * 4, 1) : Math.max(racer.danger - dt * 1.5, 0)
@@ -1095,7 +1177,7 @@ export function driveRacer(racer, dt, others, phase) {
   // On Hard, AI nitro hits harder than the player's, so they keep the lead on straights.
   input.nitro = stepNitro(racer.tank, racer.nitroOn && throttle > 0.5, dt) * level.nitro
   if (input.nitro === 0 && racer.tank.cooldown <= 0) {
-    fillNitro(racer.tank, NITRO.refill * 0.61 * dt)
+    fillNitro(racer.tank, NITRO.refill * 0.61 * (level.refill ?? 1) * (1 + RUTHLESS.refill * hunt) * dt)
   }
 
   // Stuck against something: back out, steering the other way, then try again.

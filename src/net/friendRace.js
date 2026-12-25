@@ -781,7 +781,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         start({
           at: data.at,
           bots: seats.filter((s) => Number.isInteger(s) && s > 0 && s < slots && !taken.includes(s)),
-          level: data.level === 'easy' ? 'easy' : 'hard',
+          level: ['easy', 'ultra'].includes(data.level) ? data.level : 'hard',
         }, peerId)
       } else if (data.type === 'knock' && mode === 'race' && d.accepted) {
         applyKnock(data, d.rival?.body)
