@@ -11,7 +11,7 @@ import { smooth01 } from './spring.js'
 
 // How long each of the first two shots is, and both. The rest of LENS_CUT is the view through the lens.
 export const WAKE_FOR = 1.8
-const LOOK_FOR = 2.2
+const LOOK_FOR = 2.5
 export const WATCH_FOR = WAKE_FOR + LOOK_FOR
 const LENS_FOR = LENS_CUT - WATCH_FOR
 
@@ -62,10 +62,11 @@ const WAKE_TO = [6, -5.6, -0.2, -1.3, 0, 1.3, 40.5, -0.06]
 // The second, in the same way: it closes in on his camera.
 const LOOK_FROM = [2.5, -2, 0.05, -0.15, 0, 0.12, 40, -0.12]
 const LOOK_TO = [2.1, -1.75, 0, 0, 0, 0.02, 33, -0.05]
-// Then, once it has stared at us for a moment, a quick push in until the glass fills the picture, straight into the cut
-// to the view through it. When that starts, in seconds of the shot.
+// Then, once it has stared at us for a moment, a snappy push in until the glass fills the picture, eased in and out like
+// the replay helicopter's zoom (replay.js). It stops, holds there, and then cuts to the view through the glass.
+// From and to, in seconds of the shot, which ends at LOOK_FOR.
 const PUSH_TO = [1.1, -0.91, 0, 0, 0, 0, 31, 0]
-const PUSH_AT = 1.68
+const PUSH = [1.88, 2.06]
 // When it centres on his camera, from and to, in seconds of the shot.
 const CENTRED = [0.7, 1.18]
 // The view through the lens: where it starts to the side of the grid (radians), how far it swings past, and the zoom.
@@ -167,8 +168,7 @@ export function closeShot(t) {
   // It never quite stops, so the shot is moving when it cuts in and out.
   const k = wake ? rush(u) : ease(-0.1, 1.1, u)
   const at = shipAt(t)
-  // Gathers speed all the way into the cut.
-  const push = wake ? 0 : clamp((t - WAKE_FOR - PUSH_AT) / (LOOK_FOR - PUSH_AT), 0, 1) ** 1.7
+  const push = wake ? 0 : ease(...PUSH, t - WAKE_FOR)
   const q = (i) => mix(mix(start[i], end[i], k), PUSH_TO[i], push)
   // In the second shot we hang from him: his lean swings his camera to the side, and this close that would show. By the
   // time it stares at us, it is dead centre.

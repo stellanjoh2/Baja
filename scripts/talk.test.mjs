@@ -48,7 +48,7 @@ const FAR = { Vega: 300, Rook: 200, Moss: 100 }
   }
   const both = fly(0)
   assert.deepEqual(both.map(([f]) => f), ['buzz_welcome_1', 'buzz_ready_1', 'buzz_welcome_1', 'buzz_ready_1'], 'every race')
-  assert.ok(both[0][1] < 1.3 && both[1][1] > 12.5 && both[1][1] < 12.7)
+  assert.ok(both[0][1] < 1.3 && both[1][1] > 12.8 && both[1][1] < 13)
   assert.ok(fly(2)[0][1] < 2.1)
   assert.equal(fly(3)[0][0], 'buzz_ready_1', 'too late for the welcome, not for this')
 }
@@ -68,12 +68,12 @@ const FAR = { Vega: 300, Rook: 200, Moss: 100 }
       ends.push(until)
       return true
     }, () => 0)
-    for (t = 0; t < 23.6; t += 1 / 60) update({ phase: 'intro', introTime: t, time: 50 + t, rivals: [], talking: t < until })
+    for (t = 0; t < 23.9; t += 1 / 60) update({ phase: 'intro', introTime: t, time: 50 + t, rivals: [], talking: t < until })
     return { said, ends }
   }
   const { said, ends } = open()
   assert.deepEqual(said, ['buzz_welcome_1', 'buzz_ready_1', 'vega_ready_1', 'rook_ready_1', 'moss_ready_1'])
-  assert.ok(ends[3] < 20.6 && ends[4] < 23.3, `clear of the first light and of GO: ${ends}`)
+  assert.ok(ends[3] < 20.9 && ends[4] < 23.6, `clear of the first light and of GO: ${ends}`)
   console.log('opening lines end at', ends.map((e) => e.toFixed(1)).join(', '))
   assert.deepEqual(open((f) => f !== 'buzz_ready_1').said, ['buzz_welcome_1'])
   assert.deepEqual(open((f) => f !== 'rook_ready_1').said.slice(2), ['vega_ready_1', 'moss_ready_1'])
@@ -253,7 +253,7 @@ const FAR = { Vega: 300, Rook: 200, Moss: 100 }
   const said = []
   const update = createTalkCues(CUES, (l) => !!said.push(l.file), () => 0)
   const fly = (to) => { for (let s = 0; s < to; s += 0.05) update({ phase: 'intro', introTime: s, time: s, rivals: [] }) }
-  fly(3); update({ phase: null }); fly(12.7)
+  fly(3); update({ phase: null }); fly(13)
   assert.deepEqual(said, ['buzz_welcome_1', 'buzz_ready_1'])
 
   // Long rough races, one after another, with everything going on.
