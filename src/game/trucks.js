@@ -3,7 +3,8 @@
 import * as THREE from 'three/webgpu'
 import { GLTFLoader } from '../loaders.js'
 import { createProgress, createRacer } from '../ai.js'
-import { seatDrivers } from '../driver.js'
+import { raiseCab } from '../cab.js'
+import { dressDriver, seatDrivers } from '../driver.js'
 import { BLUE, GREEN, RED, YELLOW } from '../palette.js'
 import { createRivals, PLAYER_SLOT } from '../rivals.js'
 import { pavedShare } from '../track.js'
@@ -13,6 +14,7 @@ import { createNitro, createTruckBody, createVehicle } from '../vehicle.js'
 export async function createTrucks({ world, scene, sky, tuner }) {
   const gltf = await new GLTFLoader().loadAsync('/baja_truck.glb')
   const model = gltf.scene
+  raiseCab(model)
   // Clone before the player's rig starts moving hubs and arms; rivals read rest poses from the clone.
   const rivals = createRivals(world, scene, model)
   // After the rivals: their clones are repainted from the original paint material.
@@ -112,23 +114,26 @@ export async function createTrucks({ world, scene, sky, tuner }) {
     resetNoteUntil: 0,
     paint: YELLOW,
   }
+  const paint = (truckModel, hex) => {
+    paintTruck(truckModel, hex)
+    dressDriver(truckModel, hex)
+  }
   // Online paints match on every screen: slot 0 yellow, then blue, green, red.
   const ONLINE_PAINTS = [YELLOW, BLUE, GREEN, RED]
   rivals.paintOnline = (slot, others = []) => {
     const mine = ONLINE_PAINTS[slot] ?? YELLOW
-    paintTruck(model, mine)
+    paint(model, mine)
     car.paint = mine
     rivals.list.forEach((friend, i) => {
-      const paint = ONLINE_PAINTS[others[i] ?? (slot === 0 ? 1 : 0)] ?? BLUE
-      paintTruck(friend.model, paint)
-      friend.paint = paint
+      friend.paint = ONLINE_PAINTS[others[i] ?? (slot === 0 ? 1 : 0)] ?? BLUE
+      paint(friend.model, friend.paint)
     })
   }
   rivals.paintSolo = () => {
-    paintTruck(model, YELLOW)
+    paint(model, YELLOW)
     car.paint = YELLOW
     for (const r of field) {
-      paintTruck(r.model, r.spec.color)
+      paint(r.model, r.spec.color)
       r.paint = r.spec.color
     }
   }

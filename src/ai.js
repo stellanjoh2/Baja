@@ -130,6 +130,30 @@ const SLIP = {
   clear: 14, // nobody this close ahead or behind, so it takes no one along, m
   cost: 4, // such a hit costs this much more than the same hit otherwise
 }
+// Getting around a truck that blocks the road: one that stands across it, or has stopped.
+const DETOUR = {
+  slow: 3.5, // a truck across the road that drives no faster than this is in the way, m/s
+  across: 0.45, // how far across: sine of the angle between its nose and the road
+  parked: 1.5, // one that points along the road counts after standing still this long, s
+  see: 2.5, // reacts from this many seconds away, plus 10 m...
+  keep: 30, // ...and doesn't forget it before it is this far off, m
+  room: [0.9, 1.1], // air left beside a rival, and beside the player, m
+  shoulder: 1.8, // may use this much of the ground beside the road where nothing stands there, m
+  turn: 6.5, // radius it steers around with at a crawl, m
+  close: 1.2, // nearer than this without a way past, it backs off, m
+  back: 3.2, // for this long at most, s
+  slack: 0.8, // near enough to the side it wants to drive on, m
+  crawl: 4, // backs off no faster than this, m/s
+  stall: 0.7, // and also after standing this long against anything, s
+  space: 8, // or until it is this far off, m
+  near: 14, // from this close it swings out as sharply as it can...
+  swing: 0.8, // ...up to this angle to the road, rad...
+  pace: 4.5, // ...and this fast, m/s
+  patience: 3, // waits this long in all for rivals ahead or alongside, s
+  angle: 0, // points its nose this far toward the free side of the road while backing, rad
+  past: 13, // drives by no faster than this, m/s
+  give: 14, // and is put back on the road if nothing has worked for this long, s
+}
 const slideZones = []
 
 function findSlideZones() {
@@ -423,6 +447,9 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
     upsideTime: 0,
     stuckTime: 0,
     reverseTime: 0,
+    // The truck in the way, the side it is passing on, and how that goes. standing: how long each other truck has stood.
+    detour: null,
+    standing: new Map(),
     lostTime: 0,
     wrongTime: 0,
     danger: 0,
@@ -459,6 +486,12 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
 
 export function placeRacer(racer, pose) {
   placeBody(racer.body, racer.vehicle, pose)
+  forget(racer)
+  observe(racer.body, racer.vehicle, racer.me)
+}
+
+// Everything it was in the middle of.
+function forget(racer) {
   racer.water?.reset()
   racer.leftS = null
   racer.airTime = 0
@@ -468,6 +501,8 @@ export function placeRacer(racer, pose) {
   racer.lostTime = 0
   racer.wrongTime = 0
   racer.avoidW = 0
+  racer.detour = null
+  racer.standing.clear()
   racer.nitroOn = false
   racer.slide = null
   racer.slideSeen = null
@@ -477,7 +512,17 @@ export function placeRacer(racer, pose) {
   racer.judge.reset()
   racer.mood = createMood()
   racer.lastV = null
+}
+
+// Drives on from where the truck is, after another computer in a friend race drove it (net/friendRace.js).
+// Its progress has been followed all along. finishTime: null if it is still racing.
+export function resumeRacer(racer, finishTime) {
+  forget(racer)
   observe(racer.body, racer.vehicle, racer.me)
+  racer.progress.lastS = racer.me.s
+  racer.finished = finishTime != null
+  racer.finishTime = finishTime
+  racer.input.steady = true
 }
 
 export function startRacer(racer, pose, midLap = false) {
@@ -650,6 +695,101 @@ function planTraffic(racer, others, lineLat) {
   return { w: bestW, lat: bestLat, speedCap, blockedAhead, lo, hi }
 }
 
+// How far from the middle of the road it may go on one side to get around something.
+function detourRoom(s, side) {
+  if (sample(limit, s) < 3) return 4 // between the bridge walls
+  if (BARRIERS.some((w) => w.side === side && gapS(w.s0, s) > -4 && gapS(w.s1, s) < 4)) return TRACK_HALF - 1.4
+  return sample(forgiving, s) > 0.99 ? TRACK_HALF + DETOUR.shoulder : TRACK_HALF - 0.5
+}
+
+// Finds a truck that blocks the road, picks the side to pass it on and keeps to it, and says when to back off first.
+// Null when nothing is in the way: then planTraffic() has it, which reckons with trucks that are racing.
+function stepDetour(racer, dt, others, v, yaw) {
+  const { me, standing } = racer
+  let found = null
+  for (const o of others) {
+    const still = Math.hypot(o.vx, o.vz) < 1
+    standing.set(o, still ? (standing.get(o) ?? 0) + dt : 0)
+    const flat = Math.hypot(o.fwd.x, o.fwd.z) || 1
+    const across = Math.min(1, Math.abs(o.fwd.x * o.tfz - o.fwd.z * o.tfx) / flat)
+    const blocks = (across > DETOUR.across && Math.abs(o.speed) < DETOUR.slow) || standing.get(o) > DETOUR.parked
+    if (!blocks || o.dist > TRACK_HALF + 4 || me.y - o.y > 4 + Math.abs(gapS(me.s, o.s)) * 0.5) continue
+    const along = Math.sqrt(1 - across * across)
+    const long = 2.5 * along + 1.25 * across
+    const ds = gapS(me.s, o.s)
+    const known = racer.detour?.who === o
+    if (ds < -long - 2.5 || ds > (known ? DETOUR.keep : 0) + 10 + v * DETOUR.see) continue
+    const margin = 1.25 + 1.25 * along + 2.5 * across + DETOUR.room[o.isPlayer ? 1 : 0]
+    const inWay = known || Math.abs(o.lat - me.lat) < margin || Math.abs(o.lat - sample(line, o.s) - racer.spec.bias) < margin
+    if (inWay && (!found || ds < found.ds)) found = { who: o, ds, margin, gap: ds - long - 2.5 }
+  }
+  if (!found) {
+    racer.detour = null
+    return null
+  }
+  const { who, ds, margin, gap } = found
+  if (racer.detour?.who !== who) racer.detour = { who, side: 0, back: 0, tries: 0, stall: 0, time: 0, queue: 0, held: 0, lat: 0, ds: 0, cap: 0, wait: false }
+  const d = racer.detour
+  // Waiting for others is not failing.
+  if (!d.wait) d.time += dt
+
+  const cost = (side) => {
+    const lat = who.lat + side * margin
+    let sum = Math.max(0, Math.abs(lat) - detourRoom(who.s, Math.sign(lat))) * 6 + Math.abs(lat - me.lat)
+    for (const o of others) {
+      if (o !== who && Math.abs(gapS(who.s, o.s)) < CAR_LENGTH + 2 && Math.abs(o.lat - lat) < PASS_RIVAL) sum += 5
+    }
+    return sum
+  }
+  // Sticks to its side unless the other has become clearly better.
+  if (!d.side) d.side = cost(1) < cost(-1) ? 1 : -1
+  else if (gap > 6 && d.back <= 0 && !d.tries && cost(-d.side) + 4 < cost(d.side)) d.side = -d.side
+  d.lat = clamp(who.lat + d.side * margin, -detourRoom(who.s, -1), detourRoom(who.s, 1))
+  d.ds = ds
+
+  // How far it still has to move over, and how much road that takes from a crawl.
+  const over = Math.max(0, (d.lat - me.lat) * d.side)
+  // What is left of that by the time it gets there, with the nose where it is.
+  const short = over - Math.max(gap + 1, 0) * Math.tan(clamp(yaw * d.side, 0, DETOUR.swing))
+  const need = Math.sqrt(Math.max(0, 4 * DETOUR.turn * over - over * over)) - 2.5
+  const behind = others.some((o) => {
+    const x = o.x - me.x
+    const z = o.z - me.z
+    const back = -(x * me.fwd.x + z * me.fwd.z)
+    return back > 2 && back < CAR_LENGTH + 1.5 && Math.abs(x * me.left.x + z * me.left.z) < 2.8
+  })
+  d.stall = Math.abs(me.speed) < 0.8 && d.back <= 0 && me.grounded > 0 ? d.stall + dt : 0
+  if (d.back > 0) {
+    d.back -= dt
+    if (behind || (gap > Math.min(need, DETOUR.space) && gap > 2.5)) d.back = 0
+  } else if (!behind && v < 6 && ((gap < DETOUR.close && ds > 0 && short > DETOUR.slack) || d.stall > DETOUR.stall)) {
+    d.back = DETOUR.back
+    d.stall = 0
+    d.tries++
+    // Twice without luck on this side: try the other one, if there is room.
+    const other = who.lat - d.side * margin
+    if (d.tries % 2 === 0 && Math.abs(other) < detourRoom(who.s, Math.sign(other)) + 0.5) d.side = -d.side
+  }
+  // Someone is right behind, so there is no backing off yet: wait instead of leaning on the truck ahead.
+  d.wait = behind && d.back <= 0 && gap < DETOUR.close && ds > 0 && short > DETOUR.slack && d.stall < 2.5
+  // Another rival is finding its way around just ahead: leave it room to back off.
+  const queue = others.some((o) => {
+    const x = o.x - me.x
+    const z = o.z - me.z
+    const front = x * me.fwd.x + z * me.fwd.z
+    return o.detouring && front > 3 && front < CAR_LENGTH + DETOUR.space && Math.abs(x * me.left.x + z * me.left.z) < 2.8
+  })
+  if (queue) d.queue += dt
+  if (queue && d.queue < DETOUR.patience && d.back <= 0) {
+    d.wait = true
+    d.stall = 0
+    d.cap = 0
+    return d
+  }
+  d.cap = over < DETOUR.slack ? DETOUR.past : clamp(Math.sqrt(6 * Math.max(gap - 1.5, 0)), 2, gap < DETOUR.near - 4 ? DETOUR.pace : DETOUR.past)
+  return d
+}
+
 // Starts a slide at a bend worth one, keeps it on the racing line, and ends it. True while sliding.
 function stepSlide(racer, dt, others, v) {
   const me = racer.me
@@ -723,6 +863,17 @@ export function respawnRacer(racer, others, reason) {
   racer.note = reason
 }
 
+// In a jump: match the nose to the flight path and keep the wheels level.
+export function levelInAir(body, me, dt) {
+  const vlen = Math.hypot(me.vx, me.vy, me.vz) || 1
+  const noseTarget = clamp(me.vy / vlen, -0.5, 0.3) * 0.6
+  const noseUpRate = -(me.w.x * me.left.x + me.w.y * me.left.y + me.w.z * me.left.z)
+  const pitch = clamp(-((me.fwd.y - noseTarget) * 4 + noseUpRate * 1.2), -1, 1)
+  const rollRate = me.w.x * me.fwd.x + me.w.y * me.fwd.y + me.w.z * me.fwd.z
+  const roll = clamp(me.left.y * 4 + rollRate * 1.2, -1, 1)
+  airControl(body, pitch, roll, dt)
+}
+
 // One physics step of thinking and driving. Call before world.step().
 export function driveRacer(racer, dt, others, phase) {
   const me = observe(racer.body, racer.vehicle, racer.me)
@@ -751,10 +902,20 @@ export function driveRacer(racer, dt, others, phase) {
 
   // Where to aim: the racing line some way ahead, bent around traffic.
   const look = clamp(6.05 + v * 0.46, 7.7, 26)
-  const mood = stepMood(racer, dt, others)
+  // The nose's angle to the road, to the left.
+  const yaw = Math.atan2(me.fwd.x * me.tfz - me.fwd.z * me.tfx, me.fwd.x * me.tfx + me.fwd.z * me.tfz)
+  const detour = stepDetour(racer, dt, others, v, yaw)
+  if (detour) {
+    racer.slip = null
+    racer.slide = null
+    racer.nitroOn = false
+    racer.reverseTime = 0
+  }
+  me.detouring = !!detour
+  const mood = stepMood(racer, dt, detour ? others.filter((o) => o !== detour.who) : others)
   const lineLat = sample(line, me.s + look) + bias + mood.sway
-  const victim = mood.victim
-  const traffic = planTraffic(racer, victim ? others.filter((o) => o !== victim) : others, lineLat)
+  const victim = detour ? null : mood.victim
+  const traffic = planTraffic(racer, victim || detour ? others.filter((o) => o !== victim && o !== detour?.who) : others, lineLat)
   const rise = traffic.w > racer.avoidW ? 5.5 : 1.5
   racer.avoidW += clamp(traffic.w - racer.avoidW, -rise * dt, rise * dt)
   const latRate = 7.7 * dt
@@ -767,9 +928,23 @@ export function driveRacer(racer, dt, others, phase) {
     const past = victim.lat + Math.sign(victim.lat - me.lat) * TEMPER.into
     aimLat = clamp(clamp(past, -room, room), Math.max(traffic.lo, -TRACK_HALF), Math.min(traffic.hi, TRACK_HALF))
   }
-  const slip = stepSlip(racer, dt, others, v)
+  const slip = detour ? null : stepSlip(racer, dt, others, v)
   if (slip) aimLat = slip.wall.side * (TRACK_HALF + SLIP.wide)
-  const aim = trackPoint(me.s + look, aimLat)
+  let aimAhead = look
+  if (detour) {
+    aimLat = clamp(detour.lat, Math.max(traffic.lo, -TRACK_HALF - 4), Math.min(traffic.hi, TRACK_HALF + 4))
+    // Someone is coming by on that side: let it pass first.
+    if (Math.abs(aimLat - detour.lat) > 1 && detour.ds < DETOUR.near && detour.ds > 0 && detour.back <= 0) {
+      detour.held += dt
+      if (detour.held < DETOUR.patience) {
+        detour.wait = true
+        detour.stall = 0
+      }
+    }
+    // Moves over early, to come by straight.
+    aimAhead = clamp(detour.ds * 0.55, 4, look)
+  }
+  const aim = trackPoint(me.s + aimAhead, aimLat)
 
   // Pure pursuit to the aim point, then into wheel lock at this speed.
   const dx = aim.x - me.x
@@ -786,7 +961,13 @@ export function driveRacer(racer, dt, others, phase) {
   const lock = steerLock(v)
   let steer = clamp(-wheel / lock, -1, 1)
 
-  const sliding = !slip && stepSlide(racer, dt, others, v)
+  if (detour && detour.ds < DETOUR.near && v < 8) {
+    // The aim point is too lazy for this: swing out, then straighten up beside the other truck.
+    const swing = clamp((aimLat - me.lat) * 0.4, -DETOUR.swing, DETOUR.swing)
+    steer = clamp((yaw - swing) * 2.5, -1, 1)
+  }
+
+  const sliding = !slip && !detour && stepSlide(racer, dt, others, v)
   input.drift = sliding
   if (sliding) {
     // Steer by where the truck goes, not where it points: the sideways pull that brings that onto the
@@ -810,7 +991,7 @@ export function driveRacer(racer, dt, others, phase) {
   let target = Math.min(sample(vmax, me.s + reaction), sample(vmax, me.s + reaction + v * 0.26)) * pace
   // Pace pushes the corners. Crests and the jump stay at the float limit so a faster run still lands.
   target = Math.min(target, minAhead(crestCap, me.s, Math.max(18, v * 0.4)))
-  target = Math.min(target, traffic.speedCap, level.top)
+  target = Math.min(target, traffic.speedCap, level.top, detour ? detour.cap : Infinity)
   // Can the truck actually bend onto the aim point at this speed? If not, slow until it can.
   const needed = Math.abs(2 * Math.sin(alpha)) / reach
   if (needed > 1e-3) target = Math.min(target, Math.max(Math.sqrt((sliding ? SLIDE.lateral : TUNE.lateral * 1.28) / needed), 5))
@@ -895,7 +1076,7 @@ export function driveRacer(racer, dt, others, phase) {
   // must a small steering correction: once lit it runs until the tank is dry or a bend is coming.
   racer.nitroLock -= dt
   const spare = (span) => Math.min(minAhead(vmax, me.s, span) * pace, minAhead(crestCap, me.s, span), level.top) - v
-  const clear = traffic.blockedAhead > 20 && !sliding
+  const clear = traffic.blockedAhead > 20 && !sliding && !detour
   if (racer.nitroOn) {
     const bend = spare(Math.max(12, v * NITRO_PLAN.bend)) < 1 || Math.abs(steer) > NITRO_PLAN.steer
     if (bend || traffic.blockedAhead < 10 || racer.danger > 0.2 || racer.airTime > 0.25 || racer.tank.amount <= 0) racer.nitroOn = false
@@ -918,7 +1099,20 @@ export function driveRacer(racer, dt, others, phase) {
   }
 
   // Stuck against something: back out, steering the other way, then try again.
-  if (racer.reverseTime > 0) {
+  if (detour) {
+    if (detour.back > 0 || me.speed < -1) {
+      // Back off from the truck in the way, turning the nose toward the side it will pass on.
+      throttle = detour.back > 0 ? 0 : 1
+      brake = detour.back > 0 && me.speed > -DETOUR.crawl ? 1 : 0
+      steer = clamp((detour.side * DETOUR.angle - yaw) * 2, -1, 1)
+      input.handbrake = false
+    } else if (detour.wait) {
+      throttle = 0
+      brake = v < 2.5 ? 0 : 0.8
+      input.handbrake = v < 2.5
+    }
+    racer.stuckTime = detour.time > DETOUR.give ? 6 : 0
+  } else if (racer.reverseTime > 0) {
     racer.reverseTime -= dt
     throttle = 0
     brake = 1
@@ -938,14 +1132,7 @@ export function driveRacer(racer, dt, others, phase) {
   applyDrag(racer.body, dt)
 
   if (me.grounded === 0 && racer.airTime > AIR.delay) {
-    // Match the nose to the flight path and keep the wheels level.
-    const vlen = Math.hypot(me.vx, me.vy, me.vz) || 1
-    const noseTarget = clamp(me.vy / vlen, -0.5, 0.3) * 0.6
-    const noseUpRate = -(me.w.x * me.left.x + me.w.y * me.left.y + me.w.z * me.left.z)
-    const pitch = clamp(-((me.fwd.y - noseTarget) * 4 + noseUpRate * 1.2), -1, 1)
-    const rollRate = me.w.x * me.fwd.x + me.w.y * me.fwd.y + me.w.z * me.fwd.z
-    const roll = clamp(me.left.y * 4 + rollRate * 1.2, -1, 1)
-    airControl(racer.body, pitch, roll, dt)
+    levelInAir(racer.body, me, dt)
     racer.body.setGravityScale(AIR.gravity, true)
   } else {
     racer.body.setGravityScale(1, true)

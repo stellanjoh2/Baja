@@ -167,5 +167,5 @@ for (const t of [PULL, SEAT - 1e-6]) {
   const now = change(t)
   assert.ok(Math.abs(now.wheel[2] * CREW_SCALE - now.back) < 0.01 && Math.abs(now.wheel[0]) < 0.01)
 }
-for (const name of ['Carry', 'Hold', 'Change', 'Cheer', 'Run', 'Fetch', 'StandBy', 'Spray', 'Plug']) assert.ok(clips.has(name), name)
+for (const name of ['Carry', 'Hold', 'Change', 'HighFive', 'Run', 'Fetch', 'StandBy', 'Spray', 'Plug']) assert.ok(clips.has(name), name)
 console.log('crew ok')

@@ -14,7 +14,7 @@ are inside `prototype/`; run commands from there. Lessons are in
 ## You own
 
 - Nature: `src/flora.js`, `src/seagulls.js`, `src/vistas.js`
-- People: `src/crowd.js`, `src/driver.js`
+- People: `src/crowd.js`, `src/driver.js`, `src/helmet.js`
 - Buildings: `src/villas.js`, `src/neighbourhood.js`, `src/beachfront.js`, `src/mission.js`, `src/missionSite.js`,
   `src/lighthouse.js`, `src/roofs.js`, `src/concrete.js`, `src/wood.js`
 - Props: `src/beach.js`, `src/billboards.js`, `src/dock.js`, `src/fences.js`, `src/flag.js`, `src/foodTruck.js`,

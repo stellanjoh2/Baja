@@ -1,5 +1,5 @@
 // The shot of the exploding truck. Blows it up all round the lap at speed, runs the real camera (src/cameras/drama.js)
-// on the real ground, and checks the turn, the lens's height over the ground, that hills stay out of the way, and no jerks.
+// on the real ground, once each way round, and checks the turn, the lens's height over the ground, that hills stay out of the way, and no jerks.
 //   node scripts/blowup-view.test.mjs
 globalThis.self = globalThis
 const { default: RAPIER } = await import('@dimforge/rapier3d-compat')
@@ -27,7 +27,9 @@ const model = new THREE.Object3D()
 const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
 const cam = createDramaCam({ world, car: { model, driverActor: null }, camera, heli: { root: {} } })
 const rows = []
-for (let s = 0; s < TRACK_LENGTH; s += 15) {
+// In the open the camera picks a way round at random. Here it takes both, so a run always gives the same answer.
+for (let s = 0; s < TRACK_LENGTH; s += 15) for (const pick of [0.25, 0.75]) {
+  Math.random = () => pick
   const p = pointAtS(s)
   placeBody(body, vehicle, { x: p.x, y: terrainHeight(p.x, p.z) + 0.8, z: p.z, yaw: p.yaw })
   const v = 12
@@ -37,7 +39,7 @@ for (let s = 0; s < TRACK_LENGTH; s += 15) {
   const home = new THREE.Vector3(p.x - Math.sin(p.yaw) * 8, model.position.y + 5, p.z - Math.cos(p.yaw) * 8)
   camera.position.copy(home)
   cam.start('out', {})
-  const row = { s, turn: 0, floor: 99, near: 99, hidden: 0, jerk: 0, off: 0 }
+  const row = { s, side: cam.shot.side, turn: 0, floor: 99, near: 99, hidden: 0, jerk: 0, off: 0 }
   let left = 0
   let before = null
   const was = [new THREE.Vector3(), new THREE.Vector3()]

@@ -7,13 +7,17 @@ import { clamp } from '../track/math.js'
 import { padInUse } from './input.js'
 import { previewRumbleOn, updateRumble } from './rumble.js'
 import { game } from './state.js'
-import { addExhaustLight, beginExhaustLights } from '../exhaustLights.js'
+import { addExhaustLight, addSweepLight, beginExhaustLights } from '../exhaustLights.js'
 import { settings } from '../settings.js'
 
 export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks, puddleSplash }) {
   const { model, truck, body, vehicle, nitro, velocity, forward } = car
   const { crowd, heli } = props
   const wheels = truck.wheels
+  // Friend races reorder the racers, so each head is matched to its truck and not to a place in the list.
+  const seats = driverHeads.map((head, i) => ({
+    head, model: racers[i].model, velocity: i ? rivals.list[i - 1].velocity : velocity,
+  }))
   const hearDir = new THREE.Vector3()
   const tmpA = new THREE.Vector3()
   // Physics runs at a fixed 60 Hz but the display may not, so visuals blend the
@@ -60,9 +64,10 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     truck.tires.update(game.paused ? 0 : simDt, vehicle)
     syncVisuals(car.sunkSteer ?? car.steerAngle, alpha)
     rivals.sync(alpha, simDt, juice)
-    driverHeads.forEach((head, i) => {
-      if (racers[i]) head.update(simDt, racers[i], racers)
-    })
+    for (const seat of seats) {
+      const racer = racers.find((r) => r.model === seat.model)
+      if (racer) seat.head.update(game.paused ? 0 : simDt, racer, racers, seat.velocity)
+    }
     const watched = game.watching
     const seen = (watched ?? car).model.position
     crowd.update(ambientDt, seen.x, seen.z, game.paused || !settings.sound)
@@ -75,6 +80,8 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     beginExhaustLights(simDt)
     addExhaustLight(model.position, forward, car.nitroVisual, truck.flame.glow)
     for (const r of rivals.list) if (!r.gone) addExhaustLight(r.model.position, r.heading, r.nitroVisual, r.rig.flame.glow)
+    addSweepLight(truck.sweep.at, truck.sweep.level)
+    for (const r of rivals.list) if (!r.gone) addSweepLight(r.rig.sweep.at, r.rig.sweep.level)
     if (truck.flame.bang) juice.crackle(model.position.x, model.position.z, truck.flame.bang, truck.flame.tip)
     if (truck.flame.soot > 0) {
       juice.exhaust(simDt, truck.flame.pipes, truck.flame.sootEmit, truck.flame.soot, velocity, forward)
@@ -111,6 +118,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       && (race.phase === 'racing' || race.phase === 'finished')
     const sample = {
       paused: game.paused,
+      talking: game.talking,
       wheels: tireContacts,
       velocity,
       impact: car.landingImpact,

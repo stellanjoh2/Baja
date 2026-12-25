@@ -1,8 +1,9 @@
-// The rivals' voices, and Buzz's in the TV helicopter, over a helmet radio, with a speech bubble over whoever is
+// The rivals' voices, the player's own driver's and Buzz's in the TV helicopter, over a helmet radio, with a speech bubble over whoever is
 // talking. The lines are in voiceLines.js, when they speak is decided in talkCues.js, and the radio is radio.js.
 import { assetUrl } from '../assetUrl.js'
-import { CREAM, css } from '../palette.js'
-import { createRadio } from '../radio.js'
+import { CREAM, css, YELLOW } from '../palette.js'
+import { MAP_INTRO } from '../race.js'
+import { createRadio, CUT, fadeOut } from '../radio.js'
 import { settings } from '../settings.js'
 import { keepPitch, outputFor } from '../slowmoAudio.js'
 import { TAG_UP, talkSpot } from '../tagSpot.js'
@@ -23,6 +24,8 @@ const LEAVE = 0.25
 const HELI_UP = 2.5
 // Files fetched at once, so that they never hold up anything the race needs.
 const FETCHES = 3
+// Who the player is.
+const PLAYER = 'Nico'
 // How long a hit counts as just now (s).
 const JUST = 1
 
@@ -65,7 +68,10 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
 
   function stop() {
     if (!playing) return
-    try { playing.source?.stop() } catch {}
+    if (playing.source && playing.talking) {
+      fadeOut(ctx, playing.gain.gain)
+      playing.source.stop(ctx.currentTime + CUT)
+    }
     playing.key?.cut()
     playing = null
   }
@@ -74,7 +80,7 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
     const data = raw.get(line.file)
     if (!data || !ctx || ctx.state !== 'running' || !settings.sound || !settings.rivalVoices || !settings.voiceVolume) return false
     stop()
-    const mine = { who: line.who, file: line.file, talking: true, left: LEAVE, source: null, key: null }
+    const mine = { who: line.who, file: line.file, talking: true, left: LEAVE, source: null, gain: null, key: null }
     playing = mine
     ctx.decodeAudioData(data.slice(0)).then((buffer) => {
       if (playing !== mine) return
@@ -85,6 +91,7 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
       source.connect(gain).connect(radio.input)
       mine.key = radio.open()
       mine.source = source
+      mine.gain = gain
       source.onended = () => {
         mine.talking = false
         if (playing === mine) mine.key.close()
@@ -114,6 +121,8 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
 
   function phaseNow() {
     if (game.autoRace) return null
+    // Skipping goes straight to the lights: he stops, and nobody answers him.
+    if (race.phase === 'countdown') return race.skipped ? null : 'intro'
     if (race.out) return 'out'
     return race.phase === 'racing' || race.phase === 'finished' ? race.phase : null
   }
@@ -150,10 +159,12 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
         cues({
           phase,
           time: clock,
+          introTime: MAP_INTRO - race.intro + (race.intro > 0 ? 0 : 5 - race.countdown),
           raceTime: race.raceTime,
           progress: car.progress.value,
           rivals: phase ? rivals.running().map(rivalNow) : [],
-          outs: life.trucks.filter((t) => t.source.out).length,
+          player: PLAYER,
+          outs: life.trucks.filter((t) => t.source.out).map((t) => (t.isPlayer ? PLAYER : t.source.spec.name)),
           talking: !!playing?.talking,
           bumped: life.player.bumped,
           slides: car.slides,
@@ -162,17 +173,21 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
           burning: life.player.health.burning,
         })
       }
+      game.talking = !!playing?.talking
       if (playing && !playing.talking && (playing.left -= dt) <= 0) playing = null
       if (!playing) {
         game.hud.setTalker(null)
         return game.hud.setNametags(null)
       }
       const rival = rivals.list.find((r) => r.spec.name === playing.who)
-      const paint = css(rival?.spec.color ?? CREAM)
+      const mine = playing.who === PLAYER
+      const paint = css(rival?.spec.color ?? (mine ? car.paint ?? YELLOW : CREAM))
       game.hud.setTalker({ name: playing.who, paint })
-      const seen = (rival?.model ?? heli.root).visible
+      const root = rival?.model ?? (mine ? car.model : heli.root)
+      // The opening stays a clean picture: his card says enough.
+      const seen = root.visible && phase !== 'intro'
       camera.updateMatrixWorld()
-      const spot = seen && talkSpot(camera, (rival?.model ?? heli.root).position, rival ? TAG_UP : HELI_UP)
+      const spot = seen && talkSpot(camera, root.position, root === heli.root ? HELI_UP : TAG_UP)
       game.hud.setNametags(spot ? [{ ...spot, name: '', talking: playing.talking, paint }] : null)
     },
   }

@@ -309,6 +309,9 @@ export async function createSeagulls(scene) {
     resume() {
       audio.resume()
     },
+    show(on) {
+      mesh.visible = on
+    },
     update(dt, hear) {
       clock = (clock + dt) % baked.duration
       time.value = clock

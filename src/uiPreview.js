@@ -19,14 +19,26 @@ const rivals = [
   { x: 0, z: -130, color: css(RED) },
 ]
 
-function racing(extra = {}) {
+// The race order with the player in this place: '2nd / 4'. Out of '3rd / 3' there are three left, and the player is out.
+function order(place, watched = false) {
+  const [at, field] = place.split(' / ').map((n) => parseInt(n, 10))
+  const list = [BLUE, GREEN, RED].map((paint) => ({ id: css(paint), paint, focus: false, out: false }))
+  if (field < 4) {
+    list[at - 1].focus = watched
+    return [...list, { id: 'player', paint: YELLOW, focus: !watched, out: true }]
+  }
+  list.splice(at - 1, 0, { id: 'player', paint: YELLOW, focus: true, out: false })
+  return list
+}
+
+function racing({ position = '2nd / 4', watched = false, ...extra } = {}) {
   hud.setMenuVisible(false)
   hud.setPaused(false)
   hud.setFinished(null)
   hud.setWatching(null)
   hud.setRace({
-    phase: 'racing', lights: null, lap: 'LAP 2 / 3', raceTime: '1:42.18', lapTime: '0:38.04',
-    bestText: '1:01.77', position: '2nd / 4', ...extra,
+    phase: 'racing', lights: null, raceTime: '1:42.18', lapTime: '0:38.04',
+    bestText: '1:01.77', order: order(position, watched), ...extra,
   })
   hud.setMotion()
   hud.setSpeed(87)
@@ -82,6 +94,15 @@ function slideRun(most, won) {
   }, 16)
 }
 
+// Each order for a while, given again every frame as the game does.
+let orderTimer = 0
+function orderRun(places) {
+  const from = performance.now()
+  const step = () => racing({ position: places[Math.min(places.length - 1, Math.floor((performance.now() - from) / 1600))] })
+  step()
+  orderTimer = setInterval(step, 16)
+}
+
 const STATES = {
   Menu: () => {
     racing({ phase: 'menu' })
@@ -91,6 +112,11 @@ const STATES = {
     racing({ phase: 'menu' })
     hud.setMenuVisible(true)
     hud.openDifficulty()
+  },
+  'Menu: friend race': () => {
+    racing({ phase: 'menu' })
+    hud.setMenuVisible(true)
+    hud.openFriends()
   },
   'Intro: keyboard': () => {
     racing({ phase: 'countdown' })
@@ -104,12 +130,20 @@ const STATES = {
   'Red 3': () => racing({ phase: 'countdown', lights: { red: 3, go: false } }),
   Go: () => racing({ lights: { red: 0, go: true } }),
   Racing: () => racing(),
+  // The cards trade places: up to the lead, down to last, and one of the others out.
+  'Order: gain': () => orderRun(['3rd / 4', '2nd / 4', '1st / 4']),
+  'Order: lose': () => orderRun(['1st / 4', '2nd / 4', '4th / 4']),
+  'Order: out': () => orderRun(['3rd / 4', '3rd / 3']),
   'Auto-race: broadcast': () => racing({ camera: 'BROADCAST · CHASE' }),
   'Auto-race: camera': () => racing({ camera: 'DRIVER' }),
   'Auto-race: aerial': () => racing({ camera: 'DRONE', aerial: true }),
   'Camera switched': () => {
     racing()
     hud.showCamera('DRIVER')
+  },
+  'Song switched': () => {
+    racing()
+    hud.showTrack('Arcade Action')
   },
   'Nitro on': () => {
     racing()
@@ -184,7 +218,7 @@ const STATES = {
     hud.callout('TWO LAPS REMAINING', 2)
   },
   'Callout: one lap': () => {
-    racing({ lap: 'LAP 3 / 3' })
+    racing()
     hud.callout('ONE LAP REMAINING', 2)
   },
   // Stays until another screen is chosen.
@@ -230,21 +264,21 @@ const STATES = {
     hud.setFinished('3:07.42', 'Best lap 1:01.77', 'YOU CAME 2ND')
   },
   Eliminated: () => {
-    racing({ phase: 'finished', position: '3rd / 4' })
+    racing({ phase: 'finished', position: '3rd / 3' })
     hud.setHealth(0)
     hud.setFinished('ELIMINATED', 'Lap 2 / 3 · 1:42.18', 'ROSA', true)
   },
   'Eliminated: spectate': () => {
-    racing({ phase: 'finished', position: '3rd / 4' })
+    racing({ phase: 'finished', position: '3rd / 3' })
     hud.setHealth(0)
     hud.setFinished('ELIMINATED', 'Lap 2 / 3 · 1:42.18', 'ROSA', true, true)
   },
   Spectating: () => {
-    racing({ phase: 'finished', position: '1st / 3' })
+    racing({ phase: 'finished', position: '1st / 3', watched: true })
     hud.setWatching({ name: 'Diego', paint: 0x2f7fd6, keys: [[['←', '→'], 'SWITCH TRUCK'], [['C'], 'CAMERA'], [['ESC'], 'MENU']] })
   },
   'Spectating: gamepad': () => {
-    racing({ phase: 'finished', position: '1st / 3' })
+    racing({ phase: 'finished', position: '1st / 3', watched: true })
     hud.setWatching({ name: 'Diego', paint: 0x2f7fd6, keys: [[['L1', 'R1'], 'SWITCH TRUCK'], [['TRIANGLE'], 'CAMERA'], [['OPTIONS'], 'MENU']] })
   },
   // The waiting screen of a race against a friend.
@@ -271,6 +305,15 @@ const STATES = {
       { name: 'Maximilian', state: 'here', paint: BLUE, mine: false },
       { name: '', state: 'waiting', paint: GREEN, mine: false },
       { name: '', state: 'waiting', paint: RED, mine: false },
+    ],
+  }),
+  'Lobby: AI fill': () => lobby({
+    slots: 4, canReady: true, ping: 34, status: 'Press ready, or wait for more friends',
+    seats: [
+      { name: 'Rosa', state: 'you', paint: YELLOW, mine: true },
+      { name: 'Maximilian', state: 'here', paint: BLUE, mine: false },
+      { name: 'Rook', state: 'ai', paint: GREEN, mine: false },
+      { name: 'Moss', state: 'ai', paint: RED, mine: false },
     ],
   }),
   'Lobby: 4 ready': () => lobby({
@@ -362,6 +405,7 @@ const buttons = Object.keys(STATES).map((name) => {
 
 function show(name) {
   clearInterval(slideTimer)
+  clearInterval(orderTimer)
   hud.closeSettings()
   hud.setLobby(null)
   hud.setNametags(null)
@@ -384,9 +428,9 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Escape') {
     if (hud.settingsOpen()) hud.closeSettings()
     else if (hud.lobbyOpen()) hud.closeLobby()
-    else hud.closeDifficulty()
+    else hud.closeMenuPage()
   }
 })
 // For scripted recordings (scripts/record_ui_video.cjs): the HUD and the helpers above.
-globalThis.__preview = { hud, show, racing, lap, rivals }
+globalThis.__preview = { hud, show, racing, order, lap, rivals }
 show(decodeURIComponent(location.hash.slice(1)) in STATES ? decodeURIComponent(location.hash.slice(1)) : 'Menu')

@@ -1,5 +1,5 @@
 // A helmet radio, worked out live, so the recordings stay clean: a narrow nasal band, crunch from a small overdriven
-// speaker, static under the words, and a click when the button is pressed and let go.
+// speaker, static under the words, and a short puff of static when the button is pressed and let go.
 // It keeps its pitch in slow motion and under water, so that it can always be understood.
 // Strength runs from clean (0) to barely readable (1). Everything between is in set().
 
@@ -20,6 +20,16 @@ function crunch(k) {
 }
 // What the drive adds in loudness, taken back out, so strength changes the sound and not the volume.
 const makeup = (k) => 1 / mix(1, 3.4, k ** 0.7)
+
+// How long a sound that is broken off takes to be gone (s).
+export const CUT = 0.04
+export function fadeOut(ctx, param) {
+  const now = ctx.currentTime
+  const value = param.value
+  param.cancelScheduledValues(now)
+  param.setValueAtTime(value, now)
+  param.setTargetAtTime(0, now, CUT / 6)
+}
 
 export function createRadio(ctx, strength) {
   const filter = (type, q = 0.8) => {
@@ -50,8 +60,7 @@ export function createRadio(ctx, strength) {
   const hiss = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
   const data = hiss.getChannelData(0)
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
-  // Static crackles: now and then a grain is far louder than the rest.
-  for (let i = 0; i < 40; i++) data[Math.floor(Math.random() * data.length)] *= 9
+  // Even hiss only: single loud grains (crackles) came out as clicks louder than the voice when the button bursts.
   const air = filter('bandpass', 0.6)
   air.frequency.value = 2300
   air.connect(output)
@@ -67,7 +76,7 @@ export function createRadio(ctx, strength) {
   }
   set(strength)
 
-  // The button goes down: a click, then static for as long as the talk lasts. Returns { close, cut }.
+  // The button goes down: a puff, then static for as long as the talk lasts. Returns { close, cut }.
   function open(at = ctx.currentTime) {
     const noise = keepPitch(ctx.createBufferSource())
     noise.buffer = hiss
@@ -75,7 +84,7 @@ export function createRadio(ctx, strength) {
     const gain = ctx.createGain()
     const under = 0.045 * k
     gain.gain.setValueAtTime(0, at)
-    gain.gain.linearRampToValueAtTime(0.5 * k, at + 0.004)
+    gain.gain.linearRampToValueAtTime(0.5 * k, at + 0.012)
     gain.gain.exponentialRampToValueAtTime(under + 1e-4, at + 0.06)
     noise.connect(gain).connect(air)
     noise.start(at, Math.random())
@@ -89,7 +98,11 @@ export function createRadio(ctx, strength) {
         gain.gain.linearRampToValueAtTime(0, end + 0.085)
         noise.stop(end + 0.1)
       },
-      cut() { try { noise.stop() } catch {} },
+      // Broken off: a quick fade, as stopping dead makes a pop.
+      cut() {
+        fadeOut(ctx, gain.gain)
+        noise.stop(ctx.currentTime + CUT)
+      },
     }
   }
   return { input, output, set, open }

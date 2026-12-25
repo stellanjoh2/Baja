@@ -33,7 +33,16 @@ function sprayShapes() {
   const water = new Float32Array(size * size)
   const data = new Uint8Array(size * size * 4)
   const ease = (t) => t * t * (3 - 2 * t)
-  const hash = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s) }
+  // Remembered, as the noise asks for the same corners over and over. They lie between -5 and 574.
+  const SPAN = 640
+  const BELOW = 16
+  const corners = new Float64Array(SPAN * SPAN).fill(-1)
+  const hash = (i, j) => {
+    const at = (i + BELOW) * SPAN + j + BELOW
+    if (corners[at] >= 0) return corners[at]
+    const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453
+    return (corners[at] = s - Math.floor(s))
+  }
   const noise = (x, y) => {
     const i = Math.floor(x)
     const j = Math.floor(y)

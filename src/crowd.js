@@ -1402,7 +1402,9 @@ export async function createCrowd(scene, waves = () => false) {
   const bays = Array.from({ length: greeters.length / 2 }, (_, bay) => [
     ...greeters.slice(bay * 2, bay * 2 + 2), ...mechanics.slice(bay * 2, bay * 2 + 2), firefighters[bay],
   ])
-  // Shirt, shorts and cap in the truck's own color, all of one size and all with a cap.
+  // Shirt, shorts and cap in the truck's own color, all of one size and all with a cap. The first two change the wheels
+  // on one side of the truck and the next two on the other (crew.js): one of each pair is light-skinned.
+  const LIGHT = [1, 2]
   bays.forEach((people, bay) => {
     const dye = CLOTH.length + bay
     const dark = CLOTH.indexOf(CHARCOAL)
@@ -1411,6 +1413,11 @@ export async function createCrowd(scene, waves = () => false) {
       data.set([dye, dye, dark], person.o + SLOTS_A + 1)
       data.set([dark, dye, dye, dark], person.o + SLOTS_B)
       data.set([CREW_SCALE, 1], person.o + LOOK)
+      if (LIGHT.includes(people.indexOf(person))) {
+        data[person.o + SLOTS_A] = SKIN_SLOTS[0]
+        // The lightest shade the crowd has.
+        data[person.o + LOOK + 2] = 0.04
+      }
       person.scale = CREW_SCALE
       buffer.needsUpdate = true
     }

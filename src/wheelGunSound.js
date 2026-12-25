@@ -25,6 +25,8 @@ function noiseFrom(seed) {
     return s / 2147483648 - 1
   }
 }
+// The motor's tone and the gear's over it, by how many turns each has made.
+const whineAt = (phase, gear) => MOTOR[Math.floor((phase % 1) * MOTOR.length)] * 0.3 + Math.sin(2 * Math.PI * gear) * 0.12
 const ramp = (t, from, to) => Math.max(0, Math.min(1, (t - from) / (to - from)))
 
 function finish(data, rate, level) {
@@ -87,7 +89,7 @@ export function wheelGun(kind, rate, take = 0) {
     const on = ramp(t, 0, 0.012) * (1 - ramp(t, stop, stop + 0.05))
     phase += hz / rate
     gear += (hz * 2.71) / rate
-    const whine = MOTOR[Math.floor((phase % 1) * MOTOR.length)] * 0.3 + Math.sin(2 * Math.PI * gear) * 0.12
+    const whine = whineAt(phase, gear)
     // The air comes out in puffs as the vanes pass, bright and raspy.
     const raw = noise()
     air += (raw - air) * 0.32
@@ -104,6 +106,34 @@ export function wheelGun(kind, rate, take = 0) {
     t += 1 / ((off ? 34 + 12 * into : 43 - 9 * into) * (1 + 0.05 * noise()))
   }
   return finish(data, rate, 0.9)
+}
+
+// The same kind of motor, small and well oiled, for a machine that only has to turn something: no hammer, just the teeth
+// of its gears ticking by, and one pitch (`hz`) from start to stop. `breath`: how much air is in it. `ticks` a second,
+// each `tick` as hard as a full blow. Not set to any level.
+export function smallMotor(length, rate, { hz, breath, ticks, tick }) {
+  const noise = noiseFrom(613 + hz)
+  const data = new Float32Array(Math.round(length * rate))
+  let phase = 0
+  let gear = 0
+  let air = 0
+  for (let i = 0; i < data.length; i++) {
+    const t = i / rate
+    const on = ramp(t, 0, 0.03) * (1 - ramp(t, length - 0.05, length))
+    // It sags a little as it starts and stops.
+    const pace = hz * (0.93 + 0.07 * on)
+    phase += pace / rate
+    gear += (pace * 2.71) / rate
+    const raw = noise()
+    air += (raw - air) * 0.32
+    data[i] = (whineAt(phase, gear) * 0.6 + (raw - air) * breath * (0.35 + 0.65 * Math.abs(Math.sin(Math.PI * phase)))) * on
+  }
+  for (let t = 0.02; t < length - 0.05; t += (1 + 0.06 * noise()) / ticks) strike(data, rate, t, tick * (0.85 + 0.15 * noise()), 1.15, noise)
+  // The last tooth settles as it stops.
+  strike(data, rate, length - 0.05, tick * 1.6, 1, noise)
+  const fade = Math.round(rate * 0.012)
+  for (let i = Math.max(0, data.length - fade); i < data.length; i++) data[i] *= (data.length - i) / fade
+  return data
 }
 
 // A wheel let down against the hub or the ground: rubber first, then a dull ring.

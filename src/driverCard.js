@@ -3,8 +3,9 @@
 // then a slow, faint one again and again while they talk. One at a time: the next driver's card waits until the last one is off the screen.
 import { gsap } from 'gsap'
 import { assetUrl } from './assetUrl.js'
+import { onScreen, uiSound } from './uiSound.js'
 
-const NAMES = ['Vega', 'Rook', 'Moss', 'Buzz']
+const NAMES = ['Vega', 'Rook', 'Moss', 'Nico', 'Buzz']
 
 function add(tag, className, parent) {
   const el = document.createElement(tag)
@@ -14,7 +15,8 @@ function add(tag, className, parent) {
 }
 
 // calm(): true when interface animations are off, and the card just appears and goes.
-export function createDriverCard(parent, calm) {
+// onShown(on): before it comes on the screen, and once it is off again.
+export function createDriverCard(parent, calm, onShown) {
   const root = add('div', 'driver-card', parent)
   root.hidden = true
   const streaks = add('div', 'driver-streaks', root)
@@ -53,6 +55,7 @@ export function createDriverCard(parent, calm) {
     leaving = false
     shown = null
     root.hidden = true
+    onShown(false)
     turn()
   }
 
@@ -75,6 +78,8 @@ export function createDriverCard(parent, calm) {
     label.textContent = shown
     root.style.setProperty('--paint', wanted.paint)
     root.hidden = false
+    onShown(true)
+    if (onScreen(root)) uiSound.card()
     if (calm()) gsap.set([root, label], { clearProps: 'transform,opacity' })
     else enter()
   }

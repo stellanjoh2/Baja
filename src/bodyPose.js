@@ -7,6 +7,9 @@ const X = new THREE.Vector3(1, 0, 0)
 const Y = new THREE.Vector3(0, 1, 0)
 // Arms longer than this share of their real length stretch, as in a cartoon.
 const REACH = 0.97
+// How much of an arm's stretch makes the whole arm bigger, and not just longer. At 1 it keeps its shape exactly; lower
+// and it goes thin, with a point for a hand.
+const PLUMP = 0.75
 
 export function createBody(root) {
   const bones = {}
@@ -24,8 +27,8 @@ export function createBody(root) {
   }
   const spin = (bone, axis, angle) => turn(bone, r.setFromAxisAngle(axis, angle))
 
-  // Two bones to a target. pole: the way the elbow or knee points.
-  function limb(top, mid, end, target, pole) {
+  // Two bones to a target. pole: the way the elbow or knee points. plump: see PLUMP.
+  function limb(top, mid, end, target, pole, plump = 0) {
     at(top, a)
     at(mid, b)
     at(end, c)
@@ -33,8 +36,10 @@ export function createBody(root) {
     const lower = b.distanceTo(c)
     const stretch = Math.max(1, a.distanceTo(target) / ((upper + lower) * REACH))
     if (stretch > 1) {
-      mid.position.multiplyScalar(stretch)
-      end.position.multiplyScalar(stretch)
+      const bigger = stretch ** plump
+      top.scale.multiplyScalar(bigger)
+      mid.position.multiplyScalar(stretch / bigger)
+      end.position.multiplyScalar(stretch / bigger)
       top.updateMatrixWorld(true)
     }
     const u = upper * stretch
@@ -94,7 +99,7 @@ export function createBody(root) {
           foot.quaternion.copy(q.invert().multiply(flat[side]))
           foot.updateMatrixWorld(true)
         }
-        if (hands[side]) limb(bones[`${side}Arm`], bones[`${side}ForeArm`], bones[`${side}Hand`], goal.fromArray(hands[side]), pole.set(out, -0.75, -0.35))
+        if (hands[side]) limb(bones[`${side}Arm`], bones[`${side}ForeArm`], bones[`${side}Hand`], goal.fromArray(hands[side]), pole.set(out, -0.75, -0.35), PLUMP)
       }
     },
   }

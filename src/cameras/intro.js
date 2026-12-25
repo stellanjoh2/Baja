@@ -1,212 +1,154 @@
-// The opening: the camera follows the TV helicopter in over the villas and lets him go over the grid, then an overview of it, then the countdown shots.
+// The opening: the camera follows the TV helicopter in over the villas, cuts to the camera under his nose as he reaches the
+// grid, lets him go over it and settles behind the trucks, then glides down into the game's own camera as the lights count.
 import * as THREE from 'three/webgpu'
 import { MAP_INTRO } from '../race.js'
 import { terrainHeight } from '../track.js'
 import { game } from '../game/state.js'
 import { clamp } from '../track/math.js'
-import { introChase } from './introFlight.js'
-import { damp, smooth01 } from './spring.js'
+import { closeOn, introChase, throughLens } from './introFlight.js'
+import { smooth01 } from './spring.js'
+
+// The countdown's length, and how far into it the glide has arrived: just before GO.
+const COUNT = 5
+const LANDED = 4.85
+// Least height over the ground on the way.
+const CLEARANCE = 3.2
+// How far down the game camera's view its aim point is taken, in meters: about where the truck is.
+const AIM = 9
 
 function mapIntroBlend(intro) {
-  return { u: clamp((MAP_INTRO - intro) / MAP_INTRO, 0, 1) }
-}
-// Seconds 5 and 4 share one overview. 3, 2, and 1 stay a second each.
-function countdownShot(countdown) {
-  const sec = Math.max(1, Math.ceil(countdown))
-  if (sec >= 4) return { shot: 4, u: clamp((5 - countdown) / 2, 0, 1) }
-  return { shot: sec, u: clamp(sec - countdown, 0, 1) }
+  const u = clamp((MAP_INTRO - intro) / MAP_INTRO, 0, 1)
+  return { u, throughLens: throughLens(u * MAP_INTRO), closeOn: closeOn(u * MAP_INTRO) }
 }
 
-// 4 = overview of the grid and the start, 3 = high push-in, 2 = rake into the player.
-function startCineShot(shot, u, pack, yaw, player) {
-  const t = smooth01(u)
+// Where the flight ends and the glide begins: a high three-quarter view with the trucks, the arch and the straight in it.
+function gridView(pack, yaw) {
   const fx = Math.sin(yaw)
   const fz = Math.cos(yaw)
-  const rx = fz
-  const rz = -fx
-  if (shot === 4) {
-    // Elevated three-quarter. The cars, the arch, and the straight all stay in frame.
-    const back = 30 - t * 6
-    const rise = 14 - t * 2
-    const side = -18 + t * 5
-    const lead = 14 - t * 4
-    return {
-      x: pack.x - fx * back + rx * side,
-      y: pack.y + rise,
-      z: pack.z - fz * back + rz * side,
-      lx: pack.x + fx * lead,
-      ly: pack.y + 1.6,
-      lz: pack.z + fz * lead,
-      fov: 48 - t * 4,
-      roll: 0.02 - t * 0.028,
-      tilt: 0.025 - t * 0.05,
-    }
-  }
-  if (shot === 3) {
-    const back = 22 - t * 7
-    const rise = 22 - t * 4
-    const side = 8 - t * 3
-    return {
-      x: pack.x - fx * back + rx * side,
-      y: pack.y + rise,
-      z: pack.z - fz * back + rz * side,
-      lx: pack.x + fx * 1.5,
-      ly: pack.y + 0.4,
-      lz: pack.z + fz * 1.5,
-      fov: 46 - t * 8,
-      roll: -0.05 + t * 0.11,
-      tilt: 0.045 - t * 0.1,
-    }
-  }
-  const back = 8 - t * 2.5
-  const rise = 5.2 - t * 0.8
-  const side = -14 + t * 5
+  const x = pack.x - fx * 30 - fz * 18
+  const z = pack.z - fz * 30 + fx * 18
   return {
-    x: pack.x - fx * back + rx * side,
-    y: pack.y + rise,
-    z: pack.z - fz * back + rz * side,
-    lx: player.x + fx * 0.8,
-    ly: player.y + 1.05,
-    lz: player.z + fz * 0.8,
-    fov: 40 - t * 7,
-    roll: 0.07 - t * 0.13,
-    tilt: -0.03 + t * 0.08,
+    x,
+    y: Math.max(pack.y + 14, terrainHeight(x, z) + CLEARANCE),
+    z,
+    lx: pack.x + fx * 14,
+    ly: pack.y + 1.6,
+    lz: pack.z + fz * 14,
+    fov: 48,
+    roll: 0.02,
+    tilt: 0.025,
   }
 }
 
 export function createIntro({ race, car, rivals, camera }) {
   const { model } = car
-  const cine = {
-    armed: false,
-    shot: 0,
-    x: 0, y: 5, z: -12,
-    lx: 0, ly: 1, lz: 0,
-    fov: 42,
-    roll: 0,
-    tilt: 0,
-    introT: 0,
-    vx: 0, vy: 0, vz: 0,
-    lvx: 0, lvy: 0, lvz: 0,
-    fovV: 0,
-    rollV: 0,
-    tiltV: 0,
-  }
+  // lx, lz: what the camera looks at, for the shadows. landed: 0 to 1, how much of the picture is the game camera's.
+  const cine = { armed: false, landing: false, landed: 1, introT: 0, landT: 0, lx: 0, lz: 0 }
   const look = new THREE.Vector3()
   const up = new THREE.Vector3()
+  const gameUp = new THREE.Vector3()
   const tmpA = new THREE.Vector3()
   const tmpB = new THREE.Vector3()
 
   function arm() {
     cine.armed = true
-    cine.shot = 0
+    cine.landing = false
     cine.introT = 0
-    cine.vx = cine.vy = cine.vz = 0
-    cine.lvx = cine.lvy = cine.lvz = 0
-    cine.fovV = 0
-    cine.rollV = 0
-    cine.tiltV = 0
   }
 
   function disarm() {
     cine.armed = false
+    cine.landing = false
+    cine.landed = 1
   }
 
   // Which part of the opening this frame is in.
   function read(simDt) {
-    // Villa flight, then one grid overview, then countdown shots on 3/2. The last second eases into the chase cam.
     const counting = race.phase === 'countdown' && cine.armed
     let introBlend = null
     if (counting && race.intro > 0) {
       // The race clock moves in physics steps. Run the flight on frame time and lean it
-      // toward that clock, so it stays smooth and still ends on the cut.
+      // toward that clock, so it stays smooth and still ends on time.
       cine.introT += simDt
       cine.introT += (MAP_INTRO - race.intro - cine.introT) * Math.min(1, simDt * 3)
       introBlend = mapIntroBlend(MAP_INTRO - cine.introT)
     }
-    const cineShot = counting && !introBlend ? Math.max(1, Math.ceil(race.countdown)) : 0
-    if (counting && cineShot === 1 && cine.shot !== 1) {
-      cine.shot = 1
-      game.cameraSnap = true
-    } else if (!counting) {
-      cine.armed = false
-      cine.shot = 0
-    }
-    return { counting, introBlend, cineShot }
-  }
-
-  // Takes the camera over during the flight and the shots before the last second.
-  function update(dt, { counting, introBlend, cineShot }, targetYaw) {
-    if (introBlend || (counting && cineShot >= 2)) {
-      let px = model.position.x
-      let py = model.position.y
-      let pz = model.position.z
-      let n = 1
-      for (const r of rivals.list) {
-        px += r.model.position.x
-        py += r.model.position.y
-        pz += r.model.position.z
-        n++
-      }
-      const pack = { x: px / n, y: py / n, z: pz / n }
-      const view = introBlend ? null : countdownShot(race.countdown)
-      const u = introBlend ? introBlend.u : view.u
-      const shotId = introBlend ? 11 : view.shot
-      const target = introBlend
-        ? introChase(u * MAP_INTRO, startCineShot(4, 0, pack, targetYaw, model.position))
-        : startCineShot(view.shot, u, pack, targetYaw, model.position)
-      const clearance = target.clearance ?? 3.2
-      const floorY = terrainHeight(target.x, target.z) + clearance
-      target.y = Math.max(target.y, floorY)
-      // The flight is already a smooth curve. Springs would only trail behind it.
-      if (introBlend || cine.shot !== shotId) {
-        cine.x = target.x
-        cine.y = target.y
-        cine.z = target.z
-        cine.lx = target.lx
-        cine.ly = target.ly
-        cine.lz = target.lz
-        cine.fov = target.fov
-        cine.roll = target.roll
-        cine.tilt = target.tilt
-        cine.vx = cine.vy = cine.vz = 0
-        cine.lvx = cine.lvy = cine.lvz = 0
-        cine.fovV = 0
-        cine.rollV = 0
-        cine.tiltV = 0
-        cine.shot = shotId
+    if (counting && !introBlend) {
+      const at = COUNT - race.countdown
+      if (!cine.landing) {
+        // The game camera starts from rest under the glide.
+        game.cameraSnap = true
+        cine.landT = at
       } else {
-        const glide = 5.2
-        const lookGlide = 5.8
-        ;[cine.x, cine.vx] = damp(cine.x, cine.vx, target.x, glide, 0.92, dt)
-        ;[cine.y, cine.vy] = damp(cine.y, cine.vy, target.y, glide, 0.92, dt)
-        ;[cine.z, cine.vz] = damp(cine.z, cine.vz, target.z, glide, 0.92, dt)
-        ;[cine.lx, cine.lvx] = damp(cine.lx, cine.lvx, target.lx, lookGlide, 0.9, dt)
-        ;[cine.ly, cine.lvy] = damp(cine.ly, cine.lvy, target.ly, lookGlide, 0.9, dt)
-        ;[cine.lz, cine.lvz] = damp(cine.lz, cine.lvz, target.lz, lookGlide, 0.9, dt)
-        ;[cine.fov, cine.fovV] = damp(cine.fov, cine.fovV, target.fov, 4.4, 0.9, dt)
-        ;[cine.roll, cine.rollV] = damp(cine.roll, cine.rollV, target.roll, 3.6, 0.95, dt)
-        ;[cine.tilt, cine.tiltV] = damp(cine.tilt, cine.tiltV, target.tilt, 4.6, 0.95, dt)
+        cine.landT += simDt
+        // A skip is a jump; anything less is eased out, as in the flight.
+        const gap = at - cine.landT
+        cine.landT += Math.abs(gap) > 0.5 ? gap : gap * Math.min(1, simDt * 3)
       }
-      cine.y = Math.max(cine.y, terrainHeight(cine.x, cine.z) + clearance)
-      camera.position.set(cine.x, cine.y, cine.z)
-      look.set(cine.lx, cine.ly, cine.lz)
-      camera.up.set(0, 1, 0)
-      tmpA.subVectors(look, camera.position)
-      if (tmpA.lengthSq() > 1e-6) {
-        tmpA.normalize()
-        tmpB.set(0, 1, 0).cross(tmpA)
-        if (tmpB.lengthSq() > 1e-6) {
-          tmpB.normalize()
-          up.crossVectors(tmpA, tmpB).multiplyScalar(Math.cos(cine.roll)).addScaledVector(tmpB, Math.sin(cine.roll))
-          camera.up.copy(up)
-        }
-      }
-      camera.lookAt(look)
-      camera.rotateX(cine.tilt)
-      camera.fov = cine.fov
-      camera.updateProjectionMatrix()
+      cine.landing = true
+      cine.landed = smooth01(cine.landT / LANDED)
+    } else {
+      cine.landing = false
+      cine.landed = 1
+      if (!counting) cine.armed = false
     }
+    const cineShot = counting && !introBlend ? Math.max(1, Math.ceil(race.countdown)) : 0
+    return { counting, introBlend, cineShot, landing: cine.landing, landed: cine.landed }
   }
 
-  return { cine, arm, disarm, read, update }
+  function middle() {
+    let { x, y, z } = model.position
+    let n = 1
+    for (const r of rivals.list) {
+      x += r.model.position.x
+      y += r.model.position.y
+      z += r.model.position.z
+      n++
+    }
+    return { x: x / n, y: y / n, z: z / n }
+  }
+
+  // Up for a camera at its place looking at `look`, leaning by `roll`.
+  function leanUp(roll) {
+    tmpA.subVectors(look, camera.position).normalize()
+    tmpB.set(0, 1, 0).cross(tmpA).normalize()
+    return up.crossVectors(tmpA, tmpB).multiplyScalar(Math.cos(roll)).addScaledVector(tmpB, Math.sin(roll))
+  }
+
+  // Takes the camera over during the flight.
+  function update({ introBlend }, targetYaw) {
+    if (!introBlend) return
+    const at = introChase(introBlend.u * MAP_INTRO, gridView(middle(), targetYaw))
+    camera.position.set(at.x, Math.max(at.y, terrainHeight(at.x, at.z) + CLEARANCE), at.z)
+    look.set(at.lx, at.ly, at.lz)
+    cine.lx = at.lx
+    cine.lz = at.lz
+    camera.up.copy(leanUp(at.roll))
+    camera.lookAt(look)
+    camera.rotateX(at.tilt)
+    camera.fov = at.fov
+    camera.updateProjectionMatrix()
+  }
+
+  // The glide. Call it once the player's own camera, whichever it is, has set the lens: it goes from the grid view to
+  // there, wherever that is this frame, so the race starts in it with no cut.
+  function land({ landing, landed }, targetYaw) {
+    if (!landing || landed >= 1) return
+    const from = gridView(middle(), targetYaw)
+    const mix = (a, b) => a + (b - a) * landed
+    camera.getWorldDirection(tmpA)
+    look.copy(camera.position).addScaledVector(tmpA, AIM)
+    look.set(mix(from.lx, look.x), mix(from.ly, look.y), mix(from.lz, look.z))
+    gameUp.set(0, 1, 0).applyQuaternion(camera.quaternion)
+    camera.position.set(mix(from.x, camera.position.x), mix(from.y, camera.position.y), mix(from.z, camera.position.z))
+    cine.lx = look.x
+    cine.lz = look.z
+    camera.up.copy(leanUp(from.roll).lerp(gameUp, landed).normalize())
+    camera.lookAt(look)
+    camera.rotateX(from.tilt * (1 - landed))
+    camera.fov = mix(from.fov, camera.fov)
+    camera.updateProjectionMatrix()
+  }
+
+  return { cine, arm, disarm, read, update, land }
 }

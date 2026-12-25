@@ -5,7 +5,7 @@ import { groundFace, terrainHeight } from '../track.js'
 import { game, PLAY_CAMS } from '../game/state.js'
 import { settings } from '../settings.js'
 import { clamp } from '../track/math.js'
-import { damp, dampFollow, motionShare, smooth01 } from './spring.js'
+import { damp, dampFollow, motionShare } from './spring.js'
 
 // Meters the lens keeps above the ground. Downhill the road behind the truck is higher than the
 // truck, and the close camera's low boom would run into it. It eases up to CLEAR and never goes
@@ -189,7 +189,7 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     at.y += rig.clear
   }
 
-  function update(dt, { counting, cineShot }, targetYaw) {
+  function update(dt, targetYaw) {
     // Paused, the truck stands still but keeps its speed. The springs would lead by that speed, drift off ahead and
     // snap back over and over, so they hold until the race goes on.
     if (game.paused) dt = 0
@@ -369,21 +369,6 @@ export function createChase({ race, car, camera, canvas, freeCam }) {
     camera.lookAt(look)
     camera.fov = rig.fov
     camera.updateProjectionMatrix()
-
-    // Last second only: a short dolly-in that has finished by GO, so the race starts on the real chase cam.
-    if (counting && cineShot === 1) {
-      const pull = smooth01(clamp(race.countdown, 0, 1))
-      if (pull > 0.001) {
-        tmpA.subVectors(camera.position, look)
-        const len = tmpA.length()
-        if (len > 0.25) {
-          camera.position.copy(look).addScaledVector(tmpA, 1 + (rig.dist * 0.13 * pull) / len)
-          camera.lookAt(look)
-          camera.fov = rig.fov + pull * 3.4
-          camera.updateProjectionMatrix()
-        }
-      }
-    }
   }
 
   // next: another truck to follow, or null for the player's.

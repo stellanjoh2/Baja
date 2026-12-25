@@ -1,3 +1,4 @@
+import { createGimbalSound } from './gimbalSound.js'
 import { outputFor } from './slowmoAudio.js'
 
 // Procedural helicopter, modelled on a close recorded pass (freesound 49483, lorenzosu):
@@ -32,7 +33,15 @@ const HEAR_DIST = 140
 const FULL_DIST = 20
 const FADE_POWER = 4
 // Close pass, still under the music.
-const HELI_LEVEL = 0.22 * 10 ** (8 / 20)
+export const HELI_LEVEL = 0.22 * 10 ** (8 / 20)
+// Above this his blades are rounded off, up to the most they can reach, so a boosted close-up doesn't crackle. His
+// ordinary close pass peaks just under it and goes through untouched.
+const ROUND_FROM = 0.6
+const ROUND_TO = 0.85
+// How fast his level moves, and for a moment after a cut, so the sound cuts with the picture. Seconds.
+const EASE = 0.18
+const CUT_EASE = 0.03
+const CUT_FOR = 0.15
 // Brightness: a muffled thud at the edge of hearing, the full wash close by.
 const FAR_CUTOFF = 700
 const NEAR_CUTOFF = 7000
@@ -121,6 +130,25 @@ export function buildHeliVoice(ctx) {
   return { out, tail, thump, slap, slapDepth, high }
 }
 
+// A straight line up to ROUND_FROM, then a bend that never passes ROUND_TO. The curve covers -1 to 1, so what goes in
+// is scaled down first and louder peaks still land on it.
+const ROUND_IN = 4
+export function createRounder(ctx) {
+  const curve = new Float32Array(4097)
+  const room = ROUND_TO - ROUND_FROM
+  for (let i = 0; i < curve.length; i++) {
+    const x = ((i / (curve.length - 1)) * 2 - 1) * ROUND_IN
+    const a = Math.abs(x)
+    curve[i] = Math.sign(x) * (a < ROUND_FROM ? a : ROUND_FROM + room * Math.tanh((a - ROUND_FROM) / room))
+  }
+  const input = ctx.createGain()
+  input.gain.value = 1 / ROUND_IN
+  const output = ctx.createWaveShaper()
+  output.curve = curve
+  input.connect(output)
+  return { input, output }
+}
+
 export function createHeliAudio() {
   let ctx = null
   let failed = false
@@ -134,6 +162,9 @@ export function createHeliAudio() {
   let lastLX = 0
   let lastLY = 0
   let lastLZ = 0
+  // Steps left to start the velocities over: his jump and the camera's come a frame apart.
+  let cutSteps = 0
+  let cutAt = -Infinity
   // Heli and listener velocities, smoothed, for the Doppler shift and rotor load.
   let vx = 0
   let vy = 0
@@ -154,8 +185,10 @@ export function createHeliAudio() {
     voice.out.connect(tone)
     tone.connect(pan)
     pan.connect(level)
-    level.connect(outputFor(ctx, 'world'))
-    return { ...voice, tone, pan, level }
+    const rounder = createRounder(ctx)
+    level.connect(rounder.input)
+    rounder.output.connect(outputFor(ctx, 'world'))
+    return { ...voice, tone, pan, level, gimbal: createGimbalSound(ctx, rounder.input) }
   }
 
   return {
@@ -179,8 +212,17 @@ export function createHeliAudio() {
         failed = true
       }
     },
-    // dt in real seconds. l: listener { x, y, z, rx, rz } with rx, rz its right vector.
-    update(dt, x, y, z, l, silent) {
+    // The picture cuts to him somewhere else: no Doppler from the jump, however short.
+    cut() {
+      cutSteps = 2
+      cutAt = clock
+    },
+    // The motors of the camera under his nose: seconds into the intro's shots of it, or null outside them.
+    camera(t) {
+      nodes?.gimbal.at(t)
+    },
+    // dt in real seconds. l: listener { x, y, z, rx, rz } with rx, rz its right vector. boost: times his usual level.
+    update(dt, x, y, z, l, silent, boost = 1) {
       if (!nodes || !ctx || !(dt > 0)) return
       clock += dt
       // Velocities from movement. A jump means a camera cut or a reset: start over.
@@ -196,6 +238,10 @@ export function createHeliAudio() {
       lastLX = l.x
       lastLY = l.y
       lastLZ = l.z
+      if (cutSteps > 0) {
+        cutSteps--
+        have = false
+      }
       const k = 1 - Math.exp(-dt / 0.12)
       if (!have || hx * hx + hy * hy + hz * hz > 900) {
         vx = vy = vz = 0
@@ -248,7 +294,7 @@ export function createHeliAudio() {
         nodes.high.frequency.setTargetAtTime(WASH_HIGH * doppler, now, 0.08)
         nodes.tone.frequency.setTargetAtTime(FAR_CUTOFF + (NEAR_CUTOFF - FAR_CUTOFF) * near, now, 0.12)
         nodes.pan.pan.setTargetAtTime(side * 0.6 * fade, now, 0.12)
-        nodes.level.gain.setTargetAtTime(HELI_LEVEL * near, now, 0.18)
+        nodes.level.gain.setTargetAtTime(HELI_LEVEL * near * boost, now, clock - cutAt < CUT_FOR ? CUT_EASE : EASE)
       } catch (err) {}
     },
   }

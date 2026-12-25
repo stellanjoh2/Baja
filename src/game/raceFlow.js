@@ -4,9 +4,11 @@ import { begin, canSkipIntro, countdownLabel, formatTime, skipIntro, startLights
 import { PLAYER_SLOT } from '../rivals.js'
 import { CENTERLINE, gridPose, nearestOnTrack, START_POINTS } from '../track.js'
 import { settings } from '../settings.js'
+import { uiSound } from '../uiSound.js'
 import { actions, cycleCamera, skipKey, watchKeys } from './input.js'
 import { REWARD, rewardNitro } from './nitroReward.js'
 import { createRaceCallouts } from './raceCallouts.js'
+import { leads } from './spectate.js'
 import { game, replayLabel, setPaused } from './state.js'
 
 const MAP_LINE = [...CENTERLINE, CENTERLINE[0]]
@@ -28,8 +30,37 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   // A pass is worth a sip of nitro, half of what STUCK IT gives (simulate.js).
   const updateCallouts = createRaceCallouts(game.hud, () => rewardNitro(car, REWARD.overtake))
 
+  // The race order for the HUD's cards (ranks.js), leader first. The player stands among the rivals as one of them.
+  const player = {
+    racer: {
+      progress: playerProgress,
+      get finished() { return race.phase === 'finished' && !race.out },
+      get finishTime() { return race.raceTime },
+    },
+    get out() { return !!race.out },
+  }
+  // Who is out, the first one first: the last to go stands above the ones before.
+  const gone = []
+  const ahead = (a, b) => {
+    if (a.out && b.out) return gone.indexOf(b) - gone.indexOf(a)
+    if (a.out || b.out) return a.out ? 1 : -1
+    return leads(a, b) ? -1 : leads(b, a) ? 1 : 0
+  }
+  function raceOrder(watching) {
+    const all = [player, ...rivals.list]
+    for (let i = gone.length - 1; i >= 0; i--) if (!gone[i].out) gone.splice(i, 1)
+    for (const r of all) if (r.out && !gone.includes(r)) gone.push(r)
+    return all.sort(ahead).map((r) => ({
+      id: r === player ? 'player' : r.spec.name,
+      paint: r === player ? car.paint : r.paint ?? r.spec.color,
+      focus: r === (watching ?? player),
+      out: !!r.out,
+    }))
+  }
+
   // slot: the player's place on the grid in a race against a friend; left out, the plain race.
-  function startRace(asAuto = false, slot = null) {
+  // level: how the AI trucks drive there, the host's difficulty.
+  function startRace(asAuto = false, slot = null, level = 'hard') {
     endCrash()
     spectate.stop()
     dramaCam.stop()
@@ -48,7 +79,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     begin(race, car.startPoint ? nearestOnTrack(grid.x, grid.z).s : null)
     respawn(null, grid)
     // Auto-race always shows the rivals at their best.
-    rivals.reset(car.startPoint, online || asAuto ? 'hard' : game.hud.difficulty())
+    rivals.reset(car.startPoint, online ? level : asAuto ? 'hard' : game.hud.difficulty())
     fences.reset()
     looseCacti.reset()
     cones.reset()
@@ -137,12 +168,15 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   }
   game.hud.onMenu(() => wipeTo(() => (game.online ? backToLobby() : returnToMenu())))
   actions.startFromMenu = () => {
-    if (race.phase !== 'menu' || game.online) return
+    // On the FRIEND RACE page the gas must not start a race alone.
+    if (race.phase !== 'menu' || game.online || game.hud.friendsOpen()) return
     wipeTo(() => {
       if (race.phase === 'menu') startRace(false)
     })
   }
-  actions.skipRaceIntro = () => !game.online && skipIntro(race)
+  actions.skipRaceIntro = () => {
+    if (!game.online && skipIntro(race)) uiSound.select()
+  }
   game.hud.setMenuVisible(true)
   // Touch buttons: pause, the next camera, and GAS skips the intro flight as Space does.
   game.hud.touch.on('pause', () => setPaused(true))
@@ -157,7 +191,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     const startLabel = countdownLabel(race)
     if (startLabel !== lastStartLabel) {
       // Two local windows share one pair of speakers; skip the start-light tones there.
-      if (startLabel && !game.online?.local) juice.beep(startLabel === 'GO')
+      if (startLabel && !game.online?.local) uiSound.light(startLabel === 'GO')
       if (startLabel === 'GO') {
         juice.startMusic()
         juice.startLine()
@@ -168,20 +202,16 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     // The friend's finish time can arrive after this player's own.
     if (game.online && race.phase === 'finished' && !race.out) car.finishPlace = game.online.place()
     const { watching } = game
-    const place = watching ? spectate.place(watching) : race.phase === 'finished' && !race.out ? car.finishPlace : rivals.placeOf(playerProgress.value)
-    const field = rivals.running().length + (watching ? 0 : 1)
     game.hud.setRace({
       phase: race.phase,
       countdownLabel: startLabel,
       lights: startLights(race),
-      lap: `LAP ${watching ? spectate.lap(watching) : race.lap} / 3`,
       raceTime: formatTime(race.raceTime),
       lapTime: formatTime(race.lapTime),
       bestText: formatTime(race.bestLap),
       camera: game.autoRace && !watching ? replayLabel() : '',
       aerial,
-      // The truck watched may be a wreck, which has no place.
-      position: watching?.out ? '' : `${ordinal(place)} / ${field}`,
+      order: race.phase === 'racing' || race.phase === 'finished' ? raceOrder(watching) : null,
     })
     const onMap = watching ?? car
     const facing = watching?.heading ?? forward
@@ -204,5 +234,5 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     }
   }
 
-  return { updateReadout, startOnline: (slot) => startRace(false, slot) }
+  return { updateReadout, startOnline: (slot, level) => startRace(false, slot, level) }
 }

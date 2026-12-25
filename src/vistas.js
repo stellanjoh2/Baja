@@ -64,13 +64,25 @@ function random(seed) {
   return () => hash(seed, ++n * 1.37)
 }
 
+// hash() at whole numbers, remembered: the noise asks for the same corners over and over.
+const REACH = 256
+const SPAN = REACH * 2
+const corners = new Float64Array(SPAN * SPAN).fill(-1)
+function corner(i, j) {
+  const a = i + REACH
+  const b = j + REACH
+  if (a < 0 || b < 0 || a >= SPAN || b >= SPAN) return hash(i, j)
+  const at = a * SPAN + b
+  return corners[at] >= 0 ? corners[at] : (corners[at] = hash(i, j))
+}
+
 // Value noise, 0–1.
 function noise(x, z) {
   const i = Math.floor(x)
   const j = Math.floor(z)
   const u = smoothstep(x - i)
   const v = smoothstep(z - j)
-  return lerp(lerp(hash(i, j), hash(i + 1, j), u), lerp(hash(i, j + 1), hash(i + 1, j + 1), u), v)
+  return lerp(lerp(corner(i, j), corner(i + 1, j), u), lerp(corner(i, j + 1), corner(i + 1, j + 1), u), v)
 }
 
 // Sharp crests with smooth gullies between them, 0–1.

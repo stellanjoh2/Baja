@@ -10,10 +10,10 @@ import { CUES, FILES } from '../src/game/voiceLines.js'
 const every = Object.values(CUES).flatMap((c) => (Array.isArray(c) ? c : Object.values(c).flat())).flatMap((c) => c.lines ?? c)
 {
   const onDisk = readdirSync(new URL('../public/sounds/voices/', import.meta.url)).filter((f) => f.endsWith('.m4a')).map((f) => f.slice(0, -4))
-  assert.equal(FILES.length, 154)
+  assert.equal(FILES.length, 191)
   assert.deepEqual([...onDisk].sort(), [...FILES].sort())
   assert.deepEqual([...new Set(every.map((l) => l.file))].sort(), [...FILES].sort(), 'every file is used')
-  for (const l of every) assert.ok(l.level > 0 && ['Vega', 'Rook', 'Moss', 'Buzz'].includes(l.who), l.file)
+  for (const l of every) assert.ok(l.level > 0 && ['Vega', 'Rook', 'Moss', 'Nico', 'Buzz'].includes(l.who), l.file)
 }
 
 // roll: what random() gives. 0 always talks, and always takes the first take.
@@ -24,7 +24,7 @@ function setup(gaps, roll = () => 0) {
   const update = createTalkCues(CUES, (line) => { said.push(line.file); until = time + 2; return true }, roll)
   const rivals = Object.entries(gaps).map(([name, progress]) => ({ name, progress, health: 1, finished: false }))
   // stopped: nobody remarks on a big gap, so the other rules can be tested with trucks far apart.
-  const s = { phase: 'racing', raceTime: 0, progress: 0, rivals, outs: 0, stopped: true }
+  const s = { phase: 'racing', raceTime: 0, progress: 0, rivals, player: 'Nico', outs: [], stopped: true }
   const run = (seconds) => {
     for (let t = 0; t < seconds; t += 0.05) {
       time += 0.05
@@ -36,6 +36,48 @@ function setup(gaps, roll = () => 0) {
   return { s, said, run, skipStart, of: (name) => rivals.find((r) => r.name === name) }
 }
 const FAR = { Vega: 300, Rook: 200, Moss: 100 }
+
+{ // Buzz over the opening: a welcome, and a word at the grid. Still loading: he tries again, but not so late that he is cut off.
+  const fly = (loadedAt) => {
+    const said = []
+    let t = 0
+    const update = createTalkCues(CUES, (l) => t >= loadedAt && !!said.push([l.file, t]), () => 0)
+    const flight = () => { for (t = 0; t < 20; t += 0.05) update({ phase: 'intro', introTime: t, time: t, rivals: [] }) }
+    flight(); update({ phase: null }); flight()
+    return said
+  }
+  const both = fly(0)
+  assert.deepEqual(both.map(([f]) => f), ['buzz_welcome_1', 'buzz_ready_1', 'buzz_welcome_1', 'buzz_ready_1'], 'every race')
+  assert.ok(both[0][1] < 1.3 && both[1][1] > 11.9 && both[1][1] < 12.1)
+  assert.ok(fly(2)[0][1] < 2.1)
+  assert.equal(fly(3)[0][0], 'buzz_ready_1', 'too late for the welcome, not for this')
+}
+
+{ // The rivals answer him before GO, one at a time, in the lengths of the recordings. Not if his question didn't load.
+  const LENGTH = { buzz_welcome_1: 6.9, buzz_ready_1: 4.77, vega_ready_1: 1.31, rook_ready_1: 1.24, moss_ready_1: 1.91 }
+  const open = (loaded = () => true) => {
+    const said = []
+    const ends = []
+    let t = 0
+    let until = 0
+    const update = createTalkCues(CUES, (l) => {
+      if (!loaded(l.file, t)) return false
+      assert.ok(t >= until, `${l.file} cuts someone off`)
+      said.push(l.file)
+      until = t + LENGTH[l.file]
+      ends.push(until)
+      return true
+    }, () => 0)
+    for (t = 0; t < 23; t += 1 / 60) update({ phase: 'intro', introTime: t, time: 50 + t, rivals: [], talking: t < until })
+    return { said, ends }
+  }
+  const { said, ends } = open()
+  assert.deepEqual(said, ['buzz_welcome_1', 'buzz_ready_1', 'vega_ready_1', 'rook_ready_1', 'moss_ready_1'])
+  assert.ok(ends[3] < 20 && ends[4] < 22.7, `clear of the first light and of GO: ${ends}`)
+  console.log('opening lines end at', ends.map((e) => e.toFixed(1)).join(', '))
+  assert.deepEqual(open((f) => f !== 'buzz_ready_1').said, ['buzz_welcome_1'])
+  assert.deepEqual(open((f) => f !== 'rook_ready_1').said.slice(2), ['vega_ready_1', 'moss_ready_1'])
+}
 
 { // Passed, then the lead, one after the other. Passed back, they say so.
   const t = setup(FAR)
@@ -151,9 +193,36 @@ const FAR = { Vega: 300, Rook: 200, Moss: 100 }
   assert.deepEqual(pit(0), ['buzz_pit_1'])
   assert.deepEqual(pit(0.5), ['moss_pit_2'])
 }
-{ // Someone blows up, the player too.
-  const t = setup(FAR); t.skipStart()
-  Object.assign(t.s, { outs: 1, phase: 'out' }); t.run(20); assert.deepEqual(t.said, ['buzz_explosion_1'])
+{ // Someone blows up: dry last words, over whoever is talking, then one or two of the others, and none of the dead.
+  const die = (gaps, names, roll, seconds = 12) => {
+    const t = setup(gaps, roll); t.run(6); t.said.length = 0
+    t.s.outs = names
+    t.s.rivals = t.s.rivals.filter((r) => !names.includes(r.name))
+    if (names.includes('Nico')) t.s.phase = 'out'
+    t.run(seconds)
+    return t.said
+  }
+  assert.deepEqual(die(FAR, ['Nico'], () => 0), ['nico_exploded_1', 'vega_shock_no', 'rook_shock_he'])
+  assert.deepEqual(die(FAR, ['Vega'], () => 0), ['vega_exploded_1', 'nico_shock_no', 'rook_shock_he'].map((f) => f.replace('_he', '_she')))
+  assert.equal(die(FAR, ['Moss'], () => 0.99).length, 2, 'often only one of them')
+  assert.deepEqual(die(FAR, ['Vega', 'Moss'], () => 0).slice(0, 2), ['vega_exploded_1', 'moss_exploded_2'], 'one after the other, not both "I guess I died"')
+  assert.deepEqual(die({}, ['Nico'], () => 0), ['nico_exploded_1', 'buzz_shock_no'], 'only Buzz is left')
+  const u = setup(FAR); u.run(0.7); assert.deepEqual(u.said, ['vega_start_1'])
+  u.s.outs = ['Moss']; u.run(1); assert.deepEqual(u.said, ['vega_start_1', 'moss_exploded_1'], 'cuts in')
+  let seed = 7
+  const rough = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let i = 0; i < 400; i++) {
+    const name = ['Vega', 'Rook', 'Moss', 'Nico'][i % 4]
+    const [words, ...rest] = die(FAR, [name], rough, 8)
+    assert.ok(words.startsWith(`${name.toLowerCase()}_exploded`))
+    assert.ok(rest.length === 1 || rest.length === 2)
+    const wrong = ['Vega', 'Rook'].includes(name) ? '_he' : '_she'
+    for (const f of rest) assert.ok(!f.startsWith(name.toLowerCase()) && !f.endsWith(wrong), `${name}: ${f}`)
+    if (rest.length === 2) {
+      assert.notEqual(rest[0].split('_')[0], rest[1].split('_')[0])
+      assert.notEqual(rest[0].split('_').pop(), rest[1].split('_').pop())
+    }
+  }
 }
 { // After the race: by who came first, then Buzz. Now and then the friends scene, only if all three are left.
   const end = (rolls, change = {}) => {
@@ -166,6 +235,67 @@ const FAR = { Vega: 300, Rook: 200, Moss: 100 }
   assert.deepEqual(end([0.5, 0, 0]), ['vega_you_beat_her_1', 'buzz_finish_1'])
   assert.deepEqual(end([0.5, 0, 0], { finished: true }), ['vega_she_beats_you_1', 'buzz_finish_1'])
   assert.deepEqual(end([0]), ['finale_moss', 'finale_vega', 'finale_rook'])
+}
+{ // Never the same line twice in a row, whatever happens and whoever says it. Silence instead, if there is nothing else.
+  const t = setup({ Vega: 50 }); t.skipStart()
+  for (let i = 0; i < 3; i++) { t.s.progress = 60; t.run(16); t.s.progress = 40; t.run(16) }
+  const lead = setup({ Moss: 50 }, () => 0.8); lead.run(6); lead.said.length = 0
+  for (let i = 0; i < 3; i++) { lead.s.progress = 60; lead.run(16); lead.s.progress = 40; lead.run(16) }
+  assert.deepEqual(lead.said, ['buzz_lead_1'], 'only one take')
+  // Vega's hits on a wall and on anything else share takes.
+  const v = setup({ Vega: 50 }); v.skipStart()
+  const vega = v.of('Vega')
+  for (let i = 0; i < 8; i++) { vega.health -= 0.1; vega.hitWall = i % 2 === 1; v.run(16) }
+  const hits = v.said.filter((f) => f.startsWith('vega_hit'))
+  assert.equal(hits.length, 8)
+  hits.forEach((f, i) => assert.notEqual(f, hits[i - 1]))
+  // Restarted during the welcome.
+  const said = []
+  const update = createTalkCues(CUES, (l) => !!said.push(l.file), () => 0)
+  const fly = (to) => { for (let s = 0; s < to; s += 0.05) update({ phase: 'intro', introTime: s, time: s, rivals: [] }) }
+  fly(3); update({ phase: null }); fly(12.1)
+  assert.deepEqual(said, ['buzz_welcome_1', 'buzz_ready_1'])
+
+  // Long rough races, one after another, with everything going on.
+  let seed = 11
+  const rough = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const says = new Map(every.map((l) => [l.file, l.says]))
+  const r = setup(FAR, rough)
+  const field = r.s.rivals
+  let reactions = 0
+  for (let race = 0; race < 150; race++) {
+    Object.assign(r.s, { phase: null, raceTime: 0, progress: 0, rivals: field, outs: [], bumped: 0, slides: 0, wet: false, burning: false })
+    for (const x of field) x.health = 1
+    r.run(0.1)
+    r.s.phase = 'racing'
+    for (let i = 0; i < 60; i++) {
+      r.s.progress = i * 20
+      for (const x of r.s.rivals) {
+        x.progress = r.s.progress + (rough() - 0.5) * 60
+        x.hitTruck = rough() < 0.2; x.hitWall = rough() < 0.2; x.pitting = rough() < 0.05
+        if (rough() < 0.1) x.health -= 0.1
+      }
+      if (rough() < 0.1) r.s.slides++
+      if (rough() < 0.1) r.s.bumped += 4
+      r.s.wet = rough() < 0.1; r.s.burning = rough() < 0.1; r.s.stopped = rough() < 0.5
+      if (rough() < 0.04 && r.s.rivals.length) {
+        const [out] = r.s.rivals.slice(-1)
+        r.s.outs = [...r.s.outs, out.name]; r.s.rivals = r.s.rivals.filter((x) => x !== out)
+      }
+      r.run(1)
+    }
+    r.s.phase = 'finished'; r.run(15)
+  }
+  r.said.forEach((f, i) => assert.notEqual(says.get(f), says.get(r.said[i - 1]), `${r.said[i - 1]}, then ${f}`))
+  assert.ok(r.said.length > 1500, `still talking: ${r.said.length}`)
+  // Nor two explosions in a row with the same last words, or a reaction like the one before it.
+  for (const kind of [/_exploded_/, /_shock_|_explosion_/]) {
+    const those = r.said.filter((f) => kind.test(f))
+    those.forEach((f, i) => assert.notEqual(says.get(f), says.get(those[i - 1]), `${those[i - 1]}, then ${f}`))
+    reactions += those.length
+  }
+  assert.ok(reactions > 200)
+  console.log(`${r.said.length} lines in 150 rough races, none twice in a row`)
 }
 { // A line that can't be heard has no answer.
   let asked = 0

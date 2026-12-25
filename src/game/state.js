@@ -12,6 +12,8 @@ export const game = {
   replayPicked: false,
   // The rival whose truck the player follows after their own blew up (game/spectate.js), or null.
   watching: null,
+  // A voice line is playing (game/rivalTalk.js): the song steps back for it.
+  talking: false,
   // The chase camera jumps to its place on the next frame instead of easing there.
   cameraSnap: true,
   cameraHigh: true,

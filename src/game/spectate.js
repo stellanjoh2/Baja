@@ -1,18 +1,15 @@
 // Watching the rest of the race after the player's truck has blown up: which truck, the camera on it, and when it is over.
 // The driving cameras, the sound and the gauges look at game.watching while it is set.
 import * as THREE from 'three/webgpu'
-import { RACE_DISTANCE } from '../ai.js'
-import { TRACK_LENGTH } from '../track.js'
 import { game } from './state.js'
 
-const LAPS = Math.round(RACE_DISTANCE / TRACK_LENGTH)
 // The results card comes back this long (s) after the last truck is home or out.
 const OVER = 3
 
 const done = (r) => (r.remote ? r.remote.finishTime != null : r.racer.finished)
 const timeOf = (r) => (r.remote ? r.remote.finishTime : r.racer.finishTime)
 // Those over the line by their times, then the others by how far they are.
-function leads(a, b) {
+export function leads(a, b) {
   if (done(a) && done(b)) return timeOf(a) < timeOf(b)
   if (done(a) !== done(b)) return done(a)
   return a.racer.progress.value > b.racer.progress.value
@@ -100,8 +97,6 @@ export function createSpectate({ race, rivals, life, chase, dramaCam }) {
     canStart, start, step, stop, update,
     // Whether the results card is away for it.
     get live() { return !!game.watching && !over },
-    place: (r) => 1 + rivals.running().filter((o) => o !== r && leads(o, r)).length,
-    lap: (r) => Math.min(LAPS, Math.max(1, Math.floor(r.racer.progress.value / TRACK_LENGTH) + 1)),
     winner() {
       const home = rivals.running().filter(done)
       return home.length ? home.reduce((a, b) => (leads(b, a) ? b : a)) : null

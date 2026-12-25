@@ -130,6 +130,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     jetskis.update(ambientDt, driver, camera.position)
     butterflies.update(ambientDt)
     ambientDust.update(ambientDt, camera)
+    seagulls.show(!introBlend?.closeOn)
     seagulls.update(ambientDt, {
       listenX: camera.position.x,
       listenZ: camera.position.z,

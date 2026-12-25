@@ -1,12 +1,24 @@
-// Interface sounds: hover, confirm, back, switches, ticks, the screen wipe and the results slam.
-// All made here from oscillators and noise, nothing to load. Quiet by design: they sit under the game.
-// Follows Sound, Master volume, Effects volume and Menu sounds in the settings.
+// Interface sounds, arcade style: menus, switches, the race order, messages, start lights, results and the lobby.
+// All in one file, public/sounds/ui.opus, packed by scripts/ui_sounds.py, which is also where to swap a take.
+// Follows Sound, Master volume, Effects volume and Interface sounds in the settings. The start lights ignore the last.
+import { assetUrl } from './assetUrl.js'
 import { settings } from './settings.js'
+import { keepPitch } from './slowmoAudio.js'
+import { UI_SOUNDS } from './uiSoundMap.js'
 
 let ctx = null
 let out = null
-let noiseBuf = null
+let sheet = null
 const lastAt = new Map()
+
+// Decoded before the first click, so that click is heard. Without the file the interface is silent.
+async function load() {
+  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext
+  const reply = await fetch(assetUrl('/sounds/ui.opus'), { priority: 'low' })
+  if (!reply.ok) throw new Error(`HTTP ${reply.status}`)
+  sheet = await new Offline(1, 1, 48000).decodeAudioData(await reply.arrayBuffer())
+}
+load().catch((err) => console.warn('Interface sounds did not load', err))
 
 // The browser only allows audio after a click or key, so the context is made on the first one.
 // Hover sounds before that stay silent.
@@ -20,9 +32,6 @@ function wake() {
     comp.threshold.value = -12
     out.connect(comp)
     comp.connect(ctx.destination)
-    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 0.5, ctx.sampleRate)
-    const d = noiseBuf.getChannelData(0)
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
   }
   if (ctx.state === 'suspended') ctx.resume()
 }
@@ -30,131 +39,78 @@ window.addEventListener('pointerdown', wake, { capture: true })
 window.addEventListener('keydown', wake, { capture: true })
 window.addEventListener('padpress', wake)
 
-function level() {
-  if (!settings.sound || !settings.uiSounds) return 0
-  return (settings.masterVolume / 100) * (settings.sfxVolume / 100) * 0.55
-}
-
-// At most one of a kind every `gap` seconds, so dragging a slider or sweeping the mouse doesn't buzz.
-function ready(kind, gap) {
-  if (!ctx || ctx.state !== 'running' || level() <= 0) return false
-  const now = ctx.currentTime
-  if (now - (lastAt.get(kind) ?? -1) < gap) return false
-  lastAt.set(kind, now)
-  return true
-}
-
-// One pitched blip: from one frequency to another, a fast attack and an exponential tail.
-function tone({ type = 'triangle', from, to = from, at = 0, dur, gain }) {
+// gain: how loud, as the takes are all equally loud. rate: speed and pitch. vary: how much the pitch differs from one
+// time to the next, so quick repeats don't sound like a machine. at: seconds from now. gap: at most one of a kind in
+// this many seconds, so dragging a slider or sweeping the mouse doesn't buzz. always: also with Interface sounds off.
+function play(name, { gain = 1, rate = 1, vary = 0, at = 0, gap = 0.05, always = false } = {}) {
+  if (!sheet || !ctx || ctx.state !== 'running' || !settings.sound || !(always || settings.uiSounds)) return
+  const level = (settings.masterVolume / 100) * (settings.sfxVolume / 100) * 0.55 * gain
   const t = ctx.currentTime + at
-  const osc = ctx.createOscillator()
-  const g = ctx.createGain()
-  osc.type = type
-  osc.frequency.setValueAtTime(from, t)
-  osc.frequency.exponentialRampToValueAtTime(to, t + dur)
-  g.gain.setValueAtTime(0.0001, t)
-  g.gain.exponentialRampToValueAtTime(gain * level(), t + 0.006)
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
-  osc.connect(g)
-  g.connect(out)
-  osc.start(t)
-  osc.stop(t + dur + 0.02)
+  if (level <= 0 || Math.abs(t - (lastAt.get(name) ?? -9)) < gap) return
+  lastAt.set(name, t)
+  // The interface keeps its own pace in slow motion, and so its pitch.
+  const src = keepPitch(ctx.createBufferSource())
+  src.buffer = sheet
+  src.playbackRate.value = rate * (1 + (Math.random() * 2 - 1) * vary)
+  const volume = ctx.createGain()
+  volume.gain.value = level
+  src.connect(volume)
+  volume.connect(out)
+  const [start, length] = UI_SOUNDS[name]
+  src.start(t, start, length)
+  src.onended = () => volume.disconnect()
 }
 
-// Filtered noise, its band swept from one frequency to another.
-function hiss({ from, to = from, q = 1.2, at = 0, dur, gain, attack = 0.01 }) {
-  const t = ctx.currentTime + at
-  const src = ctx.createBufferSource()
-  src.buffer = noiseBuf
-  src.loop = true
-  const f = ctx.createBiquadFilter()
-  f.type = 'bandpass'
-  f.Q.value = q
-  f.frequency.setValueAtTime(from, t)
-  f.frequency.exponentialRampToValueAtTime(to, t + dur)
-  const g = ctx.createGain()
-  g.gain.setValueAtTime(0.0001, t)
-  g.gain.exponentialRampToValueAtTime(gain * level(), t + attack)
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
-  src.connect(f)
-  f.connect(g)
-  g.connect(out)
-  src.start(t)
-  src.stop(t + dur + 0.02)
-}
+// Whether a kind played within the last `seconds`.
+const justPlayed = (name, seconds) => !!ctx && ctx.currentTime - (lastAt.get(name) ?? -9) < seconds
 
 export const uiSound = {
-  hover() {
-    if (!ready('hover', 0.045)) return
-    tone({ type: 'sine', from: 1650, to: 2100, dur: 0.05, gain: 0.07 })
-  },
-  // The main buttons: a bright pop with a click on top.
-  confirm() {
-    if (!ready('confirm', 0.05)) return
-    tone({ from: 520, to: 1040, dur: 0.11, gain: 0.22 })
-    tone({ type: 'sine', from: 1560, to: 2080, at: 0.04, dur: 0.12, gain: 0.1 })
-    hiss({ from: 5000, dur: 0.03, gain: 0.1, attack: 0.002 })
-  },
-  // Second buttons and chips.
-  select() {
-    if (!ready('select', 0.04)) return
-    tone({ from: 780, to: 1180, dur: 0.07, gain: 0.15 })
-  },
-  back() {
-    if (!ready('back', 0.05)) return
-    tone({ from: 760, to: 380, dur: 0.12, gain: 0.18 })
-  },
-  toggle(on) {
-    if (!ready('toggle', 0.04)) return
-    const [a, b] = on ? [660, 990] : [990, 590]
-    tone({ type: 'square', from: a, dur: 0.05, gain: 0.05 })
-    tone({ type: 'square', from: b, at: 0.055, dur: 0.07, gain: 0.05 })
-  },
-  // Sliders, tabs and the results count-up.
-  tick() {
-    if (!ready('tick', 0.035)) return
-    tone({ type: 'square', from: 2400, dur: 0.018, gain: 0.035 })
-  },
-  // Pause opening and closing: a soft whomp down, or up.
-  open() {
-    if (!ready('open', 0.08)) return
-    tone({ type: 'sine', from: 300, to: 140, dur: 0.22, gain: 0.25 })
-    hiss({ from: 1800, to: 400, dur: 0.2, gain: 0.08 })
-  },
-  close() {
-    if (!ready('close', 0.08)) return
-    tone({ type: 'sine', from: 160, to: 320, dur: 0.16, gain: 0.2 })
-    hiss({ from: 500, to: 2200, dur: 0.15, gain: 0.06 })
-  },
+  hover: () => play('hover', { gain: 0.16, vary: 0.03 }),
+  // The main buttons.
+  confirm: () => play('confirm', { gain: 0.9 }),
+  // Second buttons.
+  select: () => play('select', { gain: 0.6 }),
+  back: () => play('back', { gain: 0.6 }),
+  toggle: (on) => play(on ? 'on' : 'off', { gain: 0.5 }),
+  // Sliders, tabs, chips and the results count-up. k: how far along, 0 to 1, which raises the pitch.
+  tick: (k = 0.3) => play('tick', { gain: 0.3, rate: 0.85 + k * 0.5, gap: 0.035 }),
+  // Pause opening and closing.
+  open: () => play('pause', { gain: 0.8 }),
+  close: () => play('resume', { gain: 0.7 }),
   // The screen wipe passing over.
-  whoosh() {
-    if (!ready('whoosh', 0.2)) return
-    hiss({ from: 300, to: 2600, q: 0.9, dur: 0.32, gain: 0.22, attack: 0.18 })
-    hiss({ from: 2600, to: 500, q: 0.9, at: 0.3, dur: 0.45, gain: 0.16, attack: 0.04 })
-  },
+  whoosh: () => play('wipe', { gain: 0.75, gap: 0.2 }),
   // The results card landing.
-  slam() {
-    if (!ready('slam', 0.2)) return
-    tone({ type: 'sine', from: 150, to: 48, dur: 0.32, gain: 0.5 })
-    hiss({ from: 900, to: 200, q: 0.7, dur: 0.18, gain: 0.25, attack: 0.002 })
-    tone({ from: 880, to: 1320, at: 0.06, dur: 0.18, gain: 0.08 })
+  slam: () => play('slam', { gain: 1.4, gap: 0.2 }),
+  // Count-up finished.
+  ding: () => play('ding', { gain: 0.6, gap: 0.2 }),
+  // The results: 'win', 'finish' or 'out'.
+  result: (kind, at = 0) => play(kind, { gain: 1, at, gap: 1 }),
+  // The big messages in the race (callouts.js).
+  callout: () => play('callout', { gain: 0.85, gap: 0.2 }),
+  reward: (at = 0) => play('reward', { gain: 0.85, at, gap: 0.2 }),
+  lap: () => play('lap', { gain: 0.9, gap: 0.2 }),
+  fail: () => play('fail', { gain: 0.8, gap: 0.2 }),
+  warn: () => play('warn', { gain: 0.8, gap: 0.6 }),
+  // A card flicking in or landing: the race order, the driver talking, the notes at the top.
+  card: (gain = 0.45, at = 0) => play('card', { gain, at, vary: 0.06, gap: 0.07 }),
+  // The followed truck gains or loses a place. Lower beside OVERTAKE, which has a sound of its own.
+  rankUp() {
+    play('rankUp', { gain: justPlayed('reward', 0.6) ? 0.5 : 0.85, gap: 0.2 })
+    play('card', { gain: 0.7, at: 0.42 })
   },
-  // A big message arriving in the race (callouts.js): a short whoosh into a hit.
-  callout() {
-    if (!ready('callout', 0.2)) return
-    hiss({ from: 500, to: 3200, q: 0.9, dur: 0.16, gain: 0.16, attack: 0.1 })
-    tone({ type: 'sine', from: 190, to: 70, at: 0.13, dur: 0.2, gain: 0.34 })
-    tone({ from: 740, to: 1110, at: 0.14, dur: 0.14, gain: 0.12 })
+  rankDown: () => play('rankDown', { gain: 0.75, at: 0.06, gap: 0.2 }),
+  // The nitro bar is full. A reward that filled it has said so already.
+  full() {
+    if (!justPlayed('reward', 0.9)) play('full', { gain: 0.55, gap: 1 })
   },
-  // WRONG WAY: two low buzzes.
-  warn() {
-    if (!ready('warn', 0.5)) return
-    for (const at of [0, 0.22]) tone({ type: 'square', from: 330, to: 262, at, dur: 0.17, gain: 0.13 })
-  },
-  // Count-up finished: a small two-note sting.
-  ding() {
-    if (!ready('ding', 0.2)) return
-    tone({ type: 'sine', from: 1320, dur: 0.25, gain: 0.14 })
-    tone({ type: 'sine', from: 1980, at: 0.08, dur: 0.4, gain: 0.12 })
-  },
+  // The start lights: each red, then green.
+  light: (go) => play(go ? 'go' : 'count', { gain: go ? 1.1 : 0.9, always: true }),
+  // The lobby: somebody takes a seat, or writes.
+  join: () => play('join', { gain: 0.8, gap: 0.2 }),
+  chat: () => play('chat', { gain: 0.6 }),
+}
+
+// Whether the player can see it: not with the HUD off, or in the crash and helicopter shots.
+export function onScreen(el) {
+  return el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true
 }

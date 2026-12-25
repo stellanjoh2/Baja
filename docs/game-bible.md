@@ -155,6 +155,7 @@ Today all four trucks are the same model with the same handling. Do you want:
 | Pitch in the air | W / S | Left stick up / down | GAS / BRAKE |
 | Reset truck | R | View / Create | Pause, RESET CAR |
 | Change camera | C | Y / Triangle | CAM |
+| Next song on the radio | Q | D-pad left | Settings, Sound |
 | Look around | Mouse (click to capture) | (none yet) | Drag the picture |
 | Pause | Esc | Start | II |
 | Hide HUD | H | (none yet) | Settings, HUD |
@@ -368,10 +369,12 @@ They are filmed from the stabilized camera under his nose, which follows the pla
 - **Engines:** a V8 start, idle and running loop, revs layered on top. Each rival has its own engine in 3D.
 - **Effects:** nitro, gravel, bumps between trucks, landings, overrun pops, camera flashes from the crowd.
 - **World:** desert wind, seagulls, the helicopter, crowds that cheer and groan.
-- **Music:** one soundtrack, starting on green, mixed level with one engine at full throttle.
+- **Music:** a radio with two songs (`src/tracks.js`), starting on green, mixed level with one engine at full throttle.
+  Left on the D-pad or Q switches song through a burst of static. All songs run on from the start, like live stations,
+  so one tuned in to again has moved on. The choice is saved.
 - **Mix:** the output is already at its peak. To bring one sound forward, lower what covers it.
 
-**[Open]** Music direction. Today there is one track. What should it be: surf rock, desert rock, cumbia-electronic,
+**[Open]** Music direction. Today there are two songs. What should it be: surf rock, desert rock, cumbia-electronic,
 something else? And should the menu, the race and the finish each have their own?
 
 ---

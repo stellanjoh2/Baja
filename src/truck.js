@@ -6,6 +6,7 @@ import { createAntenna } from './antenna.js'
 import { createCargo } from './cargo.js'
 import { createTires, rubberShare } from './tireSquash.js'
 import { findLinks, poseLinks } from './truckLinks.js'
+import { createSweep, sweepGlow } from './truckSweep.js'
 import { SUSPENSION } from './vehicle.js'
 
 export const CORNERS = ['FL', 'FR', 'RL', 'RR']
@@ -64,6 +65,7 @@ export function paintTruck(model, hex) {
         mat.colorNode = vec3(tint.r, tint.g, tint.b).mul(COLOR_GAIN)
       }
       mat.colorNode = mix(mat.colorNode, vec3(0.02, 0.017, 0.015), soot)
+      mat.emissiveNode = sweepGlow()
       cache.set(src, mat)
       return mat
     }
@@ -136,6 +138,7 @@ export function rigTruck(model) {
   mergeStaticParts(chassis, joints)
   addShadowMeshes(chassis, joints)
   mergeMovingParts(chassis, joints)
+  rig.sweep = createSweep(model)
   return rig
 }
 
@@ -353,7 +356,7 @@ function finishMaterial(key, objects) {
     const glow = attribute('glow', 'vec4')
     // The trucks share this material, so each mesh says for itself that its truck has no power (createLamps).
     const power = uniform(1).onObjectUpdate(({ object }) => (object.userData.dead ? 0 : 1))
-    mat.emissiveNode = glow.xyz.max(0).mul(power)
+    mat.emissiveNode = glow.xyz.max(0).mul(power).add(sweepGlow())
     // Below zero the glow marks rubber (y) and the sand on it (x): the truck has no vertex buffer to spare.
     const rubber = materialColor.rgb.mul(mix(float(1), float(RUBBER_LIFT), glow.y.negate().clamp(0, 1)))
     const sand = vec3(TIRE_SAND.r, TIRE_SAND.g, TIRE_SAND.b).mul(COLOR_GAIN)

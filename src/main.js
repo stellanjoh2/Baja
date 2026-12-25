@@ -209,6 +209,13 @@ async function main() {
   car.input = readInput()
   const shadowAt = new THREE.Vector3()
 
+  // The slowest shot decides. Only the pit stop's time ramps run faster than 1, and only while nothing else slows time.
+  function worldSpeed() {
+    const others = Math.min(crashCam.crashScale(), sinkCam.scale(), victoryCam.scale())
+    const drama = dramaCam.scale()
+    return others < 1 ? Math.min(others, drama) : drama
+  }
+
   // The order matters: every camera starts from where the one before it left the lens.
   function frame(now) {
     const dt = Math.min((now - last) / 1000, 0.05)
@@ -217,7 +224,7 @@ async function main() {
     const photoStep = game.photo.takeStep(keys)
     if (photoStep) game.paused = false
     game.online?.tick(now)
-    const timeScale = game.paused ? 0 : Math.min(crashCam.crashScale(), sinkCam.scale(), dramaCam.scale(), victoryCam.scale())
+    const timeScale = game.paused ? 0 : worldSpeed()
     // World time. Cameras and the HUD stay on the real clock.
     const simDt = photoStep ? 1 / 60 + 1e-6 : dt * timeScale
     if (!game.paused) {
@@ -271,7 +278,7 @@ async function main() {
     const { watching } = game
 
     const shots = intro.read(simDt)
-    const { counting, introBlend, cineShot } = shots
+    const { counting, introBlend, cineShot, landing, landed } = shots
     props.updateAir(dt, ambientDt, { car, race, rivals, racers, shots })
 
     const facing = watching?.heading ?? forward
@@ -285,8 +292,8 @@ async function main() {
       freeCam.update(dt)
     } else {
       freeCam.release()
-      chase.update(dt, shots, targetYaw)
-      intro.update(dt, shots, targetYaw)
+      chase.update(dt, targetYaw)
+      intro.update(shots, targetYaw)
       if (menuView) menuCam.update(dt)
     }
     if (!menuView) menuCam.leave()
@@ -296,20 +303,22 @@ async function main() {
     const replayMode = replayLive ? REPLAY_CAMS[game.replayCam] : 'game'
     // Watching has the two chase cameras.
     const playMode = watching ? (game.cameraHigh ? 'high' : 'close') : PLAY_CAMS[game.playCam]
-    const cineCam = !!(introBlend || (counting && cineShot >= 2))
-    const playView = !replayLive && !game.placeMode && !hudFree && !cineCam && !menuView ? playMode : null
+    const playView = !replayLive && !game.placeMode && !hudFree && !introBlend && !menuView ? playMode : null
     const { heli, drone, plane } = props
     fpsCam.shake(dt)
-    heli.root.visible = replayMode !== 'heli'
+    // Not in his own picture.
+    heli.root.visible = replayMode !== 'heli' && !introBlend?.throughLens
     // Every fps cut starts from a plain forward gaze and eases onto the truck ahead.
     if (replayMode !== 'fps') fpsCam.resetGaze()
     if (replayMode === 'drone') drone.root.visible = false
-    if (car.driverActor) car.driverActor.visible = replayMode !== 'fps' && playView !== 'fps'
+    if (car.driverActor) car.driverActor.visible = replayMode !== 'fps' && (playView !== 'fps' || landed < 0.97)
     if (replayMode !== 'crowd') replay.leaveCrowd()
     if (replayMode === 'heli' || replayMode === 'drone') replay.fromAir(dt, replayMode)
     else if (replayMode === 'crowd') replay.fromCrowd(dt)
     else if (replayMode === 'fps' || playView === 'fps') fpsCam.update(dt, replayMode)
     else if (playView === 'top') topCam.update(dt)
+    // From the grid down into the camera that was just set.
+    if (playView) intro.land(shots, targetYaw)
     const victoryView = victoryCam.update(dt, hudFree)
     const crashView = crashCam.update(dt, hudFree, sinkCam.filming(hudFree) || dramaCam.hidesHud(hudFree) || (victoryView && !victoryCam.cardReady()))
     const sinkView = sinkCam.update(dt, simDt, sinking, hudFree)
@@ -324,7 +333,7 @@ async function main() {
     }
 
     // On the opening flight the shadows follow what the camera looks at, not the parked truck.
-    if (introBlend) shadowAt.set(intro.cine.lx, model.position.y, intro.cine.lz)
+    if (introBlend || (landing && playView)) shadowAt.set(intro.cine.lx, model.position.y, intro.cine.lz)
     else if (menuView) shadowAt.copy(menuCam.shadow)
     // A rival's crash can be further off than the shadow map reaches.
     else if (crashView && crashCam.crash.w > 0.5) shadowAt.copy(crashCam.crashTruck.pos)
@@ -345,7 +354,7 @@ async function main() {
     grade.portal.update(game.paused ? 0 : dt, playerCam && !watching && !game.paused)
     grade.setNitro(game.paused || !playerCam || !settings.nitroBlur ? 0 : (watching ?? car).nitroVisual)
     // Field of view in the settings: added to the driving cameras for this render only, as each sets its own every frame.
-    const fovAdd = playerCam && playView ? settings.fov : 0
+    const fovAdd = playView && (playerCam || landing) ? settings.fov * landed : 0
     if (fovAdd) {
       camera.fov += fovAdd
       camera.updateProjectionMatrix()

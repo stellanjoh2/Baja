@@ -10,12 +10,13 @@ export const warmTextures = () => {}
 export class GLTFLoader { async loadAsync() {
   const scene = new THREE.Group()
   const add = (name, to, y) => { const o = new THREE.Group(); o.name = name; o.position.y = y; to.add(o); return o }
-  for (const name of ['Body', 'MainRotor', 'TailRotor']) add(name, scene, 0)
-  add('GimbalLens', add('GimbalTilt', add('GimbalPan', scene, -2.1), 0), 0)
+  for (const name of ['Body', 'Lamps', 'MainRotor', 'TailRotor', 'PilotSeat']) add(name, scene, 0)
+  add('GimbalLens', add('GimbalTilt', add('GimbalPan', scene, -2.5), 0), 0)
   return { scene }
 } }`
 registerHooks({ load: (url, context, next) => (/src\/loaders\.js$/.test(url) ? { format: 'module', source: STUB, shortCircuit: true }
-  : /src\/mergeProp\.js$/.test(url) ? { format: 'module', source: 'export const mergeProp = () => {}', shortCircuit: true } : next(url, context)) })
+  : /src\/mergeProp\.js$/.test(url) ? { format: 'module', source: 'export const mergeProp = (root) => root', shortCircuit: true }
+  : /src\/heliPilot\.js$/.test(url) ? { format: 'module', source: 'export const createHeliPilot = async () => ({ update() {} })', shortCircuit: true } : next(url, context)) })
 globalThis.self = globalThis
 const { default: RAPIER } = await import('@dimforge/rapier3d-compat')
 const THREE = await import('three/webgpu')

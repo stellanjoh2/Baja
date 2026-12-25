@@ -1,10 +1,12 @@
 // The opening flight: the TV helicopter comes in low off the sea, runs west along the boardwalk, wheels left
 // over the end villas, passes over the start grid and flies on up the road, where he waits for the trucks.
 // The camera goes with him at first, then brakes, lets him go, and settles on the grid.
-// Times are in seconds from the start of the flight. He is still flying through the countdown after it.
+// As he reaches the grid it cuts to the camera under his nose (introLens.js), and then goes on where it left off.
+// Times are in seconds of flight, not counting that cut. He is still flying through the countdown after it.
 import * as THREE from 'three/webgpu'
 import { clamp } from '../track/math.js'
-import { MAP_INTRO } from '../race.js'
+import { FLIGHT, LENS_CUT } from '../race.js'
+import { closeShot, hover, lensShot, WAKE_FOR, WATCH_FOR } from './introLens.js'
 import { smooth01 } from './spring.js'
 
 // His line, over the grid and away. The camera needs a little of it before START.
@@ -28,19 +30,29 @@ LINE.arcLengthDivisions = 600
 const LENGTH = LINE.getLength()
 const START = 90
 // He holds his speed until he is past the grid, then slows to a drift by the green light.
-const SLOW_FROM = MAP_INTRO - 0.5
+const SLOW_FROM = FLIGHT - 0.5
 const SLOW_FOR = 5.5
 const DRIFT = 3
 const CRUISE = (LENGTH - START - (DRIFT * SLOW_FOR) / 2) / (SLOW_FROM + SLOW_FOR / 2)
 // The camera flies the same line at its own, slower pace, so he draws past it and away the whole time. It brakes over
 // the last seconds, level with the place on the line next to its first view of the grid.
 const BRAKE_FROM = 8.5
-const BRAKE_FOR = MAP_INTRO - BRAKE_FROM
+const BRAKE_FOR = FLIGHT - BRAKE_FROM
 const CAM_START = START + 6
 const CAM_END = LENGTH * nearest(-44, -90)
 const CAM_PACE = (CAM_END - CAM_START) / (BRAKE_FROM + BRAKE_FOR / 2)
 // Seconds the operator is behind him, so he moves around in the frame.
 const AIM_LATE = 0.3
+// When it cuts to his camera: he is coming up behind the trucks, straight along the road.
+const CUT_AT = 9.5
+// The opening in parts, each a cut from the one before: the flight, him and the camera under his nose, close on that
+// camera, the view through its lens, and the rest of the flight.
+const CLOSE = 1
+const LOOK = 2
+const LENS = 3
+const ONWARD = 4
+// How loud his rotor is held in the close-up of his camera, as a share of the shot of him, so its motors come through.
+export const LOOK_ROTOR = 0.6
 
 // How far down the line, 0 to 1, it passes a place on the map.
 function nearest(x, z) {
@@ -63,12 +75,41 @@ const eased = (t, span) => {
 
 const reach = (t) => clamp(START + CRUISE * t - (CRUISE - DRIFT) * eased(t - SLOW_FROM, SLOW_FOR), 0, LENGTH)
 
-const heli = { x: 0, y: 0, z: 0, yaw: 0, speed: 0 }
+// `part` changes where the picture cuts. `watch` is what his camera is turned to, or null when it follows the player;
+// with it, he hangs level but for `bank` instead of leaning as he flies. `onLens`: seconds since the cut to it.
+// `close`: how loud he is held for it, 0 to 1, or 0 for his usual.
+const heli = { x: 0, y: 0, z: 0, yaw: 0, speed: 0, bank: 0, part: 0, watch: null, onLens: 0, close: 0 }
 const p = new THREE.Vector3()
 const way = new THREE.Vector3()
 const aim = new THREE.Vector3()
 
+// Which part of the opening second `t` of it is in.
+function partAt(t) {
+  if (t < CUT_AT) return 0
+  if (t < CUT_AT + WAKE_FOR) return CLOSE
+  if (t < CUT_AT + WATCH_FOR) return LOOK
+  return t < CUT_AT + LENS_CUT ? LENS : ONWARD
+}
+
+// The picture is what his camera sees, so he must not be in it.
+export const throughLens = (t) => partAt(t) === LENS
+// Close on him, right in the flock over a food truck, so the gulls are out for it: a wing would fill the picture.
+export const closeOn = (t) => partAt(t) === CLOSE || partAt(t) === LOOK
+
+// Where he is, `t` seconds into the opening.
 export function introHeli(t) {
+  const part = partAt(t)
+  if (part === CLOSE || part === LOOK || part === LENS) hover(t - CUT_AT, heli)
+  else {
+    fly(part === ONWARD ? t - LENS_CUT : t)
+    heli.watch = null
+  }
+  heli.part = part
+  heli.close = part === CLOSE ? 1 : part === LOOK ? LOOK_ROTOR : 0
+  return heli
+}
+
+function fly(t) {
   const u = reach(t) / LENGTH
   LINE.getPointAt(u, p)
   LINE.getTangentAt(u, way)
@@ -80,10 +121,17 @@ export function introHeli(t) {
   return heli
 }
 
-// Where the camera is and what it looks at. `grid` is the first view of the grid after the flight: it ends on that,
-// so there is no cut between them.
+// Where the camera is and what it looks at, `t` seconds into the opening. `grid` is the first view of the grid after
+// the flight: it ends on that, so there is no cut between them.
 export function introChase(t, grid) {
-  const seen = introHeli(t - AIM_LATE)
+  const part = partAt(t)
+  if (part === CLOSE || part === LOOK) return closeShot(t - CUT_AT)
+  if (part === LENS) return lensShot(t - CUT_AT)
+  return chase(part === ONWARD ? t - LENS_CUT : t, grid)
+}
+
+function chase(t, grid) {
+  const seen = fly(t - AIM_LATE)
   aim.set(seen.x, seen.y - 0.5, seen.z)
   const u = clamp((CAM_START + CAM_PACE * (t - eased(t - BRAKE_FROM, BRAKE_FOR))) / LENGTH, 0, 1)
   LINE.getPointAt(u, p)
@@ -92,7 +140,7 @@ export function introChase(t, grid) {
   // Positive is out to his right: the sea side on the run in, the outside of the turn after it.
   const side = 16 - drop * 9
   const flat = Math.hypot(way.x, way.z)
-  const settle = smooth01((t - 7) / (MAP_INTRO - 7))
+  const settle = smooth01((t - 7) / (FLIGHT - 7))
   // The look leaves him before the camera has stopped.
   const turn = smooth01((t - 6) / 5.5)
   // Hand-flown: a slow float that dies away, so it lands level.

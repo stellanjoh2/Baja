@@ -6,6 +6,8 @@ import * as THREE from 'three/webgpu'
 // cache, or joins the request still in flight. A URL missing here still loads, just later.
 const MODELS = [
   '/baja_truck.glb',
+  '/models/driver_body.glb',
+  '/models/driver_head_nico.glb',
   '/models/Classic%20Car_9.glb',
   '/models/Hatchback%20Car_15.glb',
   '/models/N%20Van_10.glb',
@@ -23,6 +25,7 @@ const MODELS = [
   '/models/fishing_boat2.glb',
   '/models/flag.glb',
   '/models/game_ready_free_inflatable_rings.glb',
+  '/models/heli_pilot.glb',
   '/models/helicopter.glb',
   '/models/hot_air_balloon_low_poly.glb',
   '/models/jetski_red_low_poly_cel_shaded.glb',

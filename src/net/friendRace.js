@@ -1,11 +1,14 @@
 // A race with friends: the waiting screen, the shared start, and every truck's news. Opened by CREATE LOBBY
 // or ?online, which make a new race, by JOIN LOBBY, which asks for the invite, or by ?race=CODE, the link a
 // friend gets. The host confirms name and 2–4 slots, then the room opens. A joiner with a saved name lands at once.
+// With FILL WITH AI on, the race can start with empty seats: AI trucks take them. One computer drives those (the
+// host's, or another racer's once the host has left) and sends their news like its own.
+import { resumeRacer } from '../ai.js'
 import { BLUE, css, GREEN, RED, YELLOW } from '../palette.js'
 import { tagSpot, talkSpot } from '../tagSpot.js'
 import { gridPose } from '../track.js'
 import { game } from '../game/state.js'
-import { createRemoteTruck, writeState } from './remoteTruck.js'
+import { botOf, createRemoteTruck, writeState } from './remoteTruck.js'
 import { makeCode, openRoom } from './room.js'
 import { createVoice } from './voice.js'
 
@@ -107,6 +110,8 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
   // Host has confirmed name + slots. Joiners never pick slots. The room stays closed until then.
   let picked = false
   let slots = 2
+  // AI trucks take the seats nobody has joined when the race starts.
+  let fill = false
   let mySlot = 0
   // Original rival grid slots, restored when the lobby comes back. seatFriends shrinks rivals.list,
   // so the three trucks are kept here from the start.
@@ -161,17 +166,37 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
   const others = new Map()
   // Finish times of those who left the room, so place() can still rank them. Back in the lobby is not gone.
   const goneTimes = []
+  // The AI trucks of this race: { slot, rival, remote, seq, finishTime, finishSaid }. remote is null on the
+  // computer that drives them, whose peer id is botHost.
+  let bots = []
+  let botHost = null
 
   const voice = createVoice((state) => game.hud.setMic(state))
 
-  const shared = (local) => local + (room?.clockOffset ?? 0)
+  // The host's clock is the race's clock. If the host leaves mid-race it runs on from what was last known,
+  // or the race time would jump to another computer's clock.
+  let clockOffset = 0
+  let clockKept = false
+  const shared = (local) => {
+    if (!clockKept) clockOffset = room?.clockOffset ?? 0
+    return local + clockOffset
+  }
 
   const drivers = () => [...others.values()].filter((d) => d.accepted)
   const remotes = () => drivers().filter((d) => d.remote)
   const filled = () => 1 + drivers().length
   const anyoneRacing = () => drivers().some((d) => d.racing)
   const claimsHeard = () => drivers().every((d) => typeof d.claimedHost === 'boolean')
-  const allReady = () => ready && filled() === slots && drivers().every((d) => d.ready)
+  // The truck of AI seat 1, 2 or 3 is the same on every screen, and is already painted for that seat.
+  const botRival = (slot) => field[slot - 1]
+  // Seat 0 is always a person's.
+  function emptySeats() {
+    const taken = new Set([mySlot, ...drivers().map((d) => d.slot)])
+    return Array.from({ length: slots }, (_, slot) => slot).filter((slot) => slot > 0 && !taken.has(slot))
+  }
+  const drivesBots = () => botHost != null && botHost === room?.me
+  const canReady = () => drivers().length > 0 && (fill || filled() === slots)
+  const allReady = () => ready && canReady() && drivers().every((d) => d.ready)
   const paintOf = (slot) => SLOT_PAINTS[slot] ?? BLUE
 
   function driver(peerId) {
@@ -218,6 +243,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
     return {
       type: 'roster',
       slots,
+      fill,
       hostId: room?.me ?? hostId,
       seats: [
         { id: room?.me, name, slot: mySlot, ready, racing: mode === 'race', host: claimedHost },
@@ -236,6 +262,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
   function applyRoster(data) {
     if (!Number.isInteger(data.slots)) return
     slots = clampSlots(data.slots)
+    fill = !!data.fill
     if (typeof data.hostId === 'string') hostId = data.hostId
     const seats = Array.isArray(data.seats) ? data.seats : []
     const seen = new Set()
@@ -284,6 +311,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         mine: false,
       }
     }
+    if (fill) for (const slot of emptySeats()) list[slot] = { name: botRival(slot).spec.name, state: 'ai', paint: paintOf(slot), mine: false }
     return list
   }
 
@@ -301,6 +329,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         name: saved,
         host: true,
         slots,
+        fill,
       })
       return
     }
@@ -318,9 +347,11 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
     else if (waiting) status = waiting === 1 && slots === 2
       ? 'Send the link to your friend'
       : `Waiting for ${waiting} more`
+    else if (!drivers().length) { /* Only AI so far: still waiting for the first friend. */ }
     else if (allReady()) status = 'Everyone is ready'
     else if (ready) status = 'Waiting for everyone to press ready'
     else if (drivers().some((d) => d.ready)) status = 'Someone is ready'
+    else if (fill && filled() < slots) status = 'Press ready, or wait for more friends'
     else status = filled() === slots ? 'Everyone is here' : (slots > 2 ? 'Friends are here' : `${firstFriend?.name || 'Your friend'} is here`)
     if (!problem && room && !drivers().length && local) status = 'This link only works on this computer'
     else if (!problem && room && !drivers().length && performance.now() - waitingSince > SLOW) {
@@ -335,6 +366,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       seats,
       status,
       ready,
+      canReady: canReady(),
       ping: drivers().length && room?.synced ? Math.round(room.ping) : null,
       // Old two-seat HUD, until every screen reads `seats`.
       friendName: friend?.name || '',
@@ -347,6 +379,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
   function openLobby() {
     mode = 'lobby'
     ready = false
+    clockKept = false
     finishTime = null
     goneTimes.length = 0
     dropRemotes()
@@ -432,8 +465,16 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
     settleHost()
     if (!host) return
     const at = shared(performance.now()) + START_DELAY
-    room.say({ type: 'start', at, slots })
-    start(at)
+    const plan = {
+      at,
+      slots,
+      // Someone who has only just connected has no seat, and gets no start.
+      ids: [room.me, ...drivers().map((d) => d.id)],
+      bots: fill ? emptySeats() : [],
+      level: game.hud.difficulty(),
+    }
+    room.say({ type: 'start', ...plan })
+    start(plan, room.me)
   }
 
   function dropRemotes() {
@@ -441,6 +482,8 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       d.remote = null
       d.rival = null
     }
+    bots = []
+    botHost = null
   }
 
   function copyBody(from, to) {
@@ -457,16 +500,16 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
     to.prevQuat.copy(from.prevQuat)
   }
 
-  // One rival truck per remaining friend. A driver keeps the truck they already had, so a leaver
-  // in the middle does not swap the others onto different bodies.
+  // One rival truck per remaining friend, and the AI trucks. A driver keeps the truck they already had, so a
+  // leaver in the middle does not swap the others onto different bodies.
   function seatRemotes(keep) {
-    if (!keep.length) {
+    if (!keep.length && !bots.length) {
       dropRemotes()
       rivals.clearField()
       rivals.paintSolo()
       return
     }
-    const used = new Set()
+    const used = new Set(bots.map((bot) => bot.rival))
     const seated = keep.map((d) => {
       if (d.rival && field.includes(d.rival) && !used.has(d.rival)) {
         used.add(d.rival)
@@ -476,7 +519,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       if (next) used.add(next)
       return next
     }).filter(Boolean)
-    rivals.seatFriends(seated)
+    rivals.seatFriends([...seated, ...bots.map((bot) => bot.rival)])
     keep.forEach((d, i) => {
       const rival = seated[i]
       if (!rival) return
@@ -488,13 +531,42 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       else rival.remote = d.remote
       d.remote.name = d.name || 'FRIEND'
     })
-    rivals.paintOnline(mySlot, keep.map((d) => d.slot))
+    // Seating cleared these.
+    for (const bot of bots) bot.rival.remote = bot.remote
+    rivals.paintOnline(mySlot, [...keep, ...bots].map((d) => d.slot))
   }
 
-  function start(at) {
+  function seatBots(list, by) {
+    botHost = by
+    bots = list.map((slot) => {
+      const rival = botRival(slot)
+      rival.slot = slot
+      rival.racer.input.steady = true
+      const remote = drivesBots() ? null : createRemoteTruck(rival, { ai: true })
+      if (remote) remote.name = rival.spec.name
+      return { slot, rival, remote, seq: 0, finishTime: null, finishSaid: false }
+    })
+  }
+
+  // The computer that drove the AI trucks has left the race. The first racer by id drives them from here;
+  // everyone still racing picks the same one.
+  function passBots(goneId) {
+    if (mode !== 'race' || !bots.length || botHost !== goneId) return
+    botHost = [room.me, ...remotes().map((d) => d.id)].sort()[0]
+    if (!drivesBots()) return
+    for (const bot of bots) {
+      bot.finishTime = bot.remote.finishTime
+      bot.seq = bot.remote.seq
+      resumeRacer(bot.rival.racer, bot.finishTime)
+      bot.remote = bot.rival.remote = null
+    }
+  }
+
+  // plan: what the host sent with the start. by: the host's peer id.
+  function start(plan, by) {
     if (mode === 'race') return
     mode = 'race'
-    startAt = at
+    startAt = plan.at
     ready = false
     finishTime = null
     goneTimes.length = 0
@@ -509,15 +581,13 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       // They may have gone, or this player left, while the screen was covered.
       if (mode !== 'race') return
       const keep = drivers().slice().sort((a, b) => a.slot - b.slot)
-      if (keep.length) seatRemotes(keep)
-      else {
-        dropRemotes()
-        rivals.clearField()
-        rivals.paintSolo()
-      }
-      flow.startOnline(mySlot)
+      seatBots(plan.bots, by)
+      seatRemotes(keep)
+      flow.startOnline(mySlot, plan.level)
+      // Whoever was to drive the AI trucks may have left behind the wipe too.
+      if (!drivesBots() && !others.has(by)) passBots(by)
       // rivals.reset() still places AI slots; put every friend back on their online grid slot.
-      for (const d of keep) d.remote?.reset(gridPose(d.slot))
+      for (const d of [...keep, ...bots]) d.remote?.reset(gridPose(d.slot))
     })
   }
 
@@ -595,6 +665,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
 
   function leaveOne(peerId) {
     const d = others.get(peerId)
+    if (mode === 'race' && peerId === room?.hostId) clockKept = true
     others.delete(peerId)
     voice.hear(null, peerId)
     voice.meet(room)
@@ -608,13 +679,8 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       if (theirs != null) goneTimes.push(theirs)
       const left = (d.name || 'FRIEND').toUpperCase()
       game.hud.callout(`${left} LEFT`, 2)
-      const keep = drivers().slice().sort((a, b) => a.slot - b.slot)
-      if (keep.length) seatRemotes(keep)
-      else {
-        dropRemotes()
-        rivals.clearField()
-        rivals.paintSolo()
-      }
+      passBots(peerId)
+      seatRemotes(drivers().slice().sort((a, b) => a.slot - b.slot))
     } else if (host && d.accepted) {
       d.accepted = false
       broadcastRoster()
@@ -636,9 +702,9 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         // Wait for their name before seating them, so the roster never goes out as DRIVER.
         if (d.name) admit(peerId)
         room?.say(rosterPayload(), peerId)
-        room?.say({ type: 'slots', slots }, peerId)
+        room?.say({ type: 'slots', slots, fill }, peerId)
       } else {
-        room?.say({ type: 'slots', slots }, peerId)
+        room?.say({ type: 'slots', slots, fill }, peerId)
       }
       voice.meet(room)
       show()
@@ -682,6 +748,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         show()
       } else if (data.type === 'slots' && Number.isInteger(data.slots) && !host) {
         slots = clampSlots(data.slots)
+        if (typeof data.fill === 'boolean') fill = data.fill
         show()
       } else if (data.type === 'roster') {
         if (host) return
@@ -701,25 +768,33 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
           game.hud.callout(`${(d.name || 'FRIEND').toUpperCase()} LEFT`, 2)
           d.remote = null
           d.rival = null
-          const keep = drivers().filter((x) => x.remote).sort((a, b) => a.slot - b.slot)
-          if (keep.length) seatRemotes(keep)
-          else {
-            dropRemotes()
-            rivals.clearField()
-            rivals.paintSolo()
-          }
+          passBots(peerId)
+          seatRemotes(drivers().filter((x) => x.remote).sort((a, b) => a.slot - b.slot))
         }
         show()
       } else if (data.type === 'start' && Number.isFinite(data.at)) {
         if (hostId && peerId !== hostId) return
+        if (Array.isArray(data.ids) && !data.ids.includes(room?.me)) return
         if (Number.isInteger(data.slots)) slots = clampSlots(data.slots)
-        start(data.at)
+        const taken = [mySlot, ...drivers().map((x) => x.slot)]
+        const seats = Array.isArray(data.bots) ? [...new Set(data.bots)] : []
+        start({
+          at: data.at,
+          bots: seats.filter((s) => Number.isInteger(s) && s > 0 && s < slots && !taken.includes(s)),
+          level: data.level === 'easy' ? 'easy' : 'hard',
+        }, peerId)
       } else if (data.type === 'knock' && mode === 'race' && d.accepted) {
         applyKnock(data, d.rival?.body)
       }
     },
     packet(view, peerId) {
       if (mode !== 'race') return
+      const slot = botOf(view)
+      if (slot) {
+        if (peerId !== botHost) return
+        bots.find((bot) => bot.slot === slot)?.remote?.receive(view, performance.now(), shared(performance.now()))
+        return
+      }
       const d = others.get(peerId)
       d?.remote?.receive(view, performance.now(), shared(performance.now()))
       if (d?.remote?.finishTime != null) d.finishTime = d.remote.finishTime
@@ -748,11 +823,33 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         d.finishSaid = true
         if (phase === 'racing' || game.watching) game.hud.callout(`${(d.name || 'FRIEND').toUpperCase()} FINISHED`, 2)
       }
+      for (const bot of bots) {
+        if (!bot.remote) {
+          // The race clock stops with this player's own finish, so theirs is read off the shared one.
+          if (bot.rival.racer.finished && bot.finishTime == null) {
+            bot.finishTime = bot.rival.racer.finishTime = (time - startAt) / 1000
+          }
+          continue
+        }
+        bot.remote.settle(time, held)
+        if (bot.finishSaid || bot.remote.finishTime == null) continue
+        bot.finishSaid = true
+        bot.finishTime = bot.remote.finishTime
+        if (phase === 'racing' || game.watching) game.hud.callout(`${bot.remote.name.toUpperCase()} FINISHED`, 2)
+      }
       if (race.phase === 'finished' && !race.out) finishTime ??= race.raceTime
       sendKnocks()
       // Countdown too: friends' copies need a short history by GO.
       if (mode !== 'race' || (phase !== 'countdown' && phase !== 'racing' && phase !== 'finished') || steps++ % SEND_EVERY) return
-      room?.send(writeState(car, { seq: ++seq, time: shared(stepTime), finishTime }))
+      room?.send(writeState(car, { seq: ++seq, time, finishTime }))
+      for (const bot of bots) {
+        // A wreck that is gone has no more news.
+        if (bot.remote || bot.rival.gone) continue
+        const { body, racer } = bot.rival
+        room?.send(writeState({
+          body, input: racer.input, health: racer.health, nitro: { active: racer.input.nitro > 0 }, progress: racer.progress,
+        }, { seq: ++bot.seq, time, finishTime: bot.finishTime, bot: bot.slot }))
+      }
     },
     tick(now) {
       if (mode !== 'race') return
@@ -781,6 +878,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       }
       for (const d of drivers()) consider(d.remote?.finishTime ?? d.finishTime)
       for (const t of goneTimes) consider(t)
+      for (const bot of bots) consider(bot.finishTime)
       return place
     },
     note(now) {
@@ -809,6 +907,10 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         if (!spot) continue
         tags.push({ ...spot, name: d.name || 'FRIEND', talking, paint: css(paintOf(d.slot)) })
       }
+      for (const { rival, slot } of bots) {
+        const spot = !rival.gone && tagSpot(camera, rival.model.position)
+        if (spot) tags.push({ ...spot, name: rival.spec.name, talking: false, paint: css(paintOf(slot)) })
+      }
       if (typeof game.hud.setNametags === 'function') game.hud.setNametags(tags.length ? tags : null)
       else if (!tags.length) game.hud.setNametag(null)
       else game.hud.setNametag(tags[0].name, tags[0].x, tags[0].y, tags[0].size)
@@ -827,6 +929,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
       host = claimedHost = true
       name = ''
       slots = 2
+      fill = false
       mySlot = 0
       if (code && hostedCode(code, true)) {
         // Keep the same invite if this tab already hosted it.
@@ -879,6 +982,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         slots,
         filled: filled(),
         peers: drivers().length,
+        bots: bots.map((bot) => ({ slot: bot.slot, here: !bot.remote, error: bot.remote?.error ?? 0, finishTime: bot.finishTime })),
       }
     },
   }
@@ -936,6 +1040,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
     }
     if (hostingCreate && !picked) {
       slots = clampSlots(typeof payload === 'object' ? payload.slots : 2)
+      fill = !!payload?.fill && slots > 2
       picked = true
       mySlot = 0
       if (!code) enterRoom(makeCode(), true)
@@ -949,7 +1054,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
     maxName: MAX_NAME,
     join: takeJoin,
     ready() {
-      if (!drivers().length || filled() < slots) return
+      if (!canReady()) return
       ready = !ready
       room.say({ type: 'ready', on: ready, host: claimedHost, slot: mySlot, name, racing: false })
       if (host) broadcastRoster()

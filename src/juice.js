@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { cameraViewMatrix, float, floor, instancedDynamicBufferAttribute, mix, mod, mx_noise_float, positionGeometry, smoothstep, texture, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { GATES, groundColorAt, onPavement, terrainHeight, WATER_LEVEL } from './track.js'
-import { outputFor } from './slowmoAudio.js'
+import { followRamp, outputFor } from './slowmoAudio.js'
 import { aoVeil } from './aoMarks.js'
 import { createGravelSpray } from './gravelSpray.js'
 import { createSparks } from './sparks.js'
@@ -11,7 +11,9 @@ import { createSunkMotor } from './sunkSound.js'
 import { createWoodThuds } from './woodSound.js'
 import { SPRAY } from './pit/crewMoves.js'
 import { createWheelGuns } from './wheelGunSound.js'
+import { createChargeWave } from './chargeSound.js'
 import { assetUrl } from './assetUrl.js'
+import { TRACKS } from './tracks.js'
 import { PUFF_ACROSS, PUFF_GAIN, PUFF_SHAPES, PUFF_SPAN, puffGeometry, puffTexture } from './puffs.js'
 
 // Sprites, not Points: WebGPU draws point primitives at one pixel regardless of size.
@@ -39,10 +41,9 @@ const WIND = { x: 0.7, z: 0.35 }
 const WIND_URL = '/sounds/desert-wind.opus'
 const NITRO_URL = '/sounds/nitro.opus'
 // With the burst for a nitro reward (nitroPortal.js). A placeholder: it hits at once and dies away over 2 s, as the burst does.
-const REWARD_URL = '/sounds/270554__littlerobotsoundfactory__warpdrive_02.wav'
+const REWARD_URL = '/sounds/270554__littlerobotsoundfactory__warpdrive_02.opus'
 const REWARD_LEVEL = 1.5
 const START_URL = '/sounds/v8-engine-start.opus'
-const MUSIC_URL = '/sounds/soundtrack.opus'
 // Trimmed so the hit is at the very start of the file.
 const LAND_URL = '/sounds/wheel-landing.wav'
 // The truck hitting water. A slap first, the big hit 0.1 s later, then the drops coming down.
@@ -58,7 +59,7 @@ const PUDDLE_HEAR = 70
 const SPLASH_DRIVE = 2.2
 // The engine and the song drop to these shares under it, for this long (s), to leave it room.
 const SPLASH_DUCK = 0.4
-const SPLASH_DUCK_MUSIC = 0.55
+const SPLASH_DUCK_MUSIC = 0.44
 const SPLASH_DUCK_TIME = 0.9
 const BUMP_URLS = ['/sounds/car-bump-1.opus', '/sounds/car-bump-2.opus']
 // A 1.9 s loop with SCRAPE_PAD seconds of itself again at each end, so the seam never meets the file's edge.
@@ -116,9 +117,17 @@ const START_LEVEL = 0.55
 // First 20s of the long idle take. Hold plus fade has to stay inside that.
 const START_HOLD = 10
 const START_FADE = 3
-// Loud parts of the song land level with one car on the gas.
-// The file is mastered to about -10 LUFS for this level, and cut to 64 bars so it loops on the beat.
-const MUSIC_LEVEL = 0.42 * 10 ** (15.5 / 20)
+// The song lands about 7 dB over one car on the gas and 5 dB over a full pack. It already leans on the limiter a little,
+// so to bring it further out, lower ENGINE_MIX.
+// The files (tracks.js) are mastered to about -10 LUFS for this level, and cut to whole bars so they loop on the beat.
+const MUSIC_LEVEL = 0.42 * 10 ** (19.5 / 20)
+// The song steps back to this share while a driver or Buzz talks.
+const TALK_DUCK_MUSIC = 0.4
+// Between two songs on the radio: at least this long of static (s), this loud. It holds until the next song is decoded,
+// or for TUNE_MAX if that never happens.
+const TUNE_TIME = 0.32
+const TUNE_MAX = 2
+const TUNE_LEVEL = 1.1
 // Per axle. Front and rear each play their own hit, the rear a little deeper.
 // It has to come out over the truck's own engine, which peaks far above the other sounds.
 const LAND_LEVEL = 3.6
@@ -132,6 +141,11 @@ const BUMP_LEVEL = 1.9
 // The pit crew's wheel guns, and how high each of the four sounds.
 const GUN_LEVEL = 0.5
 const CLUNK_LEVEL = 0.75
+// The player's own stop is up front: everything the crew does is this much louder, and the song steps back to this share.
+const PIT_LOUD = 2.6
+// The nitro light running over the full truck (chargeSound.js).
+const CHARGE_LEVEL = 1.5
+const PIT_DUCK_MUSIC = 0.32
 const GUN_PITCH = [1, 1.07, 0.94, 1.13]
 // Bumps between two rivals: full volume nearby, silent past HEAR.
 const BUMP_NEAR = 12
@@ -158,6 +172,12 @@ function rand(a, b) {
 
 // The volume channels under the master: see setVolumes.
 const BUSES = ['engine', 'sfx', 'music', 'world']
+// All engines, revs and exhaust pops together, 3 dB down so a pack doesn't bury the song.
+const ENGINE_MIX = 10 ** (-3 / 20)
+
+function busLevel(name, volume) {
+  return name === 'engine' ? volume * ENGINE_MIX : volume
+}
 
 export function createJuice(scene) {
   const volumes = { engine: 1, sfx: 1, music: 1, world: 1 }
@@ -242,12 +262,17 @@ export function createJuice(scene) {
   let startCrowdGain = null
   let startCrowdFilter = null
   let startCrowdPan = null
-  let musicRaw = null
-  let musicBuffer = null
+  // One { raw, buffer, decoding } per song. Only the one on the radio is kept decoded: a song is about 30 MB.
+  const songs = new Map(TRACKS.map(({ id }) => [id, { raw: null, buffer: null, decoding: null }]))
+  let track = TRACKS[0].id
   let musicSource = null
   let musicGain = null
-  let musicStarting = null
   let musicLive = false
+  // When the first song of the race began. All of them run from there, so a song left and tuned in to again has moved on.
+  let radioSince = null
+  let tunedAt = 0
+  let tuning = null
+  let inPit = false
   const bursts = []
   const listener = { x: 0, z: 0, fx: 0, fz: 1 }
   // One-shot samples: { raw, buffer, decoding } per file.
@@ -306,7 +331,7 @@ export function createJuice(scene) {
       startCrowdRaw = data
     })
     .catch(() => {})
-  // The wind bed and the song are the biggest sounds and neither plays before the first input,
+  // The wind bed and the songs are the biggest sounds and neither plays before the first input,
   // so they wait until the world is built instead of competing with the models for bandwidth.
   let bedsRequested = false
   function loadBeds() {
@@ -324,12 +349,17 @@ export function createJuice(scene) {
         windRaw = data
       })
       .catch(() => {})
-    fetch(assetUrl(MUSIC_URL))
-      .then((res) => res.arrayBuffer())
-      .then((data) => {
-        musicRaw = data
-      })
-      .catch(() => {})
+    loadSongs()
+  }
+
+  // One at a time, the chosen one first.
+  async function loadSongs() {
+    for (const { id, url } of [...TRACKS].sort((a, b) => (b.id === track) - (a.id === track))) {
+      try {
+        const res = await fetch(assetUrl(url))
+        if (res.ok) songs.get(id).raw = await res.arrayBuffer()
+      } catch (err) {}
+    }
   }
 
   const tip = new THREE.Vector3()
@@ -686,7 +716,7 @@ export function createJuice(scene) {
     const buses = {}
     for (const name of BUSES) {
       buses[name] = context.createGain()
-      buses[name].gain.value = volumes[name]
+      buses[name].gain.value = busLevel(name, volumes[name])
       buses[name].connect(master)
     }
     // The engine start goes straight to the output, in front of the master (START_LEVEL), so it has its
@@ -716,7 +746,7 @@ export function createJuice(scene) {
     tires.out.connect(buses.sfx)
     const wood = createWoodThuds(context, buses.sfx)
 
-    return { master, noise, slideFilter, slideGain, buses, crank, tires, wood, guns: createWheelGuns(ctx) }
+    return { master, noise, slideFilter, slideGain, buses, crank, tires, wood, guns: createWheelGuns(ctx), charge: createChargeWave(ctx) }
   }
 
   async function startWind() {
@@ -770,13 +800,6 @@ export function createJuice(scene) {
     if (startCrowdBuffer || !startCrowdRaw || !ctx) return
     try {
       startCrowdBuffer = await ctx.decodeAudioData(startCrowdRaw.slice(0))
-    } catch (err) {}
-  }
-
-  async function decodeMusic() {
-    if (musicBuffer || !musicRaw || !ctx) return
-    try {
-      musicBuffer = await ctx.decodeAudioData(musicRaw.slice(0))
     } catch (err) {}
   }
 
@@ -836,6 +859,15 @@ export function createJuice(scene) {
     if (!nodes || muted || !ctx || !rewardSample.buffer) return
     try {
       playSample(rewardSample.buffer, REWARD_LEVEL * strength * playerHear, rand(0.97, 1.03))
+    } catch (err) {}
+  }
+
+  // The light of a full tank runs over the player's truck. ramped: with the pit stop's time ramps on.
+  function charge(ramped) {
+    if (!nodes || muted || !ctx) return
+    try {
+      const buffer = nodes.charge.pick(ramped ? 'ramped' : 'plain')
+      if (buffer) playSample(buffer, CHARGE_LEVEL * playerHear, 1)
     } catch (err) {}
   }
 
@@ -1225,34 +1257,92 @@ export function createJuice(scene) {
 
   function startMusic() {
     musicLive = true
-    if (!nodes || !ctx || musicSource || musicStarting) return
-    if (!musicBuffer) {
-      musicStarting = decodeMusic()
-        .then(() => {
-          musicStarting = null
-          if (musicLive && musicBuffer) startMusic()
-        })
-        .catch(() => { musicStarting = null })
+    playSong()
+  }
+
+  // Starts the song on the radio once it is decoded and the static is over. Until then updateAudio asks again each frame.
+  function playSong() {
+    if (!musicLive || !nodes || !ctx || musicSource || ctx.currentTime < tunedAt) return
+    const song = songs.get(track)
+    if (!song.buffer) {
+      decodeSample(song)
       return
     }
     try {
       const source = ctx.createBufferSource()
-      source.buffer = musicBuffer
+      source.buffer = song.buffer
       source.loop = true
       const gain = ctx.createGain()
       const now = ctx.currentTime
+      const first = radioSince === null
+      if (first) radioSince = now
       gain.gain.setValueAtTime(0, now)
-      gain.gain.linearRampToValueAtTime(muted || !musicOn ? 0 : MUSIC_LEVEL, now + 1.2)
+      gain.gain.linearRampToValueAtTime(muted || !musicOn ? 0 : MUSIC_LEVEL, now + (first ? 1.2 : 0.15))
       source.connect(gain)
       gain.connect(nodes.buses.music)
-      source.start()
+      source.start(now, (now - radioSince) % song.buffer.duration)
       musicSource = source
       musicGain = gain
+      stopTuning()
+    } catch (err) {}
+  }
+
+  // Another song on the radio, by its id in tracks.js. Before the music starts it only changes what will play.
+  function setTrack(id) {
+    if (id === track || !songs.has(id)) return
+    track = id
+    for (const [key, song] of songs) if (key !== id) song.buffer = null
+    if (!ctx || !nodes) return
+    decodeSample(songs.get(id))
+    if (!musicSource) return
+    fadeSong(0.05)
+    tunedAt = ctx.currentTime + TUNE_TIME
+    if (!muted && musicOn) tuningNoise()
+  }
+
+  // Static with a whistle sliding through it, as the dial moves between two stations.
+  function tuningNoise() {
+    try {
+      const { music } = nodes.buses
+      stopTuning()
+      tuning = hiss('bandpass', 1100, 3400, TUNE_LEVEL, 0.01, TUNE_TIME * 0.6, 0, TUNE_MAX, music)
+      const now = ctx.currentTime
+      const whistle = ctx.createOscillator()
+      whistle.frequency.setValueAtTime(2600, now)
+      whistle.frequency.exponentialRampToValueAtTime(480, now + TUNE_TIME)
+      const gain = ctx.createGain()
+      gain.gain.setValueAtTime(0, now)
+      gain.gain.linearRampToValueAtTime(TUNE_LEVEL * 0.1, now + 0.06)
+      gain.gain.linearRampToValueAtTime(0, now + TUNE_TIME)
+      whistle.connect(gain)
+      gain.connect(music)
+      whistle.start(now)
+      whistle.stop(now + TUNE_TIME)
+      whistle.onended = () => gain.disconnect()
+    } catch (err) {}
+  }
+
+  function stopTuning() {
+    if (!tuning) return
+    const { source, gain } = tuning
+    tuning = null
+    try {
+      const now = ctx.currentTime
+      gain.gain.cancelScheduledValues(now)
+      gain.gain.setValueAtTime(gain.gain.value, now)
+      gain.gain.linearRampToValueAtTime(0, now + 0.15)
+      source.stop(now + 0.2)
     } catch (err) {}
   }
 
   function stopMusic() {
     musicLive = false
+    radioSince = null
+    stopTuning()
+    fadeSong(0.35)
+  }
+
+  function fadeSong(time) {
     if (!ctx || !musicSource) return
     try {
       const now = ctx.currentTime
@@ -1262,8 +1352,8 @@ export function createJuice(scene) {
       musicGain = null
       gain?.gain.cancelScheduledValues(now)
       gain?.gain.setValueAtTime(gain.gain.value, now)
-      gain?.gain.linearRampToValueAtTime(0, now + 0.35)
-      source.stop(now + 0.4)
+      gain?.gain.linearRampToValueAtTime(0, now + time)
+      source.stop(now + time + 0.05)
     } catch (err) {}
   }
 
@@ -1284,7 +1374,7 @@ export function createJuice(scene) {
       decodeNitro()
       decodeStart()
       decodeStartCrowd()
-      decodeMusic()
+      decodeSample(songs.get(track))
       if (startWanted) engineStart()
       decodeSample(landSample)
       decodeSample(splashSample)
@@ -1328,7 +1418,7 @@ export function createJuice(scene) {
 
   // One burst of noise through a filter that slides from one pitch to another.
   // hold: seconds at full level before it fades.
-  function hiss(type, from, to, level, attack, length, delay = 0, hold = 0) {
+  function hiss(type, from, to, level, attack, length, delay = 0, hold = 0, bus = nodes.buses.sfx) {
     const now = ctx.currentTime + delay
     const source = ctx.createBufferSource()
     source.buffer = nodes.noise
@@ -1344,7 +1434,7 @@ export function createJuice(scene) {
     gain.gain.setTargetAtTime(0, now + attack + hold, length / 3.5)
     source.connect(filter)
     filter.connect(gain)
-    gain.connect(nodes.buses.sfx)
+    gain.connect(bus)
     source.start(now, Math.random() * 0.8)
     source.stop(now + attack + hold + length * 1.4)
     bursts.push(gain)
@@ -1490,7 +1580,7 @@ export function createJuice(scene) {
   function pit(kind, x, z, involvesPlayer, long = 3) {
     if (!nodes || muted || !ctx) return
     try {
-      const hear = hearAt(x, z, involvesPlayer)
+      const hear = hearAt(x, z, involvesPlayer) * (involvesPlayer && kind !== 'ignite' ? PIT_LOUD : 1)
       if (hear < 0.02) return
       if (kind === 'stop') {
         hiss('highpass', 2600, 5200, 0.3 * hear, 0.02, 0.35)
@@ -1516,15 +1606,18 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  // Every frame: whether the crew is at work on the player's truck.
+  const workshop = (on) => { inPit = on }
+
   // One turn of a wheel gun, or the wheel itself: 'off', 'on' or 'clunk' (wheelGunSound.js). Each of the four guns has
   // its own voice.
   function wheelGun(kind, wheel, x, z, involvesPlayer) {
     if (!nodes || muted || !ctx) return
     try {
-      const hear = hearAt(x, z, involvesPlayer)
+      const hear = hearAt(x, z, involvesPlayer) * (involvesPlayer ? PIT_LOUD : 1)
       const buffer = nodes.guns.pick(kind, wheel)
       if (hear < 0.02 || !buffer) return
-      playSample(buffer, (kind === 'clunk' ? CLUNK_LEVEL : GUN_LEVEL) * hear, GUN_PITCH[wheel] * rand(0.985, 1.015))
+      followRamp(playSample(buffer, (kind === 'clunk' ? CLUNK_LEVEL : GUN_LEVEL) * hear, GUN_PITCH[wheel] * rand(0.985, 1.015)).source)
     } catch (err) {}
   }
 
@@ -1599,30 +1692,6 @@ export function createJuice(scene) {
         sunkMotor.out.connect(nodes.buses.engine)
       }
       sunkMotor.update(now, drive)
-    } catch (err) {}
-  }
-
-  // Start light tone: short and low for each red, long and high for green.
-  function beep(go) {
-    if (!nodes || muted) return
-    try {
-      const now = ctx.currentTime
-      const length = go ? 0.6 : 0.22
-      const osc = ctx.createOscillator()
-      osc.type = 'triangle'
-      osc.frequency.value = go ? 880 : 440
-      const gain = ctx.createGain()
-      gain.gain.setValueAtTime(0, now)
-      gain.gain.linearRampToValueAtTime(0.12, now + 0.01)
-      gain.gain.setValueAtTime(0.12, now + length - 0.06)
-      gain.gain.linearRampToValueAtTime(0, now + length)
-      osc.connect(gain)
-      gain.connect(nodes.buses.sfx)
-      osc.start(now)
-      osc.stop(now + length + 0.02)
-      osc.onended = () => {
-        try { osc.disconnect(); gain.disconnect() } catch (err) {}
-      }
     } catch (err) {}
   }
 
@@ -1906,7 +1975,8 @@ export function createJuice(scene) {
         try { startSource.stop() } catch (err) {}
       }
       if (!startCrowdBuffer && startCrowdRaw) decodeStartCrowd()
-      if (!musicBuffer && musicRaw) decodeMusic()
+      decodeSample(songs.get(track))
+      playSong()
       decodeSample(landSample)
       decodeSample(splashSample)
       decodeSample(popSample)
@@ -1921,7 +1991,9 @@ export function createJuice(scene) {
       }
       updateStartCrowd(sample, now)
       if (musicGain) {
-        const music = muted || !musicOn ? 0 : MUSIC_LEVEL * (sample.paused ? 0.55 : 1) * (now < splashUntil ? SPLASH_DUCK_MUSIC : 1)
+        const event = now < splashUntil ? SPLASH_DUCK_MUSIC : inPit ? PIT_DUCK_MUSIC : 1
+        const duck = Math.min(event, sample.talking ? TALK_DUCK_MUSIC : 1)
+        const music = muted || !musicOn ? 0 : MUSIC_LEVEL * (sample.paused ? 0.55 : 1) * duck
         musicGain.gain.setTargetAtTime(music, now, now < splashUntil ? 0.04 : 0.25)
       }
       nodes.master.gain.setTargetAtTime(muted ? 0 : 0.2, now, 0.02)
@@ -1933,7 +2005,7 @@ export function createJuice(scene) {
     for (const name of BUSES) if (next[name] != null) volumes[name] = Math.max(0, Math.min(1, next[name]))
     if (!nodes || !ctx) return
     const now = ctx.currentTime
-    for (const name of BUSES) nodes.buses[name].gain.setTargetAtTime(volumes[name], now, 0.03)
+    for (const name of BUSES) nodes.buses[name].gain.setTargetAtTime(busLevel(name, volumes[name]), now, 0.03)
     nodes.crank.gain.setTargetAtTime(muted ? 0 : volumes.engine, now, 0.03)
   }
 
@@ -1984,7 +2056,6 @@ export function createJuice(scene) {
     get engineRate() { return playerEngine.rate ?? 0 },
     loadBeds,
     resume,
-    beep,
     bump,
     crash,
     woodBreak,
@@ -2001,10 +2072,12 @@ export function createJuice(scene) {
     wheelGun,
     fire,
     reward,
+    charge,
     crackle,
     engineStart,
     startLine,
     startMusic,
+    workshop,
     stopMusic,
     update(dt, sample) {
       updateAudio(dt, sample)
@@ -2098,6 +2171,7 @@ export function createJuice(scene) {
     },
     setMuted,
     setMusicOn,
+    setTrack,
     setVolumes,
     isMusicOn() {
       return musicOn

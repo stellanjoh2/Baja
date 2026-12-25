@@ -1,12 +1,12 @@
-// A friend's truck on this screen. It runs the full truck physics on their last pedals and steering, so it is
+// A friend's truck on this screen, or an AI truck that a friend's computer drives. It runs the full truck physics on their last pedals and steering, so it is
 // drawn where it is now and not where it was when the packet left. Each packet is compared with where this copy
 // was at that same moment, and the difference is blended in over a few steps.
 import * as THREE from 'three/webgpu'
-import { observe } from '../ai.js'
+import { levelInAir, observe } from '../ai.js'
 import { AIR, airControl, applyDrag, placeBody } from '../vehicle.js'
 import { STATE } from './room.js'
 
-const BYTES = 1 + 4 + 8 + 13 * 4 + 4 + 1 + 4 + 4
+const BYTES = 1 + 4 + 8 + 13 * 4 + 4 + 1 + 4 + 4 + 1
 // How fast a difference is blended away, per second.
 const POSITION_RATE = 10
 const VELOCITY_RATE = 18
@@ -23,8 +23,10 @@ const NITRO = 2
 // The rest of that byte: how damaged the truck is, 0 for whole to 63 for blown up (game/damage.js).
 const DAMAGE_SHIFT = 2
 const DAMAGE_FULL = 63
+// The last byte: whose truck it is, 0 for the sender's own or the grid slot of an AI truck, and whether an AI means to slide.
+const DRIFT = 128
 
-export function writeState(car, { seq, time, finishTime }) {
+export function writeState(car, { seq, time, finishTime, bot = 0 }) {
   const view = new DataView(new ArrayBuffer(BYTES))
   let at = 0
   const f32 = (n) => {
@@ -48,8 +50,12 @@ export function writeState(car, { seq, time, finishTime }) {
   view.setUint8(at++, (input.handbrake ? HANDBRAKE : 0) | (car.nitro.active ? NITRO : 0) | (lost << DAMAGE_SHIFT))
   f32(car.progress.value)
   f32(finishTime ?? -1)
+  view.setUint8(at, bot | (input.drift ? DRIFT : 0))
   return view.buffer
 }
+
+// The grid slot of the AI truck a packet is about, or 0 for the sender's own.
+export const botOf = (view) => (view.byteLength === BYTES ? view.getUint8(BYTES - 1) & ~DRIFT : 0)
 
 function readState(view) {
   if (view.byteLength !== BYTES) return null
@@ -77,6 +83,7 @@ function readState(view) {
     progress: f32(),
     finishTime: f32(),
   }
+  input.drift = !!(view.getUint8(at) & DRIFT)
   // Rapier stops for good on a NaN, so nothing odd may reach it.
   if (![...n, snap.time, snap.progress, snap.finishTime].every(Number.isFinite) || snap.quat.lengthSq() < 0.5) return null
   snap.quat.normalize()
@@ -85,7 +92,8 @@ function readState(view) {
 
 const set = (v) => ({ x: v.x, y: v.y, z: v.z })
 
-export function createRemoteTruck(rival) {
+// ai: an AI truck. It is driven by ai.js's rules: steady tires, a nitro of its own strength, level in the air.
+export function createRemoteTruck(rival, { ai = false } = {}) {
   const { body, vehicle, racer } = rival
   const history = []
   const posGap = new THREE.Vector3()
@@ -166,6 +174,10 @@ export function createRemoteTruck(rival) {
     get health() {
       return newest?.health
     },
+    // The number of the newest packet. Whoever takes over an AI truck counts on from it.
+    get seq() {
+      return newest?.seq ?? 0
+    },
     silentFor: (now) => now - heardAt,
     reset(pose) {
       placeBody(body, vehicle, pose)
@@ -175,7 +187,7 @@ export function createRemoteTruck(rival) {
       history.length = 0
       airTime = 0
       clearGaps()
-      Object.assign(racer.input, { steer: 0, throttle: 0, brake: 0, pitch: 0, handbrake: true, nitro: 0, steady: false })
+      Object.assign(racer.input, { steer: 0, throttle: 0, brake: 0, pitch: 0, handbrake: true, nitro: 0, steady: ai, drift: false })
     },
     // now: this computer's clock. time: the same moment on the shared one, which the packets are stamped with.
     receive(view, now, time) {
@@ -184,6 +196,7 @@ export function createRemoteTruck(rival) {
       newest = snap
       heardAt = now
       Object.assign(racer.input, snap.input)
+      if (ai) racer.input.nitro *= racer.level.nitro
       racer.progress.value = snap.progress
       const then = at(snap.time)
       if (!then) {
@@ -248,7 +261,8 @@ export function createRemoteTruck(rival) {
       // As the player's own truck (simulate.js).
       airTime = vehicle.grounded === 0 ? airTime + dt : 0
       if (airTime > AIR.delay) {
-        airControl(body, input.pitch, input.steer, dt)
+        if (ai) levelInAir(body, observe(body, vehicle, racer.me), dt)
+        else airControl(body, input.pitch, input.steer, dt)
         body.setGravityScale(AIR.gravity, true)
       } else body.setGravityScale(1, true)
       applyDrag(body, dt)

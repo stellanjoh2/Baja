@@ -204,12 +204,6 @@ export function createRivals(world, scene, template) {
         r.impact = 0
       }
     },
-    // 1-based race position of a racer at `progress` among the rivals.
-    placeOf(progress) {
-      let place = 1
-      for (const r of list) if (!r.out && r.racer.progress.value > progress) place++
-      return place
-    },
     // Rivals still in the race.
     running: () => list.filter((r) => !r.out),
     finishedCount() {

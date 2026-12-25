@@ -178,18 +178,17 @@ for (const red of [1, 2, 3]) {
   await run((r) => globalThis.__preview.hud.setRace({ phase: 'countdown', lights: { red: r, go: false } }), red)
   await wait(700)
 }
-await run(() => globalThis.__preview.racing({ lights: { red: 0, go: true }, position: '4th / 4', lap: 'LAP 1 / 3', bestText: '—' }))
+await run(() => globalThis.__preview.racing({ lights: { red: 0, go: true }, position: '4th / 4', bestText: '—' }))
 await wait(1000)
 
 // 5. Racing: speed, place and lap changes, nitro, a callout.
 await caption('Race HUD: places, laps, nitro, callouts')
 await run(async () => {
-  const { hud, lap, rivals } = globalThis.__preview
+  const { hud, lap, order, rivals } = globalThis.__preview
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   let place = '4th / 4'
-  let lapText = 'LAP 1 / 3'
   let best = '—'
-  const race = (t) => hud.setRace({ phase: 'racing', lights: null, lap: lapText, raceTime: `0:${String(12 + Math.floor(t)).padStart(2, '0')}.${String(Math.floor((t % 1) * 100)).padStart(2, '0')}`, lapTime: '0:12.40', bestText: best, position: place })
+  const race = (t) => hud.setRace({ phase: 'racing', lights: null, raceTime: `0:${String(12 + Math.floor(t)).padStart(2, '0')}.${String(Math.floor((t % 1) * 100)).padStart(2, '0')}`, lapTime: '0:12.40', bestText: best, order: order(place) })
   const start = performance.now()
   let nitro = 1
   for (let i = 0; i < 300; i++) {
@@ -201,8 +200,7 @@ await run(async () => {
     hud.setNitro(nitro, boosting)
     if (t > 1.6 && place === '4th / 4') place = '3rd / 4'
     if (t > 2.8 && place === '3rd / 4') place = '2nd / 4'
-    if (t > 4 && lapText === 'LAP 1 / 3') {
-      lapText = 'LAP 2 / 3'
+    if (t > 4 && best === '—') {
       best = '1:01.77'
     }
     if (Math.abs(t - 5) < 0.02) hud.callout('STUCK IT', 1, true)

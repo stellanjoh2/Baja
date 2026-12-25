@@ -17,10 +17,10 @@ const PULSE_SPEED = 2.5
 // How softly the hose comes to lie on the ground (m).
 const SETTLE = 0.12
 
-// Deep, body and light of the liquid. The bloom starts at a luminance of 1.28 (look.js): only the hottest streaks reach it.
+// Deep, body and light of the liquid. The bloom starts at a luminance of 1.28 (look.js): the light streaks reach it, the body does not.
 const DEEP = vec3(0.002, 0.03, 0.42)
-const BODY = vec3(0.002, 0.15, 1.05)
-const HOT = vec3(0.22, 1.45, 2.5)
+const BODY = vec3(0.002, 0.2, 1.4)
+const HOT = vec3(0.26, 2, 3.5)
 
 // Seconds. TSL's own time stands still here.
 const clock = uniform(0).setGroup(renderGroup)
@@ -142,7 +142,9 @@ export function createNitroHoses(scene) {
   })
   let used = 0
 
-  const curve = new THREE.CubicBezierCurve3()
+  // From the nozzle down to the ground, and from there to the pump.
+  const drop = new THREE.CubicBezierCurve3()
+  const lie = new THREE.CubicBezierCurve3()
   const FINE = RINGS * 2
   const fine = Array.from({ length: FINE + 1 }, () => new THREE.Vector3())
   const reach = new Float32Array(FINE + 1)
@@ -153,17 +155,24 @@ export function createNitroHoses(scene) {
 
   return {
     start() { used = 0 },
-    // From the pump to the back of the nozzle, which points along `out`. It bends out toward `slack` and lies on the
-    // ground at height `floor`. full: how far the liquid has come, 0 to 1. time: seconds of pumping.
-    draw(from, to, out, slack, floor, full, time) {
+    // From the pump to the back of the nozzle, which points along `out`. It comes to the ground at `trail`, running along
+    // `past`, bends out toward `slack` by the pump and lies on the ground at height `floor`. full: how far the liquid has come, 0 to 1. time: seconds of pumping.
+    draw(from, to, out, trail, past, slack, floor, full, time) {
       const mesh = hoses[used++]
       if (!mesh) return
-      curve.v0.copy(from)
-      curve.v1.lerpVectors(from, to, 0.25).addScaledVector(slack, 0.9).setY(from.y - 1.5)
-      curve.v2.copy(to).addScaledVector(out, -0.7).addScaledVector(slack, 0.7).setY(to.y - 1.9)
-      curve.v3.copy(to)
+      trail.y = floor + HOSE_R
+      const far = trail.distanceTo(from)
+      lie.v0.copy(from)
+      lie.v1.copy(from).addScaledVector(slack, 0.15).setY(from.y - 1.3)
+      lie.v2.copy(trail).addScaledVector(past, Math.min(0.9, far * 0.4))
+      lie.v3.copy(trail)
+      drop.v0.copy(trail)
+      drop.v1.copy(trail).addScaledVector(past, -0.45)
+      drop.v2.copy(to).addScaledVector(out, -0.3)
+      drop.v3.copy(to)
       for (let i = 0; i <= FINE; i++) {
-        const point = curve.getPoint(i / FINE, fine[i])
+        const u = (i / FINE) * 2
+        const point = u < 1 ? lie.getPoint(u, fine[i]) : drop.getPoint(u - 1, fine[i])
         // Eases onto the ground, where a plain max() would leave a kink.
         const over = point.y - floor - HOSE_R
         point.y = floor + HOSE_R + (over + Math.sqrt(over * over + SETTLE * SETTLE)) / 2

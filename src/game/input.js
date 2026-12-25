@@ -1,5 +1,8 @@
 // Keyboard, gamepad and pointer lock. Listens from the moment it loads, before the game is built.
 import { clamp } from '../track/math.js'
+import { setSetting, settings } from '../settings.js'
+import { trackAfter } from '../tracks.js'
+import { uiSound } from '../uiSound.js'
 import { game, PLAY_CAMS, PLAY_LABELS, REPLAY_CAMS, replayLabel, setPaused } from './state.js'
 
 export const keys = new Set()
@@ -27,6 +30,18 @@ export function cycleCamera() {
   }
   // Held or cutting between them all: the legend says which, without the shot Broadcast happens to be on.
   game.hud?.showCamera(!game.autoRace ? PLAY_LABELS[PLAY_CAMS[game.playCam]] : game.replayPicked ? replayLabel() : 'BROADCAST')
+}
+
+// Left on the d-pad, or Q: the next song on the radio, as in GTA. The choice is saved with the settings.
+export function nextTrack() {
+  if (onStartMenu()) return
+  if (!settings.sound || !settings.music) {
+    game.hud?.showTrack('MUSIC IS OFF')
+    return
+  }
+  const next = trackAfter(settings.track)
+  setSetting('track', next.id)
+  game.hud?.showTrack(next.name)
 }
 let tunerToggledAt = -Infinity
 let unlockPausedAt = -Infinity
@@ -121,12 +136,13 @@ window.addEventListener('keydown', (event) => {
     // Some browsers still deliver the Esc that just released pointer lock.
     if (performance.now() - unlockPausedAt < 300) return
     if (onStartMenu() && !game.paused) {
-      game.hud?.closeDifficulty()
+      game.hud?.closeMenuPage()
       return
     }
     setPaused(!game.paused)
   }
   if (game.paused) return
+  if (event.code === 'KeyQ' && !event.repeat && !event.metaKey && !event.ctrlKey && !game.placeMode) nextTrack()
   if (game.watching && !event.repeat && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')) actions.watch?.(event.code === 'ArrowRight' ? 1 : -1)
   // Before the menu check below, so the press that starts a race doesn't also skip its intro.
   if ((event.code === 'Space' || event.code === 'KeyW') && !event.repeat && !game.placeMode) actions.skipRaceIntro?.()
@@ -149,7 +165,8 @@ document.addEventListener('pointerlockchange', () => {
 window.addEventListener('keyup', (event) => keys.delete(event.code))
 
 // ---------- Gamepad outside the driving ----------
-// Start pauses and resumes, Y (Triangle) changes camera, A skips the intro flight. On a menu, card or the settings, the d-pad or left stick moves
+// Start pauses and resumes, Y (Triangle) changes camera, left on the d-pad the song on the radio, A skips the intro flight.
+// On a menu, card or the settings, the d-pad or left stick moves
 // between buttons, A presses, B goes back, and the bumpers change settings tabs. Driving itself is in readInput.
 const PAD = { a: 0, b: 1, lb: 4, rb: 5, y: 3, view: 8, start: 9, up: 12, down: 13, left: 14, right: 15 }
 const held = new Set()
@@ -205,6 +222,7 @@ function moveFocus(layer, step) {
   if (!list.length) return
   const at = list.indexOf(document.activeElement)
   const next = at < 0 ? list[0] : list[(at + step + list.length) % list.length]
+  if (next !== document.activeElement) uiSound.hover()
   next.focus({ preventScroll: true })
   next.scrollIntoView({ block: 'nearest' })
   document.documentElement.classList.add('pad-nav')
@@ -233,8 +251,21 @@ function switchTab(layer, dir) {
   tabs[(at + dir + tabs.length) % tabs.length].click()
 }
 
+// The mouse cursor (public/cursor/cursor.css) is for screens with something to click. It hides from the intro
+// flight on, and is back with the pause card, the results, the menu and the developer's panels.
+const CURSOR_STEP = 100 // ms between looks
+let cursorAt = 0
+function updateCursor(now) {
+  if (!game.hud || now - cursorAt < CURSOR_STEP) return
+  cursorAt = now
+  const needed = onStartMenu() || topLayer() || game.photo?.on || game.placeMode
+    || document.querySelector('.tuner:not([hidden]):not(.is-stowed)')
+  document.documentElement.classList.toggle('no-cursor', !needed)
+}
+
 function pollPad(now) {
   requestAnimationFrame(pollPad)
+  updateCursor(now)
   let pad = null
   for (const candidate of navigator.getGamepads?.() ?? []) if (candidate) pad = candidate
   connected = pad
@@ -270,6 +301,7 @@ function pollPad(now) {
   const rb = tapped(PAD.rb)
   const start = tapped(PAD.start)
   const y = tapped(PAD.y)
+  const left = tapped(PAD.left)
   if (game.photo?.on || game.placeMode) return
 
   const layer = topLayer()
@@ -281,6 +313,7 @@ function pollPad(now) {
   }
   if (!layer) {
     if (y) cycleCamera()
+    if (left && !game.paused) nextTrack()
     if (game.watching && (lb || rb)) actions.watch?.(rb ? 1 : -1)
     // As Space does. The press that starts the race is spent on the menu, so it takes a new one.
     if (a) actions.skipRaceIntro?.()
@@ -300,7 +333,7 @@ function pollPad(now) {
     if (inSettings) game.hud.closeSettings()
     else if (game.hud.lobbyOpen()) game.hud.closeLobby()
     else if (game.paused || (game.online && !game.hud.lobbyOpen())) setPaused(false)
-    else if (onStartMenu()) game.hud.closeDifficulty()
+    else if (onStartMenu()) game.hud.closeMenuPage()
   }
 }
 requestAnimationFrame(pollPad)

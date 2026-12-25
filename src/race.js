@@ -4,8 +4,11 @@ import { GATES, pointAtT, TRACK_LENGTH } from './track.js'
 const BEST_KEY = 'madcup-best-lap-gorge'
 const EPS = 1e-8
 
-// Flight in over the villas before the start lights.
-export const MAP_INTRO = 13
+// The opening before the start lights, in seconds: the flight in over the villas, and the cut to the helicopter's nose
+// camera partway through it (cameras/introLens.js).
+export const FLIGHT = 13
+export const LENS_CUT = 5
+export const MAP_INTRO = FLIGHT + LENS_CUT
 
 function cross(ax, az, bx, bz) {
   return ax * bz - az * bx
@@ -77,6 +80,8 @@ export function createRace() {
   return {
     phase: 'menu',
     intro: 0,
+    // The opening was cut short, or there was none.
+    skipped: false,
     countdown: 0,
     lap: 1,
     nextGate: 1,
@@ -100,8 +105,9 @@ export function begin(state, fromS = null) {
   if (state.phase !== 'menu' && state.phase !== 'finished') return
   state.phase = 'countdown'
   state.out = false
-  // Villa flight, then an overview of the grid, then the usual 3-2-1 lights.
+  // Villa flight and the nose camera, then an overview of the grid, then the usual 3-2-1 lights.
   state.intro = MAP_INTRO
+  state.skipped = false
   state.countdown = 5
   state.lap = 1
   state.nextGate = 1
@@ -116,6 +122,7 @@ export function begin(state, fromS = null) {
   if (fromS == null) return
   // The flight ends over the start line, so go straight to the lights.
   state.intro = 0
+  state.skipped = true
   state.countdown = 3
   const ahead = GATES.findIndex((g, i) => i > 0 && pointAtT(g.t).s > fromS)
   state.nextGate = Math.max(0, ahead)
@@ -129,6 +136,7 @@ export function canSkipIntro(state) {
 export function skipIntro(state) {
   if (!canSkipIntro(state)) return false
   state.intro = 0
+  state.skipped = true
   state.countdown = 3
   return true
 }

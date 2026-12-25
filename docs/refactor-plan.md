@@ -69,10 +69,12 @@ dependency order: each may import only from files above it.
 | `game/raceFlow.js` | start, restart, menu, HUD buttons, race readout | 149 |
 | `game/spectate.js` | watching the others after the player's truck blew up: which truck, places, when it is over | 125 |
 | `cameras/spring.js` | `damp`, `dampFollow`, `smooth01` | 22 |
-| `cameras/intro.js` | grid overview, countdown shots, hands the flight to `introFlight.js` | 212 |
-| `cameras/introFlight.js` | the opening flight: the helicopter's line over the grid, and the camera that follows and lets him go | 113 |
+| `cameras/intro.js` | hands the flight to `introFlight.js`, then the glide from the grid into the player's own camera | 154 |
+| `cameras/introFlight.js` | the opening flight: the helicopter's line over the grid, and the camera that follows and lets him go | 153 |
+| `cameras/introLens.js` | the cut in the middle of that flight: him with the camera under his nose waking up, close on it looking around, then the view through its lens | 181 |
 | `cameras/menu.js` | slow aerial shots behind the start menu (`SHOTS`), one of them alongside the helicopter | 140 |
 | `heliCamera.js` | the camera under the helicopter's nose, which tracks the player's truck and films the replay's helicopter shot | 85 |
+| `heliPilot.js` | the helicopter's pilot: the game's character in red with a headset, his head following the truck he films | 94 |
 | `cameras/chase.js` | high and close cameras, landing thump, mouse look | 290 |
 | `cameras/crash.js` | slow-motion crash shot and what sets it off | 266 |
 | `cameras/sink.js` | the sinking scene: slow motion, the lens going under, splash, water on the glass | 270 |
@@ -101,9 +103,12 @@ who holds a truck. Nothing else decides about health. Tests: `scripts/damage.tes
 | `pit/dressing.js` | workbenches, tire stacks (the truck's own wheel, instanced) and tools around the tents, and the boxes trucks bump into | 244 |
 | `bodyPose.js` | poses a crowd character by hands, feet and hips; `crowd.js` bakes the result as clips | 101 |
 | `pit/guns.js` | when each wheel gun runs, for the sound, sparks and crew | 22 |
-| `wheelGunSound.js` | the procedural wheel guns | 138 |
+| `wheelGunSound.js` | the procedural wheel guns | 168 |
 | `exhaustLights.js` | the light behind each truck, cyan on nitro and orange when the exhaust pops, part of the sky light (`seaLight.js`) | 77 |
 | `groundSound.js` | procedural tire sound on sand, gravel and grass, by the ground under each wheel. Listen at `/sounds.html` | 324 |
+| `uiSound.js`, `uiSoundMap.js` | every interface sound, from one file packed by `scripts/ui_sounds.py` | 116 |
+| `gimbalSound.js` | the gimbal motor, lens motor and focus beeps of the camera under the helicopter's nose, in the intro. Listen at `/sounds.html` | 86 |
+| `motorPreview.js` | dev only: the camera motors on `/sounds.html` | 40 |
 | `sunkSound.js` | procedural drowned engine and tire wash, while the pedals are used in the sinking scene | 91 |
 | `pit/marker.js` | the arrows in team color that show the player the way in, once it turns in or burns | 132 |
 | `fire/index.js` | what the game asks for: engine smoke and fire, extinguisher, wheel guns, explosion | 168 |

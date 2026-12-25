@@ -8,7 +8,7 @@ import { createLooseWheels } from '../looseWheels.js'
 import { createCrew } from '../pit/crew.js'
 import { addSpareTires } from '../pit/dressing.js'
 import { BAY_FWD, BOX_LAT, ENTRY_S, fromBox, PLAYER_BAY, toFrame, TURN_OFF_S } from '../pit/bays.js'
-import { FUEL, FUEL_ONLY, SPRAY } from '../pit/crewMoves.js'
+import { FUEL, FUEL_ONLY, FULL, SPRAY } from '../pit/crewMoves.js'
 import { GUNS, hammering, WHEELS } from '../pit/guns.js'
 import { createLaneDriver } from '../pit/laneDriver.js'
 import { createPitMarker } from '../pit/marker.js'
@@ -22,6 +22,7 @@ import { burnStep, createHealth, FIRE, hit, hitBlast, hitPeople, lastGasp, repai
 import { rewardNitro } from './nitroReward.js'
 import { seaAt } from './sinking.js'
 import { game } from './state.js'
+import { settings } from '../settings.js'
 
 // A rival goes in for repairs below this health, when its engine starts to smoke.
 const TIRED = SMOKE
@@ -84,6 +85,7 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
       guns: 0,
       spraying: false,
       pumping: false,
+      filled: false,
       // Whether it came in with something to mend.
       worn: false,
       // Straight from the grid or the pits: no new tank of nitro yet.
@@ -99,6 +101,7 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
         truck.guns = 0
         truck.spraying = false
         truck.pumping = false
+        truck.filled = false
         truck.worn = truck.health.health < WORN
         if (!isPlayer) return
         // GET TO THE PIT may still be waiting its turn.
@@ -172,6 +175,7 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
     looseWheels.reset()
     for (const truck of trucks) {
       truck.pit.cancel()
+      rigOf(truck).sweep.stop()
       truck.lane.stop()
       resetHealth(truck.health)
       setSoot(truck.model, 0)
@@ -441,6 +445,7 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
       fire.engine(truck.debt, simDt, model.position, axes, pit.on ? zero : v, smoke, flames)
       if (pit.stage === 'work') workshop(truck, simDt)
     }
+    for (const truck of trucks) rigOf(truck).sweep.update(simDt)
     if (simDt > 0) crew.update(simDt)
     fire.update(simDt)
     // The truck on screen: the player's, or the one they watch after their own is gone.
@@ -448,6 +453,7 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
     const { health } = shown
     game.hud?.setHealth?.(health.health, health.burning, shown === player && needsPit() ? Math.round((toTent() ?? toPit(player)) / 10) * 10 : null)
     marker.update(simDt, (needsPit() || turnedIn()) && !player.pit.on, bayOf(player), car.model.position)
+    juice.workshop?.(player.pit.stage === 'work')
     juice.fire?.(game.paused || shown.gone ? 0 : health.out ? (underSea(shown) ? 0 : 0.5) : health.burning && (race.phase === 'racing' || shown !== player) ? 1 : 0)
   }
 
@@ -466,6 +472,11 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
     if (pit.time >= fuel.from && !truck.pumping) {
       truck.pumping = true
       juice.pit('pump', model.position.x, model.position.z, isPlayer, fuel.until - fuel.from)
+    }
+    if (pit.time >= FULL && !truck.filled) {
+      truck.filled = true
+      rigOf(truck).sweep.start()
+      if (isPlayer) juice.charge(!game.online && settings.crashCam)
     }
     const at = ({ x, z }) => [model.position.x + axes.left.x * x + axes.forward.x * z, model.position.z + axes.left.z * x + axes.forward.z * z]
     for (; truck.guns < GUNS.length && GUNS[truck.guns].at <= pit.time; truck.guns++) {

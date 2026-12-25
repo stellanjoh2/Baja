@@ -32,8 +32,9 @@ FULL = os.path.join(ROOT, 'originals', 'full_size_public')
 NOTES = os.path.join(FULL, 'shrunk.json')
 LIMIT = int(sys.argv[1]) if len(sys.argv) > 1 else 256
 # Files that may stay larger: the arch has small print that has to be readable, and one texture
-# covers the fishing boat's whole 25 m hull, name boards included.
-LARGER = {'models/start_arch.glb': 1024, 'models/fishing_boat2.glb': 1024}
+# covers the fishing boat's whole 25 m hull, name boards included. The drivers' faces are seen close up in the pits.
+LARGER = {'models/start_arch.glb': 1024, 'models/fishing_boat2.glb': 1024,
+          **{f'models/{os.path.basename(p)}': 512 for p in glob(os.path.join(PUBLIC, 'models', 'driver_*.glb'))}}
 # Files that are always smaller, whatever the size asked for: only ever seen tiny.
 SMALLER = {'models/butterflies.glb': 64}
 # The .jpg files next to .ktx2 ones are sources the game doesn't load, so they are not listed.

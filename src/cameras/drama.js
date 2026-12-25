@@ -5,10 +5,10 @@ import * as THREE from 'three/webgpu'
 import { seaAt } from '../game/sinking.js'
 import { game } from '../game/state.js'
 import { BAY_FWD, BAY_LAT, TENT, toFrame } from '../pit/bays.js'
-import { DOUSE } from '../pit/crewMoves.js'
+import { DOUSE, FULL, PULL } from '../pit/crewMoves.js'
 import { WORK } from '../pit/pitStop.js'
 import { settings } from '../settings.js'
-import { setSlowmo } from '../slowmoAudio.js'
+import { setSlowmo, setTimeRamp } from '../slowmoAudio.js'
 import { clamp } from '../track/math.js'
 import { framePoint, terrainHeight } from '../track.js'
 import { damp, motionShare, smooth01 } from './spring.js'
@@ -22,19 +22,38 @@ const FREE_MOST = 1.1
 // The pit stop in cuts. f and l: ahead of the box, and from the finish line's middle as in pit/bays.js (the box is
 // at l -23.4, the tents behind it). h: over the ground. Pairs are start and end. from: seconds into the work.
 // aim: over the truck's place. at and to: where the lens looks at first (0, 0 if not given) and at the end, ahead and to the left of the truck's middle.
-// fire: only when there is one to put out. roll: how far the picture leans (degrees).
+// The people and tools are very low poly: stay 7 m or more from the crew at work, and do not zoom in on them.
+// fire: only when there is one to put out. roll: how far the picture leans (degrees). As in the
+// trailers it keeps moving a little all through a shot and is never level. ramped: the lens is quick at both ends and
+// nearly hangs in the middle, with the time ramps below, and it moves the same way across the cuts (to the left).
 const CUTS = [
   // Rolling in, from up ahead: the truck comes to the lens, the tents beside it.
-  { from: -9, f: [9, 6.9], l: [-19.1, -20.2], h: [1.45, 1], aim: [1.15, 0.95], to: [0.5, 0.4], roll: [-2.5, 1.5], fov: [48, 37], length: 2.6 },
+  { from: -9, f: [9, 6.9], l: [-19.1, -20.2], h: [1.45, 1], aim: [1.15, 0.95], to: [0.5, 0.4], roll: [-2.5, -5.5], fov: [48, 37], length: 2.6 },
   // From high up on the road side, down onto the hood: the extinguisher on the left, the burning hood on the right.
-  { from: 0, fire: true, f: [6.6, 5.6], l: [-19, -19.5], h: [5, 4.4], aim: [1.1, 1.2], at: [2.5, 0], to: [2.1, 0], roll: [-2, 1.5], fov: [48, 42], length: 2.2 },
-  // Low behind the rear wheel, along the two at work on the road side: in on the wheel as it comes off.
-  { from: DOUSE + 0.35, f: [-6.4, -5], l: [-19.1, -20.3], h: [0.65, 1.05], aim: [1.1, 0.8], to: [-1, 0.9], roll: [3.5, -2.5], fov: [48, 35], length: 2 },
-  // Past the front wheel as it is drilled tight, to the nose and the nitro running into it.
-  { from: DOUSE + 2.35, f: [6.2, 5.4], l: [-19.2, -20.2], h: [2.3, 1.7], aim: [0.9, 1], at: [2.6, -0.3], to: [2.7, -0.7], roll: [-3, 2], fov: [50, 38], length: 2 },
+  { from: 0, fire: true, f: [9.4, 8.5], l: [-16.6, -17.2], h: [6.2, 5.6], aim: [1, 1.1], at: [2, 0], to: [1.6, 0], roll: [3, 6], fov: [47, 43], length: 2.2 },
+  // From behind on the road side, past the two at work there, as the wheels come off.
+  { from: DOUSE + 0.35, f: [-10.8, -7.2], l: [-16.8, -16], h: [1.4, 2], aim: [1, 0.9], to: [-0.2, 0.5], roll: [-3, -7], fov: [42, 38], length: 2.1, ramped: true },
+  // From ahead: the front wheel drilled tight, and the nitro running from the pump into the nose.
+  { from: DOUSE + 2.35, f: [8.2, 10.8], l: [-16.6, -17.4], h: [2.9, 2.3], aim: [0.9, 1], at: [1.6, -0.2], to: [1.3, -0.3], roll: [3, 7], fov: [42, 38], length: 2, ramped: true },
   // On the ground beside the way out as it drives off.
-  { from: WORK - 0.65, f: [7.4, 8.3], l: [-20.6, -20], h: [0.55, 0.8], aim: [1, 1], to: [0, 0], roll: [2.5, -1.5], fov: [43, 54], length: 2.1 },
+  { from: WORK - 0.65, f: [9, 9.8], l: [-19.4, -18.9], h: [0.7, 0.95], aim: [1, 1], to: [0, 0], roll: [-2.5, -6], fov: [43, 54], length: 2.1 },
 ]
+
+// Time ramps of the player's stop: [seconds into the work, the world's speed]. Quick through the cuts, and slow as the
+// wheels come off and as the light runs over the full truck. Together they add about 0.7 s to a stop
+// without a fire. The race clock and the rivals slow with it, so nobody loses anything.
+const RAMPS = [
+  [0, 1], [0.7, 0.75], [1.4, 0.85], [2, 1], [DOUSE + 0.4, 1.3], [DOUSE + PULL - 0.65, 1.3], [DOUSE + PULL - 0.05, 0.5], [DOUSE + PULL + 0.22, 0.5],
+  [DOUSE + 2.4, 1.35], [FULL - 0.45, 1.3], [FULL, 0.55], [FULL + 0.65, 0.6], [WORK, 1],
+]
+// Quick, nearly still halfway, and quick again.
+const hang = (v) => v + (0.65 * Math.sin(v * Math.PI * 2)) / (Math.PI * 2)
+function rampAt(time) {
+  const i = RAMPS.findIndex(([t]) => t > time)
+  if (i < 1) return 1
+  const [[t0, a], [t1, b]] = [RAMPS[i - 1], RAMPS[i]]
+  return a + (b - a) * smooth01((time - t0) / (t1 - t0))
+}
 
 // The end. Time hangs at SLOW just after the flash, for this long, and comes back.
 const SLOW = 0.2
@@ -59,6 +78,10 @@ const CALM = { radius: [15.5, 10], h: 3.2, turn: 0.3, fov: 46 }
 // A hill or wall in the way: the lens climbs over it, in these steps (m), and looks this far ahead (radians) to do it in time.
 const CLIMBS = [0, 1.5, 3, 5, 7.5, 10]
 const LOOK_AHEAD = [0, 0.35, 0.7]
+// A wreck that still slides takes the lens with it, maybe into a cliff: it also looks at the ground it will be over in this many seconds.
+const DRIFT_AHEAD = [0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1.05]
+// How fast the shot follows the wreck (per second).
+const FOLLOW = 4
 // Things thinner than this (m), such as palms and poles, may sweep past in front.
 const THIN = 1.4
 const TENTS_HIGH = 6.4
@@ -99,11 +122,13 @@ export function createDramaCam({ world, car, camera, heli }) {
   function stop() {
     shot.name = ''
     if (slowed) setSlowmo(0)
+    setTimeRamp(1)
     slowed = false
   }
 
   function scale() {
-    if (shot.name !== 'out' || game.online || !settings.crashCam) return 1
+    if (!shot.name || game.online || !settings.crashCam) return 1
+    if (shot.name === 'pit') return shot.truck.pit.stage === 'work' ? rampAt(shot.truck.pit.time) : 1
     return 1 - (1 - SLOW) * Math.min(smooth01((shot.t - SLOW_FROM) / 0.08), 1 - smooth01((shot.t - SLOW_UNTIL) / SLOW_OUT))
   }
 
@@ -117,6 +142,9 @@ export function createDramaCam({ world, car, camera, heli }) {
       if (shot.home >= HOME) return stop()
     }
     const slow = scale()
+    const pit = shot.name === 'pit'
+    setTimeRamp(pit ? slow : 1)
+    if (pit) return
     if (slow < 1 || slowed) setSlowmo((1 - slow) / (1 - SLOW))
     slowed = slow < 1
   }
@@ -138,7 +166,8 @@ export function createDramaCam({ world, car, camera, heli }) {
       shot.cutAt = shot.t
     }
     const cut = CUTS[i]
-    const u = smooth01((shot.t - shot.cutAt) / cut.length) * 0.75 + clamp((shot.t - shot.cutAt) / cut.length, 0, 1.6) * 0.25
+    const v = (shot.t - shot.cutAt) / cut.length
+    const u = cut.ramped ? hang(Math.min(v, 1.3)) : smooth01(v) * 0.75 + clamp(v, 0, 1.6) * 0.25
     const at = (pair) => pair[0] + (pair[1] - pair[0]) * u
     const p = framePoint(BAY_FWD[pit.bay] + at(cut.f), at(cut.l))
     pos.set(p.x, terrainHeight(p.x, p.z) + at(cut.h), p.z)
@@ -203,6 +232,20 @@ export function createDramaCam({ world, car, camera, heli }) {
     return climb
   }
 
+  // The climb it takes to clear the ground on its way with the wreck, which it follows at speed vx, vy, vz.
+  function climbForDrift(vx, vy, vz, angleAt, radius, height) {
+    let climb = 0
+    for (const s of DRIFT_AHEAD) {
+      const cx = shot.x + vx * s
+      const cz = shot.z + vz * s
+      // It can't fall through the ground.
+      const cy = Math.max(shot.y + vy * s, Math.min(shot.y, terrainHeight(cx, cz) + 1))
+      const a = angleAt(shot.t + s)
+      climb = Math.max(climb, floorAt(cx + Math.sin(a) * radius, cz + Math.cos(a) * radius) - cy - height)
+    }
+    return climb
+  }
+
   const floorAt = (x, z) => Math.max(terrainHeight(x, z), seaAt(x, z)) + Math.max(1.3, overTents(x, z))
 
   // Which way round has less in the way: 1 or -1. Either will do in the open.
@@ -256,10 +299,11 @@ export function createDramaCam({ world, car, camera, heli }) {
   }
 
   function filmOut(dt) {
-    const follow = 1 - Math.exp(-4 * dt)
+    const follow = 1 - Math.exp(-FOLLOW * dt)
     shot.x += (model.position.x - shot.x) * follow
     // A wreck that sinks leaves the lens on the surface.
-    shot.y += (Math.max(model.position.y, seaAt(model.position.x, model.position.z)) + 1 - shot.y) * follow
+    const wreckY = Math.max(model.position.y, seaAt(model.position.x, model.position.z)) + 1
+    shot.y += (wreckY - shot.y) * follow
     shot.z += (model.position.z - shot.z) * follow
     const bold = settings.crashCam
     const share = motionShare()
@@ -269,11 +313,13 @@ export function createDramaCam({ world, car, camera, heli }) {
       return filmNews()
     }
     const u = smooth01(t / SWUNG)
-    const angle = shot.angle + side * share * (bold ? swung(t) + OUT_TURN * Math.max(0, t - SWUNG + 0.6) * smooth01((t - SWUNG + 0.6) / 1.2) : CALM.turn * t)
+    const angleAt = (at) => shot.angle + side * share * (bold ? swung(at) + OUT_TURN * Math.max(0, at - SWUNG + 0.6) * smooth01((at - SWUNG + 0.6) / 1.2) : CALM.turn * at)
+    const angle = angleAt(t)
     const radius = bold ? radiusAt(t) : between(CALM.radius, smooth01(t / 6))
     const height = bold ? heightAt(t) : CALM.h
     // Up in good time, and slowly down again.
-    const climb = climbFrom(angle, radius, height)
+    const drift = climbForDrift((model.position.x - shot.x) * FOLLOW, (wreckY - shot.y) * FOLLOW, (model.position.z - shot.z) * FOLLOW, angleAt, radius, height)
+    const climb = Math.max(climbFrom(angle, radius, height), drift)
     ;[shot.climb, shot.climbV] = damp(shot.climb, shot.climbV, climb, climb > shot.climb ? 5 : 1.5, 1, dt)
     const x = shot.x + Math.sin(angle) * radius
     const z = shot.z + Math.cos(angle) * radius

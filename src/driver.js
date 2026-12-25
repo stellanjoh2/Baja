@@ -4,8 +4,10 @@ import { clone as cloneCharacter } from 'three/addons/utils/SkeletonUtils.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { attribute, float, fract, mix, texture, uv } from 'three/tsl'
 import { COLOR_GAIN } from './truck.js'
-import { CREAM, YELLOW } from './palette.js'
+import { BLUE, CHARCOAL, CREAM, GREEN, RED, YELLOW } from './palette.js'
 import { createHead } from './gaze.js'
+import { helmetParts } from './helmet.js'
+import { createRaceDriver, loadRaceDrivers, paintRaceDriver } from './raceDriver.js'
 
 const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
 
@@ -13,14 +15,17 @@ const MODEL_URL = '/models/lowpoly_toon_characters_free_demo_animations.glb'
 const PAINT_LIFT = 1.25
 
 // Left seat. Cushion top is ~1.58, floor 1.29, roof skin 2.57, wheel centered on this seat.
-// The character is ~1.59 m standing; this scale keeps the cap under the roof and the feet on the floor.
+// The character is ~1.59 m standing; this scale keeps the helmet under the roof and the feet on the floor.
 const SEAT_X = 0.4
 const SEAT_Y = 1.2
 const SEAT_Z = 0.05
 const SEAT_SCALE = 0.78
 
-// Palette row 1, columns 12–15. Same gradient the crowd uses for skin.
-const SKIN_SLOTS = [29, 28, 30, 31]
+// Skin, from the gradients the crowd uses (palette row 1, columns 12–15). The driver goes with the paint, as in
+// ranks.js, and has the skin of their portrait: Nico and Moss are tanned, Vega and Rook lighter.
+const FAIR = 28
+const TANNED = 29
+const SKINS = new Map([[YELLOW, TANNED], [BLUE, FAIR], [GREEN, FAIR], [RED, TANNED]])
 // Same as PALETTE_BRIGHTNESS in crowd.js.
 const SKIN_BRIGHTNESS = 0.75
 
@@ -43,6 +48,11 @@ const POSE = [
   ['LeftHand_011', 10, 8],
   ['RightHand_016', 10, -8],
 ]
+
+// The race drivers: true for the modeled ones (raceDriver.js), false for the toon character in a helmet (helmet.js).
+// In the dev server ?heads=old shows the second without a change here.
+const MODELED = true
+const modeled = () => MODELED && !(import.meta.env?.DEV && new URLSearchParams(location.search).get('heads') === 'old')
 
 const axisX = new THREE.Vector3(1, 0, 0)
 const axisZ = new THREE.Vector3(0, 0, 1)
@@ -74,7 +84,10 @@ function labelParts(gltf) {
     const assoc = gltf.parser.associations.get(object)
     const meshName = assoc?.meshes !== undefined ? json.meshes[assoc.meshes].name : object.name
     object.userData.part = partOf(meshName)
-    if (meshName.toLowerCase().includes('cap')) pinToHead(object)
+    if (meshName.toLowerCase().includes('cap')) {
+      object.userData.cap = true
+      pinToHead(object)
+    }
   })
 }
 
@@ -92,6 +105,10 @@ const CLOTH = {
   brim: { tint: 0.38, roughness: 0.62, metalness: 0 },
   boots: { color: 0x1a1c1f, roughness: 0.7, metalness: 0.04 },
   stripe: { color: CREAM, roughness: 0.7, metalness: 0 },
+  // The helmet's.
+  shell: { tint: 1, roughness: 0.32, metalness: 0 },
+  rubber: { color: CHARCOAL, roughness: 0.75, metalness: 0 },
+  steel: { color: 0xa9a29c, roughness: 0.38, metalness: 0.7 },
 }
 
 // One material dresses everybody: color and finish are stored per vertex.
@@ -110,8 +127,8 @@ function clothMaterial() {
 }
 
 // The clothes are eight skinned meshes on the one set of bones. Bakes them into one, so a character
-// is two draws (clothes and skin) instead of nine, and again in the shadow pass.
-function mergeCloth(driver, hex, lift) {
+// is two draws (clothes and skin) instead of nine, and again in the shadow pass. A helmet goes on in the cap's place.
+function mergeCloth(driver, hex, lift, helmet) {
   const parts = []
   driver.traverse((object) => {
     if (object.isSkinnedMesh && CLOTH[object.userData.part]) parts.push(object)
@@ -125,17 +142,14 @@ function mergeCloth(driver, hex, lift) {
     inverses.push(inverse)
     return bones.push(bone) - 1
   }
-  const baked = parts.map(({ geometry: source, skeleton, userData }) => {
-    const { tint, color, roughness, metalness } = CLOTH[userData.part]
+  const bake = (source, cloth, index, skinWeight) => {
+    const { tint, color, roughness, metalness } = CLOTH[cloth]
     const paint = new THREE.Color(color ?? hex).multiplyScalar(tint ? lift * tint : 1)
-    const slots = skeleton.bones.map((bone, i) => slotOf(bone, skeleton.boneInverses[i]))
-    const { position, normal, uv: uvs, skinIndex, skinWeight } = source.attributes
+    const { position, normal, uv: uvs } = source.attributes
     const count = position.count
-    const index = new Uint16Array(count * 4)
     const paints = new Float32Array(count * 3)
     const finish = new Float32Array(count * 3)
     for (let i = 0; i < count; i++) {
-      for (let c = 0; c < 4; c++) index[i * 4 + c] = slots[skinIndex.getComponent(i, c)]
       paint.toArray(paints, i * 3)
       finish.set([roughness, metalness, tint ? 1 : 0], i * 3)
     }
@@ -145,11 +159,31 @@ function mergeCloth(driver, hex, lift) {
     geometry.setAttribute('normal', normal.clone())
     geometry.setAttribute('uv', uvs.clone())
     geometry.setAttribute('skinIndex', new THREE.BufferAttribute(index, 4))
-    geometry.setAttribute('skinWeight', skinWeight.clone())
+    geometry.setAttribute('skinWeight', skinWeight)
     geometry.setAttribute('paint', new THREE.BufferAttribute(paints, 3))
     geometry.setAttribute('finish', new THREE.BufferAttribute(finish, 3))
     return geometry
+  }
+  const worn = helmet ? parts.filter((part) => !part.userData.cap) : parts
+  const baked = worn.map(({ geometry, skeleton, userData }) => {
+    const slots = skeleton.bones.map((bone, i) => slotOf(bone, skeleton.boneInverses[i]))
+    const { skinIndex, skinWeight } = geometry.attributes
+    const index = new Uint16Array(skinIndex.count * 4)
+    for (let i = 0; i < index.length; i++) index[i] = slots[skinIndex.getComponent(i >> 2, i & 3)]
+    return bake(geometry, userData.part, index, skinWeight.clone())
   })
+  if (helmet) {
+    // It rides the head the way the cap does.
+    const { bones: capBones, boneInverses } = parts.find((part) => part.userData.cap).skeleton
+    const at = capBones.findIndex((bone) => bone.name === 'Head_06')
+    const head = slotOf(capBones[at], boneInverses[at])
+    for (const { cloth: name, geometry } of helmetParts()) {
+      const count = geometry.attributes.position.count
+      const weights = new Float32Array(count * 4)
+      for (let i = 0; i < count; i++) weights[i * 4] = 1
+      baked.push(bake(geometry, name, new Uint16Array(count * 4).fill(head), new THREE.BufferAttribute(weights, 4)))
+    }
+  }
   const mesh = new THREE.SkinnedMesh(mergeGeometries(baked, false), clothMaterial())
   mesh.name = 'RiderCloth'
   mesh.castShadow = true
@@ -157,6 +191,32 @@ function mergeCloth(driver, hex, lift) {
   mesh.bind(new THREE.Skeleton(bones, inverses), parts[0].bindMatrix)
   parts[0].parent.add(mesh)
   for (const part of parts) part.removeFromParent()
+}
+
+// Changes a truck's driver into the one of another paint, when an online race hands them out.
+export function dressDriver(model, hex) {
+  const driver = model.getObjectByName('Driver')
+  if (driver?.getObjectByName('DriverBody')) {
+    paintRaceDriver(driver, hex, PAINT_LIFT)
+    return
+  }
+  const mesh = driver?.getObjectByName('RiderCloth')
+  if (!mesh || mesh.userData.hex === hex) return
+  mesh.userData.hex = hex
+  const color = new THREE.Color(hex).multiplyScalar(PAINT_LIFT)
+  const { paint, finish } = mesh.geometry.attributes
+  for (let i = 0; i < paint.count; i++) if (finish.getZ(i)) paint.setXYZ(i, color.r, color.g, color.b)
+  paint.needsUpdate = true
+  driver.traverse((object) => {
+    if (object.isMesh && object.userData.part === 'skin') tintSkin(object.geometry, SKINS.get(hex))
+  })
+}
+
+function tintSkin(geometry, slot = TANNED) {
+  const uvs = geometry.getAttribute('uv')
+  const u = ((slot % 16) + 0.5) / 16
+  for (let i = 0; i < uvs.count; i++) uvs.setX(i, u)
+  uvs.needsUpdate = true
 }
 
 let skin = null
@@ -173,19 +233,16 @@ function skinMaterial(source) {
   return skin
 }
 
-function paintDriver(driver, hex, lift, skinSlot) {
-  const u = ((skinSlot % 16) + 0.5) / 16
+function paintDriver(driver, hex, lift, skinSlot, helmet = false) {
   driver.traverse((object) => {
     if (!object.isMesh || object.userData.part !== 'skin') return
     object.castShadow = true
     object.receiveShadow = true
-    const geo = object.geometry.clone()
-    const uvs = geo.getAttribute('uv')
-    for (let i = 0; i < uvs.count; i++) uvs.setX(i, u)
-    object.geometry = geo
+    object.geometry = object.geometry.clone()
+    tintSkin(object.geometry, skinSlot)
     object.material = skinMaterial(object.material)
   })
-  mergeCloth(driver, hex, lift)
+  mergeCloth(driver, hex, lift, helmet)
 }
 
 function poseDriver(driver) {
@@ -220,16 +277,21 @@ function loadTemplate() {
 // One seated character per truck, parented to the chassis so they take the jumps with it.
 // Returns their heads, player first, then the rivals in order.
 export async function seatDrivers(playerModel, rivals) {
-  const template = await loadTemplate()
+  const isModeled = modeled()
+  if (isModeled) await loadRaceDrivers()
+  const template = isModeled ? null : await loadTemplate()
   const trucks = [
     { model: playerModel, color: YELLOW, lift: PAINT_LIFT },
     ...rivals.map((rival) => ({ model: rival.model, color: rival.spec.color, lift: PAINT_LIFT })),
   ]
-  return trucks.map((truck, i) => {
+  if (isModeled) {
+    return trucks.map(({ model, color, lift }) => createHead(createRaceDriver(model.getObjectByName('Chassis'), color, lift)))
+  }
+  return trucks.map((truck) => {
     const driver = cloneCharacter(template)
     driver.name = 'Driver'
     poseDriver(driver)
-    paintDriver(driver, truck.color, truck.lift, SKIN_SLOTS[i % SKIN_SLOTS.length])
+    paintDriver(driver, truck.color, truck.lift, SKINS.get(truck.color), true)
     driver.position.set(SEAT_X, SEAT_Y, SEAT_Z)
     driver.scale.setScalar(SEAT_SCALE)
     truck.model.getObjectByName('Chassis').add(driver)

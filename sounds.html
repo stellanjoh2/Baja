@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>BOUNCE CLUB™ tire sounds</title>
+    <title>BOUNCE CLUB™ sounds</title>
     <!-- Dev only: npx vite, then open /sounds.html. Not part of the build. -->
     <style>
       body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #1c1814; color: #f6ecd2; font: 15px ui-sans-serif, system-ui; }
@@ -23,7 +23,10 @@
       <label>Speed <input id="speed" type="range" min="0" max="130" value="70" /><output id="speedOut"></output></label>
       <label>Slide <input id="slide" type="range" min="0" max="100" value="0" /><output id="slideOut"></output></label>
       <div class="row"><button id="engine" aria-pressed="false">Engine</button><button id="play" aria-pressed="false">Play</button></div>
+      <h1>Helicopter camera motors</h1>
+      <div class="row"><button id="cut">Play the intro cut</button><button id="gimbal">Gimbal</button><button id="lens">Lens</button><button id="gun">Pit wheel gun</button><button id="rotor" aria-pressed="false">With rotor</button></div>
     </main>
     <script type="module" src="/src/soundPreview.js"></script>
+    <script type="module" src="/src/motorPreview.js"></script>
   </body>
 </html>

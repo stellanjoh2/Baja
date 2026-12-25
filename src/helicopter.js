@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
-import { color, min, mix, normalWorld, positionWorldDirection, reflectVector, smoothstep, vec3 } from 'three/tsl'
+import { attribute, color, min, mix, normalWorld, positionWorldDirection, reflectVector, smoothstep, vec3 } from 'three/tsl'
+import { aoNoReceiveBlended } from './aoMarks.js'
 import { GLTFLoader } from './loaders.js'
 import { BILLBOARD_SPOTS } from './billboards.js'
 import { PALM_TOPS } from './flora.js'
@@ -7,17 +8,19 @@ import { poleTops } from './powerline.js'
 import { villaTops } from './villas.js'
 import { MISSION_TOPS } from './missionSite.js'
 import { createHeliCamera } from './heliCamera.js'
+import { createHeliPilot } from './heliPilot.js'
 import { createHeliAudio } from './heliSound.js'
 import { mergeProp } from './mergeProp.js'
 import { nearStartArch, onPavement, pointAtS, roadDistance, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
 
-// Built by scripts/helicopter_blender.py: in meters, nose -X, painted in flat colors from palette.js.
+// An H120 built by scripts/helicopter_blender.py: in meters, nose -X, painted in flat colors from palette.js.
 const MODEL_URL = '/models/helicopter.glb'
-const MAIN_ROTOR_DISC_URL = '/textures/vfx/Spinning%20Helicopter%20Rotor%20Disc.png'
+// Three blades, made by scripts/rotor_disc_texture.py. Its first one lies along +X, like the hub's first arm.
+const MAIN_ROTOR_DISC_URL = '/textures/vfx/helicopter_rotor_disc.png'
 const TAIL_ROTOR_DISC_URL = '/textures/vfx/Snurrande%20rotor%20med%20metallnav.png'
 // Meters across. The tail one fits inside its ring in the fin.
-const MAIN_ROTOR_SPAN = 16.64
-const TAIL_ROTOR_SPAN = 1.45
+const MAIN_ROTOR_SPAN = 14.7
+const TAIL_ROTOR_SPAN = 1.9
 // 1 revolution per second. The disc textures already read as a blur.
 const MAIN_ROTOR_SPIN = Math.PI * 2
 const TAIL_ROTOR_SPIN = Math.PI * 2
@@ -53,7 +56,7 @@ const SKIM_ALT = 7.6
 const GROUND_CLEAR = 6
 const SIGHT_CLEAR = 2
 // His view is the camera's, which hangs this far under the root.
-const LENS_DROP = 2.1
+const LENS_DROP = 2.5
 const SIGHT_MAX = 55
 // Root height that keeps the skids about 1.2 m above the arch crown.
 const ARCH_CLEAR = 14
@@ -84,6 +87,10 @@ const COURSE_OMEGA = 0.6
 const COURSE_RATE = 20 * DEG
 // How far off he sounds, in meters, while the menu films him up close.
 const STAGE_HEAR = 50
+// And in the view through his lens in the race intro: a little further than in the flight, so its motors are heard.
+const LENS_HEAR = 30
+// He fills the picture in the close-up before it, and the sound too: times his usual level right beside the camera.
+export const CLOSE_BOOST = 2.5
 // Faster than this in one step is a cut, not flying.
 const TELEPORT_SPEED = 150
 
@@ -165,8 +172,20 @@ function smooth01(t) {
   return u * u * (3 - 2 * u)
 }
 
-// The windows are mirrors: this much of the sky straight on, and all of it at a glancing angle.
-const GLASS_MIRROR = 0.5
+// The windows show the cabin and the pilot, with the sky mirrored over them: this much of it straight on, and all of
+// it at a glancing angle. GLASS_TINT is how much of the cabin the smoked glass itself holds back.
+const GLASS_MIRROR = 0.11
+const GLASS_TINT = 0.18
+// How bright the lamps burn, as a multiple of their color. The bloom picks up what passes 1.28.
+const LAMP_GLOW = 2.6
+// The nose camera's lens is a full mirror from every side.
+const LENS_MIRROR = 1
+// It mostly faces down, where the folded sky alone is nearly black. So it shows sunlit sand near the horizon, fading
+// to this share straight below, with a little of the sky over it to keep it glassy.
+const LENS_LAND = 0xb08058
+const LENS_LAND_LIGHT = 0.55
+const LENS_LAND_BELOW = 0.12
+const LENS_LAND_SKY = 0.35
 // Brightest a reflection gets. Bloom starts at 1.28, and the sun in the glass would spread over the whole door.
 const GLASS_MOST = 1.1
 // Under the horizon there is no picture of the ground to show, so the sky is folded down and dimmed to this.
@@ -174,14 +193,37 @@ const GLASS_LAND = 0x8a7460
 
 // skyAt: the sky as the background draws it, along any direction (game/sky.js). The paint's roughness stays, so
 // the sun's own highlight is no larger than before.
-function glassMaterial(paint, skyAt) {
+function glassMaterial(paint, skyAt, lens = false) {
   const mat = new THREE.MeshStandardNodeMaterial({ color: paint.color, roughness: paint.roughness, metalness: 0 })
-  mat.name = 'HelicopterGlass'
+  mat.name = `Helicopter${paint.name}`
   const facing = positionWorldDirection.dot(normalWorld).abs().oneMinus()
-  const mirror = mix(GLASS_MIRROR, 1, facing.pow(3))
+  const mirror = mix(lens ? LENS_MIRROR : GLASS_MIRROR, 1, facing.pow(3))
   const { x, y, z } = reflectVector
-  const seen = skyAt(vec3(x, y.abs(), z)).mul(mix(color(GLASS_LAND), vec3(1), smoothstep(-0.12, 0.03, y)))
-  mat.emissiveNode = min(seen.mul(mirror), GLASS_MOST)
+  const sky = skyAt(vec3(x, y.abs(), z))
+  const land = lens
+    ? color(LENS_LAND).mul(LENS_LAND_LIGHT).mul(mix(1, LENS_LAND_BELOW, smoothstep(0, 0.75, y.negate()))).add(sky.mul(LENS_LAND_SKY))
+    : sky.mul(color(GLASS_LAND))
+  const seen = mix(land, sky, smoothstep(-0.12, 0.03, y))
+  const mirrored = min(seen.mul(mirror), GLASS_MOST)
+  if (lens) {
+    mat.emissiveNode = mirrored
+    return mat
+  }
+  // Blending scales everything by the opacity, so the reflection is lifted by as much to keep its strength.
+  const solid = mirror.oneMinus().mul(1 - GLASS_TINT).oneMinus()
+  mat.transparent = true
+  mat.depthWrite = false
+  mat.opacityNode = solid
+  mat.emissiveNode = mirrored.div(solid)
+  return aoNoReceiveBlended(mat)
+}
+
+// All the lamps in one draw. mergeProp has stored their colors per vertex.
+function lampMaterial() {
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0 })
+  mat.name = 'HelicopterLamps'
+  mat.colorNode = attribute('paint', 'vec3')
+  mat.emissiveNode = attribute('paint', 'vec3').mul(LAMP_GLOW)
   return mat
 }
 
@@ -193,13 +235,27 @@ export async function createHelicopter(scene, skyAt) {
   const tailRotor = part('TailRotor')
   const pan = part('GimbalPan')
   const tilt = part('GimbalTilt')
-  body.traverse((object) => {
+  visual.traverse((object) => {
     if (!object.isMesh) return
     object.castShadow = object.receiveShadow = true
-    if (object.material.name === 'Glass') object.material = glassMaterial(object.material, skyAt)
+    if (object.material.name !== 'Glass') return
+    // No shadow, so the sun gets into the cabin.
+    object.castShadow = false
+    object.renderOrder = 1
+    object.material = glassMaterial(object.material, skyAt)
   })
-  // Four draws for the whole ship: the body, its windows, and the two parts of the camera that move.
+  const lamps = mergeProp(part('Lamps'))
+  lamps.traverse((object) => {
+    if (object.isMesh) object.material = lampMaterial()
+  })
+  tilt.traverse((object) => {
+    if (object.isMesh && object.material.name === 'Lens') object.material = glassMaterial(object.material, skyAt, true)
+  })
+  // Eight draws for the ship: the body, its windows, its lamps, the hub, the fan, the two parts of the camera that
+  // move, and its lens.
   mergeProp(body)
+  mergeProp(mainRotor)
+  mergeProp(tailRotor)
   mergeProp(tilt)
   const ball = new Set()
   tilt.traverse((object) => ball.add(object))
@@ -210,8 +266,9 @@ export async function createHelicopter(scene, skyAt) {
   root.add(visual)
   scene.add(root)
   const gimbal = createHeliCamera(root, pan, tilt, part('GimbalLens'))
+  const pilot = await createHeliPilot(part('PilotSeat'))
 
-  // Spinning discs stand in for the blades.
+  // Spinning discs stand in for the blur of the blades.
   const loader = new THREE.TextureLoader()
   function addRotorDisc(hub, name, span, url, layFlat) {
     const map = loader.load(url)
@@ -275,6 +332,8 @@ export async function createHelicopter(scene, skyAt) {
   let armedCine = false
   // The heading he flew in to the grid on, or null if there was no run in.
   let approachYaw = null
+  // Which part of the opening he is in; it cuts between them.
+  let approachPart = 0
   let px = 0
   let py = HIGH_ALT
   let pz = 0
@@ -986,7 +1045,8 @@ export async function createHelicopter(scene, skyAt) {
       } else if (sample.approach && armedCine) {
         // The opening, to the green light: in to the grid, over it and on up the road, on a line of his own.
         const a = sample.approach
-        if (approachYaw === null) {
+        if (approachYaw === null || a.part !== approachPart) {
+          audio.cut()
           root.position.set(a.x, a.y, a.z)
           snapAttitude(a.yaw)
           // Already at speed, so already nose down.
@@ -997,11 +1057,18 @@ export async function createHelicopter(scene, skyAt) {
           pvz = (a.z - pz) / step
         }
         approachYaw = a.yaw
+        approachPart = a.part
         px = a.x
         py = a.y
         pz = a.z
         root.position.set(px, py, pz)
-        flyAttitude(a.yaw, step)
+        if (a.watch) {
+          // Close on his camera, any lean would swing it out of the picture.
+          heading.a = a.yaw
+          roll.a = a.bank
+          pitch.a = 0
+          applyAttitude()
+        } else flyAttitude(a.yaw, step)
         s = sample.s ?? s
         skim = 0
       } else if (sample.follow && Number.isFinite(sample.carX)) {
@@ -1036,16 +1103,23 @@ export async function createHelicopter(scene, skyAt) {
       hvx = pvx
       hvz = pvz
 
-      // The camera follows the player's truck wherever he is flying.
-      if (step > 0 && !staged) gimbal.track(sample.carX, sample.carY, sample.carZ, sample.yaw || 0, sample.speed || 0, step)
+      // The camera follows the player's truck wherever he is flying, except where the opening shows it looking about.
+      const posed = armedCine && sample.approach?.watch
+      if (step > 0 && !staged && posed) gimbal.look(posed)
+      else if (step > 0 && !staged) gimbal.track(sample.carX, sample.carY, sample.carZ, sample.yaw || 0, sample.speed || 0, step)
+
+      pilot.update(step, gimbal.aim)
 
       if (sample.listen) {
         const l = sample.listen
         // Right beside the menu's lens he would drown the music, so he sounds further off.
-        const far = staged ? Math.max(1, STAGE_HEAR / root.position.distanceTo(l)) : 1
+        const close = !staged && posed ? sample.approach.close : 0
+        const hear = staged ? STAGE_HEAR : posed && !close ? LENS_HEAR : 0
+        const far = Math.max(1, hear / root.position.distanceTo(l))
         audio.update(dt, l.x + (root.position.x - l.x) * far, l.y + (root.position.y - l.y) * far, l.z + (root.position.z - l.z) * far,
-          l, sample.paused || sample.silent)
+          l, sample.paused || sample.silent, close ? CLOSE_BOOST * close : 1)
       }
+      audio.camera(posed && !staged && !sample.paused && !sample.silent ? sample.approach.onLens : null)
     },
     // Hold him in a pose for the menu's shot of him, every frame: nose along `yaw`, leaning `bank` and `nose`
     // (down) in radians, his camera on `watch`. unstage() puts him back on his round of the lap.

@@ -69,8 +69,7 @@
 /* HUD size in the settings scales the race HUD on top of that (zoom multiplies), not the menus. */
 .hud .race, .hud .dock, .hud .countdown, .hud .callout, .hud .cam-note, .hud .skip-note { zoom: var(--hud-size, 1); }
 /* Each HUD part can be switched off in the settings (hud.js, PARTS). */
-.hud.no-pos .pos,
-.hud.no-lap .lap,
+.hud.no-pos .ranks,
 .hud.no-times .race-time,
 .hud.no-times .lap-time,
 .hud.no-best .best,
@@ -91,7 +90,7 @@
   transition: opacity 0.25s;
 }
 /* Small type inside a condensed parent takes the wider cut. */
-.menu p, .bubble-sm, .menu-label, .name-label, .seat, .seat-state, .lap, .chip, .best-k, .best-v, .cam-v, .speed-unit,
+.menu p, .bubble-sm, .menu-label, .name-label, .seat, .seat-state, .chip, .best-k, .best-v, .cam-v, .speed-unit,
 .health-pit, .nitro-label, .nitro-key, .watch-k, .watch-item, .watch-key, .set-label, .set-value { font-stretch: normal; }
 .hud, .hud * { pointer-events: none; }
 .menu, .menu * { pointer-events: auto; }
@@ -181,7 +180,7 @@
 .hud .btn.btn-alt:hover, .pause .btn.btn-alt:hover, .settings .btn.btn-alt:hover { background: var(--gloss-cream); }
 .menu .btn { width: 100%; box-sizing: border-box; padding: 13px 24px 12px; font-size: 30px; }
 .menu .btn + .btn { margin-top: 14px; }
-/* The menu's buttons and the difficulty behind RACE share one place, so the logo stays put between them. */
+/* The menu's buttons and the pages behind SOLO RACE and FRIEND RACE share one place, so the logo stays put between them. */
 .menu-pages { display: grid; width: 100%; }
 .menu-page { grid-area: 1 / 1; min-width: 0; visibility: hidden; }
 .menu-page.on { visibility: visible; }
@@ -357,6 +356,7 @@
 .slot-pick { display: flex; flex-direction: column; gap: 8px; }
 .slot-row { display: flex; justify-content: center; gap: 8px; }
 .slot-row .start-opt { min-width: 52px; text-align: center; }
+.fill-row { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 6px; }
 .seats { display: flex; flex-direction: column; gap: 10px; }
 .seat {
   display: flex;
@@ -483,7 +483,7 @@
 
 .finish { z-index: 5; }
 .finish-card { align-items: center; padding: 18px 40px 30px; text-align: center; }
-.finish-kicker, .lap, .chip {
+.finish-kicker, .chip {
   display: inline-block;
   padding: 6px 16px 5px;
   border: 3px solid var(--ink);
@@ -515,7 +515,7 @@
   transform: scale(0.95);
   will-change: transform;
 }
-/* Race readout: place and lap top left, times top right. */
+/* Race readout: the race order top left, times top right. */
 .race {
   position: absolute;
   top: var(--edge-y);
@@ -530,15 +530,33 @@
 .race-left { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
 .race-right { display: flex; flex-direction: column; align-items: flex-end; gap: 14px; }
 .race.on { display: flex; }
-.pos, .race-time, .lap-time, .speed, .nitro-label, .health-pit {
+.rank-n, .race-time, .lap-time, .speed, .nitro-label, .health-pit {
   -webkit-text-stroke: var(--line-sm) var(--ink);
   paint-order: stroke fill;
   text-shadow: var(--drop);
 }
-.pos { color: var(--cream); white-space: nowrap; }
-.pos-n { font-size: 72px; -webkit-text-stroke-width: var(--line-lg); letter-spacing: 0.01em; }
-.pos-of { margin-left: 8px; font-size: 32px; color: var(--gold); }
-.lap { font-size: 15px; }
+/* The race order: a card per driver, framed in the paint of their truck instead of ink, with the place beside it. ranks.js moves all of
+   it with GSAP and has the step between two cards. The one being followed is larger, with a cream ring. */
+.ranks { position: relative; width: 150px; }
+.rank { position: absolute; left: 0; top: 0; width: 64px; height: 64px; transform-origin: 0 0; }
+.rank-body { position: absolute; inset: 0; transform-origin: 50% 80%; will-change: transform; }
+.rank-frame { position: absolute; inset: 0; overflow: hidden; border: 4px solid var(--paint); border-radius: 16px; background: var(--cream); }
+.rank-frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.rank.is-focus .rank-frame { box-shadow: 0 0 0 3px var(--cream); }
+.rank-flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+.rank-ring { position: absolute; inset: 0; border: 4px solid #fff; border-radius: 16px; opacity: 0; }
+.rank-n { position: absolute; left: 56px; bottom: 2px; display: flex; align-items: baseline; color: var(--cream); font-size: 42px; line-height: 1; white-space: nowrap; transform-origin: 40% 60%; }
+.rank-n small { margin-left: 1px; font-size: 20px; }
+.rank.is-focus .rank-n { color: var(--gold); }
+/* Blown up: grey, at the bottom. */
+.rank.is-out .rank-frame { border-color: #6a635b; }
+.rank.is-out img { filter: grayscale(1) brightness(0.55); }
+.rank.is-out .rank-n { font-size: 28px; color: #ff5a48; }
+/* Speed lines behind a card that races in or gains. */
+.rank-streaks i { position: absolute; left: -190%; right: 60%; height: 7px; border-radius: 999px; background: var(--cream); transform: scaleX(0); transform-origin: 100% 50%; }
+.rank-streaks i:nth-child(1) { top: 16%; }
+.rank-streaks i:nth-child(2) { top: 46%; left: -260%; }
+.rank-streaks i:nth-child(3) { top: 76%; }
 .race-time { font-size: 56px; -webkit-text-stroke-width: var(--line-lg); color: var(--gold); }
 .lap-time { font-size: 32px; color: var(--cream); }
 .best, .cam {
@@ -568,7 +586,10 @@
 }
 .dock.is-hidden { display: none; }
 /* Nothing over the intro flight and the start lights: the whole race HUD comes in on GO (hud.js, setRace). */
-.hud:not(.is-live) .dock { display: none; }
+.hud:not(.is-live):not(.has-talker) .dock { display: none; }
+/* Over the opening flight only the card of who is talking shows. The rest keeps its place, as the card stands on it. */
+.hud:not(.is-live) .dock > :not(.dock-left),
+.hud:not(.is-live) .dock-left > :not(.driver-card) { visibility: hidden; }
 .dock-left { display: flex; align-items: flex-end; gap: 16px; }
 .dock-left { position: relative; }
 /* Who is talking, over the minimap (driverCard.js). GSAP moves it. */
@@ -651,17 +672,23 @@
   /* Only the road, no plate: hud.js draws it with its own outline. */
   filter: drop-shadow(var(--drop));
 }
-/* Big messages stand on this line, just above the speed number. Its width is the room they get: long ones shrink
+/* Big messages stand on this line, just above the speed number, or above the health bar with the number off
+   (--speed-room). On touch they stay up, clear of the round buttons. Its width is the room they get: long ones shrink
    to it (callouts.js), which keeps the truck in the middle clear. */
-.callout { position: absolute; left: 50%; right: var(--edge-x); bottom: calc(var(--edge-y) + 206px); z-index: 2; }
+.hud { --speed-room: 122px; }
+.hud.no-speed { --speed-room: 0px; }
+html.is-touch .hud { --speed-room: 122px; }
+.callout { position: absolute; left: 50%; right: var(--edge-x); bottom: calc(var(--edge-y) + 84px + var(--speed-room)); z-index: 2; }
 /* One message (callouts.js), the same look for all. GSAP moves all of it. --track: type this large needs no extra
    space between letters; callouts.js adds the optical kerning to it. */
 .co { --co: var(--gloss); position: absolute; right: 0; bottom: 0; width: max-content; font-size: 120px; --track: -0.005em; white-space: nowrap; }
 .co-fill, .co-shine { position: absolute; inset: 0; }
-.co span { display: inline-block; will-change: transform, opacity; }
+/* The padding keeps the gradient's slanted corners from being cut off. All layers have it, so they turn and scale round
+   the same point and stay exactly on top of each other. */
+.co span { display: inline-block; margin: -0.1em -0.2em; padding: 0.1em 0.2em; will-change: transform, opacity; }
 .co-ink { color: var(--ink); -webkit-text-stroke: var(--line-lg) var(--ink); text-shadow: var(--drop); }
-/* The gradient is per letter. The padding keeps the slanted corners from being cut off. */
-.co-fill span { margin: -0.1em -0.2em; padding: 0.1em 0.2em; background: var(--co); -webkit-background-clip: text; background-clip: text; color: transparent; }
+/* The gradient is per letter. */
+.co-fill span { background: var(--co); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .co-shine { color: #fff; }
 .co-shine span { opacity: 0; }
 /* All yellow, except bad news and warnings. */
@@ -691,7 +718,7 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
-/* The camera just switched to (hud.js, showCamera), above the status line's two lines. */
+/* The camera or song just switched to (hud.js, showCamera and showTrack), above the status line's two lines. */
 .cam-note {
   position: absolute;
   left: 50%;
@@ -713,6 +740,17 @@
   pointer-events: none;
 }
 .cam-note.on { opacity: 1; transform: translate(-50%, 0); }
+/* The song just switched to (showTrack): a music note in front of its name. */
+.cam-note.is-track::before {
+  content: '';
+  display: inline-block;
+  width: 15px;
+  height: 18px;
+  margin-right: 9px;
+  vertical-align: -2px;
+  background: var(--gold);
+  clip-path: path('M5 1.2 15 0v13.2a3 2.6 0 1 1-2.4-2.5V4.6L7.4 5.3v9.9A3 2.6 0 1 1 5 12.7z');
+}
 /* Spectating (hud.js, setWatching): whose truck, and what the keys do, bottom middle over the status line. */
 .watch {
   position: absolute;
@@ -1056,13 +1094,13 @@ html.is-touch .watch-legend { display: none; }
   .menu p { margin-bottom: 14px; font-size: 14px; }
   .accent { margin: 10px 0 8px; }
   .minimap { width: 100px; height: 100px; }
-  .driver-card { bottom: calc(100% + 10px); width: 120px; height: 120px; }
+  .driver-card { width: 120px; height: 120px; }
   .driver-frame { border-width: 4px; border-radius: 18px; }
   .driver-name { left: 10px; bottom: 8px; font-size: 22px; -webkit-text-stroke-width: var(--line-sm); }
-  .pos-n, .race-time, .speed { -webkit-text-stroke-width: var(--line-sm); }
-  .pos-n { font-size: 32px; }
-  .pos-of { font-size: 15px; }
-  .lap { padding: 3px 10px 2px; border-width: 2px; font-size: 10px; box-shadow: var(--drop); }
+  .race-time, .speed { -webkit-text-stroke-width: var(--line-sm); }
+  .ranks { zoom: 0.5; }
+  /* The order reaches down to the map's level, so who is talking stands beside the map. */
+  .driver-card { left: calc(100% + 12px); bottom: 0; }
   .race-time { font-size: 24px; }
   .lap-time, .best { display: none; }
   .cam { padding: 3px 9px 2px; border-width: 2px; font-size: 10px; line-height: 10px; box-shadow: var(--drop); }
@@ -1074,6 +1112,12 @@ html.is-touch .watch-legend { display: none; }
   .pause-card { gap: 8px; padding: 14px 18px; }
   .pause-card .btn { padding: 7px 18px 7px; font-size: 20px; }
   .pause-title { font-size: 34px; }
+  /* ELIMINATED holds up to three buttons. */
+  .finish.is-out .finish-card { padding: 12px 32px 20px; }
+  .finish.is-out .finish-title { margin-top: 12px; }
+  .finish.is-out .finish-sub { margin-top: 12px; font-size: 18px; }
+  .finish.is-out .btn { margin-top: 14px; padding: 7px 18px; font-size: 20px; }
+  .finish.is-out .btn + .btn { margin-top: 8px; }
   /* 3- and 4-driver cards are taller now that LEAVE is its own row: tighter gaps and a little more
      room so the button and its shadow stay inside the card. */
   .lobby .pause-card { gap: 4px; padding: 8px 16px 12px; max-height: calc(100vh - 16px); }
@@ -1082,7 +1126,7 @@ html.is-touch .watch-legend { display: none; }
   /* Match the card's smaller buttons so SETTINGS stays tappable and clear of the card. */
   .pause.lobby .btn.lobby-settings { padding: 7px 18px 7px; font-size: 20px; }
   /* Lengths here are divided by the zoom, so they stay in step with the rest. Touch: above the round buttons. */
-  .hud .callout { zoom: calc(var(--hud-size, 1) * 0.6); left: 40%; right: calc(var(--edge-x) / 0.6); bottom: calc((var(--edge-y) + 106px) / 0.6); }
+  .hud .callout { zoom: calc(var(--hud-size, 1) * 0.6); left: 40%; right: calc(var(--edge-x) / 0.6); bottom: calc((var(--edge-y) + 66px + var(--speed-room) * 0.328) / 0.6); }
   html.is-touch .hud .callout { bottom: calc((var(--edge-y) + 164px) / 0.6); }
   .chat { left: 16px; bottom: 150px; width: 250px; font-size: 13px; }
   html.is-touch .chat { bottom: auto; top: 190px; }
@@ -1095,6 +1139,7 @@ html.is-touch .watch-legend { display: none; }
   .seat-dot { width: 14px; height: 14px; border-width: 2px; }
   .seat-state { font-size: 10px; }
   .slot-pick { gap: 6px; }
+  .fill-row { margin-top: 0; }
   .slot-row .start-opt { min-width: 44px; padding: 6px 11px 5px; font-size: 12px; }
   .name-form { gap: 8px; }
   .name-input { padding: 8px 14px 7px; font-size: 18px; }
@@ -1253,11 +1298,10 @@ html.is-touch .watch-legend { display: none; }
 /* Race HUD: each corner slides in from its own edge as the race starts (and when H shows it again). */
 .race.on .race-left { animation: from-left 0.55s var(--ease-out) backwards; }
 .race.on .race-right { animation: from-right 0.55s var(--ease-out) backwards 0.08s; }
-.dock:not(.is-hidden) .dock-left { animation: from-left 0.55s var(--ease-out) backwards 0.14s; }
-.dock:not(.is-hidden) .gauges { animation: from-right 0.55s var(--ease-out) backwards 0.2s; }
+:where(.hud.is-live) .dock:not(.is-hidden) .dock-left { animation: from-left 0.55s var(--ease-out) backwards 0.14s; }
+:where(.hud.is-live) .dock:not(.is-hidden) .gauges { animation: from-right 0.55s var(--ease-out) backwards 0.2s; }
 @keyframes from-left { from { transform: translateX(-140px); opacity: 0; } }
 @keyframes from-right { from { transform: translateX(140px); opacity: 0; } }
-.pos.bump { transform-origin: 0 60%; }
 .best.bump { transform-origin: 100% 50%; }
 /* Health: a jolt when a hit costs something, and a hard blink while it burns. */
 .health.is-hit .nitro-track { animation: health-hit 0.34s var(--ease-out); }
@@ -1475,7 +1519,7 @@ html.is-touch .hud:not(.in-menu):not(.is-finished) .touch { display: block; }
 .t-pause { font-size: 18px; letter-spacing: -0.05em; }
 /* The HUD around the controls. */
 html.is-touch .dock { top: var(--edge-y); }
-html.is-touch .dock-left { position: absolute; left: 0; top: 124px; }
+html.is-touch .dock-left { position: absolute; left: 166px; top: 0; }
 /* The stick is under the map there, so the card stops beside it. */
 html.is-touch .driver-card { left: calc(100% + 12px); top: 0; bottom: auto; }
 html.is-touch .gauges { position: absolute; left: 50%; bottom: 0; align-items: center; transform: translateX(-50%); }
@@ -1491,7 +1535,8 @@ html.is-touch .pause-hint, html.is-touch .settings-hint, html.is-touch .nitro-ke
 html.is-touch .tag-touch { display: inline; }
 html.is-touch .wire-hud { top: 76px; }
 @media (max-height: 500px) {
-  html.is-touch .dock-left { top: 68px; }
+  /* The map stands beside the race order. */
+  html.is-touch .dock-left { left: 84px; top: 0; }
   html.is-touch .status { bottom: calc(var(--edge-y) + 66px); }
   html.is-touch .cam-note { bottom: calc(var(--edge-y) + 106px); }
   .skip-note { font-size: 16px; }
@@ -1517,14 +1562,12 @@ html.is-touch .wire-hud { top: 76px; }
 
 /* ---------- Phones held upright (9:16) ----------
    Sizes here are for a screen 390 px wide; hud.js (fitUi) scales them to the phone. While racing only what the
-   race needs is up: place, lap, map, clock and speed at the top, and the controls. */
+   race needs is up: race order, map, clock and speed at the top, and the controls. */
 @media (max-width: 600px) and (orientation: portrait) {
   :root { --edge-x: 14px; --edge-y: 12px; }
 
-  .pos-n, .race-time, .speed { -webkit-text-stroke-width: var(--line-sm); }
-  .pos-n { font-size: 30px; }
-  .pos-of { margin-left: 3px; font-size: 14px; }
-  .lap { padding: 3px 9px 2px; border-width: 2px; font-size: 9px; box-shadow: var(--drop); }
+  .race-time, .speed { -webkit-text-stroke-width: var(--line-sm); }
+  .ranks { zoom: 0.44; }
   .race-time { font-size: 21px; line-height: 30px; }
   .lap-time, .best { display: none; }
   .cam { padding: 3px 8px 2px; border-width: 2px; font-size: 9px; line-height: 9px; box-shadow: var(--drop); }
@@ -1534,7 +1577,7 @@ html.is-touch .wire-hud { top: 76px; }
   .race-left, .race-right { gap: 8px; }
 
   .dock, html.is-touch .dock { top: var(--edge-y); }
-  .dock-left, html.is-touch .dock-left { position: absolute; left: -4px; top: 64px; }
+  .dock-left, html.is-touch .dock-left { position: absolute; left: -4px; top: 140px; }
   .minimap { width: 76px; height: 76px; }
   .gauges, html.is-touch .gauges { position: absolute; left: auto; right: 0; top: 38px; bottom: auto; gap: 8px; align-items: flex-end; transform: none; }
   html.is-touch .dock:not(.is-hidden) .gauges { animation-name: from-right; }
@@ -1578,7 +1621,7 @@ html.is-touch .wire-hud { top: 76px; }
   .t-nitro.is-lost::before { --slide-ink: #ff3b2b; animation: ring-lost 0.75s linear both; }
   @keyframes ring-lost { 0%, 48%, 96% { --slide-ink: #ff3b2b; } 24%, 72%, 100% { --slide-ink: rgba(20, 18, 16, 0.7); } }
   .t-nitro.is-low::before { background: conic-gradient(#ff4a36 var(--charge, 360deg), rgba(20, 18, 16, 0.7) 0); }
-  /* Level with the place and the clock. */
+  /* Level with the race order and the clock. */
   .touch-top { top: calc(var(--edge-y) + 13px); }
   .tbtn-sm { position: relative; width: 32px; height: 32px; border-width: 3px; font-size: 9px; box-shadow: var(--drop); }
   /* Small to look at, still a full thumb to hit. */

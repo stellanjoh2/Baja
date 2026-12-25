@@ -10,7 +10,7 @@ const LOOK_KEYS = new Set([
   'brightness', 'colour', 'bloom', 'ambientOcclusion', 'sunFlare', 'lensDirt', 'tiltShift', 'vignette',
   'aberration', 'haze', 'wind',
 ])
-const SOUND_KEYS = new Set(['sound', 'masterVolume', 'music', 'musicVolume', 'engineVolume', 'sfxVolume', 'worldVolume'])
+const SOUND_KEYS = new Set(['sound', 'masterVolume', 'music', 'musicVolume', 'track', 'engineVolume', 'sfxVolume', 'worldVolume'])
 const SHADOW_SIZE = { low: 1024, medium: 2048, high: 2560 }
 
 // The tuner's look with the player's settings on top. An effect switched off is set to the value that
@@ -61,6 +61,7 @@ export function connectSettings({ sun, juice, refreshLook, fitView, debug }) {
         world: settings.worldVolume / 100,
       })
       juice.setMuted(!settings.sound)
+      juice.setTrack(settings.track)
       // Only on a change: turning music on starts it, and that should not happen on every volume nudge.
       if (juice.isMusicOn() !== settings.music) juice.setMusicOn(settings.music)
     }

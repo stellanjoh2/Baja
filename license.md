@@ -128,13 +128,19 @@ Work by others used in this game.
 - **File:** `public/sounds/soundtrack.opus`
 - **Changes:** made louder, and the ending folded over the start so it loops without a gap
 
+- **Title:** Arcade Action
+- **Author:** stellis666, made with Suno on 2026-12-25 (from the file's own tags)
+- **License:** not checked yet, as above
+- **File:** `public/sounds/arcade-action.opus`, from Suno's WAV
+- **Changes:** made louder, cut to 40 bars, and the ending folded over the start so it loops without a gap
+
 ## Nitro reward sound (placeholder)
 
 - **Title:** [WarpDrive_02.wav](https://freesound.org/people/LittleRobotSoundFactory/sounds/270554/)
 - **Author:** [LittleRobotSoundFactory](https://freesound.org/people/LittleRobotSoundFactory/), on Freesound
 - **License:** [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
-- **File:** `public/sounds/270554__littlerobotsoundfactory__warpdrive_02.wav`
-- **Changes:** none
+- **File:** `public/sounds/270554__littlerobotsoundfactory__warpdrive_02.opus`
+- **Changes:** compressed
 
 "WarpDrive_02.wav" (https://freesound.org/people/LittleRobotSoundFactory/sounds/270554/) by LittleRobotSoundFactory
 (https://freesound.org/people/LittleRobotSoundFactory/) is licensed under CC BY 4.0
@@ -266,7 +272,7 @@ Work by others used in this game.
 - **Author:** [Sassaby](https://freesound.org/people/Sassaby/), on Freesound
 - **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 - **File:** `public/sounds/desert-wind.opus`
-- **Changes:** cut and compressed
+- **Changes:** cut to a 40-second loop, evened out in level, and compressed
 
 ## Exhaust pop
 
@@ -317,11 +323,18 @@ Work by others used in this game.
 
 ## Rival voices
 
-- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_v4`, on the free plan, 2026-12-24 and 25
-- **Files:** the 154 lines in `public/sounds/voices/`
-- **Voices:** Vega, Rook and Moss are designed for the game. Buzz is "Jacob L." from the ElevenLabs library.
-- **License:** non-commercial use only, by [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for the free plan (read 2026-12-24). Before the game earns money, ask ElevenLabs whether a paid plan covers these recordings or make them again on one.
+- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_v4`: 154 lines on the free plan, 2026-12-24 and 25, and the 37 newest (`*_exploded_*`, `*_shock_*`, `*_ready_1`, `buzz_welcome_1`) on the Starter plan, 2026-12-25
+- **Files:** the 191 lines in `public/sounds/voices/`
+- **Voices:** Vega, Rook and Moss are designed for the game. Buzz is "Jacob L." and Nico is "VALF" (Anime Protagonist), both from the ElevenLabs library.
+- **License:** the 154 lines from the free plan are for non-commercial use only, by [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for the free plan (read 2026-12-24). Before the game earns money, ask ElevenLabs whether a paid plan covers these recordings or make them again on one.
 - **Changes:** cut into one file per line, trimmed, and packed as AAC. The full recordings are in `originals/voices/`.
+
+## Interface sounds
+
+- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_text_to_sound_v3`, on the Starter plan, 2026-12-25
+- **File:** `public/sounds/ui.opus`, 28 sounds
+- **License:** [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for paid plans. Check them before release.
+- **Changes:** trimmed, leveled, a few repitched, and packed into one file by `scripts/ui_sounds.py`. All takes are in `originals/sounds/ui/`.
 
 ## Driver pictures
 
@@ -329,3 +342,20 @@ Work by others used in this game.
 - **Made with:** an image generator, by the project's owner, 2026-12-24. Which one is not recorded yet.
 - **License:** check the generator's terms before release
 - **Changes:** cropped square, resized to 600 px and packed as WebP. The originals are in `originals/textures/drivers/`.
+
+## Race drivers
+
+- **Files:** `public/models/driver_head_nico.glb` and `public/models/driver_body.glb`
+- **Made with:** Meshy AI, by the project's owner, 2026-12-25
+- **License:** check Meshy's terms for the plan they were made on before release
+- **Changes:** the head is cut at the neck and thinned from 3.1 million to about 1,200 triangles by `scripts/driver_head_blender.py`.
+  The body lost its own head, was fitted to the truck and thinned from 15,000 to about 840 triangles by
+  `scripts/driver_body_blender.py`. Both have their colors baked to 512 px. The originals are in `originals/3d models/`.
+
+## Helicopter pilot
+
+- **File:** `public/models/heli_pilot.glb`
+- **Made with:** Meshy AI, by the project's owner, 2026-12-25
+- **License:** check Meshy's terms for the plan it was made on before release
+- **Changes:** thinned from 12,800 to 388 triangles, shins lengthened, head made separate and colors baked to 256 px by
+  `scripts/heli_pilot_blender.py`. The original is in `originals/3d models/`.

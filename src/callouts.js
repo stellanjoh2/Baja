@@ -3,7 +3,7 @@
 // rest wait their turn, or are dropped once they are old news. Which one to say and when is decided in
 // game/raceCallouts.js, simulate.js and net/friendRace.js.
 import { gsap } from 'gsap'
-import { uiSound } from './uiSound.js'
+import { onScreen, uiSound } from './uiSound.js'
 
 // Seconds on screen, the way in included: longer for a longer text.
 const showFor = (text) => 1.1 + 0.06 * text.length
@@ -15,6 +15,10 @@ const HANDOVER = 0.36
 const REWARD_DELAY = 0.13
 // A message of priority 2 that a reward pushed off sooner than this comes back after it.
 const READ = 0.9
+// The way in: how oversized the letters start, how long they stay white (seconds), and the glow around the white.
+const PUNCH = 1.45
+const FLASH_HOLD = 0.28
+const FLASH_GLOW = '0 0 0.22em rgba(255, 255, 255, 0.9)'
 
 // Optical kerning: how much closer a pair of capitals stands, in em, so all gaps look alike. The font has almost
 // none of its own. Measured on the letter shapes by scripts/optical_kerning.py.
@@ -59,18 +63,24 @@ function build(parent, text, kind) {
 }
 
 // It races in from the right edge and brakes hard above the speed number. The letters arrive one after the other,
-// thrown back by the speed, and sway to a stop like a truck on soft springs. Then a glint runs along them.
+// thrown back by the speed, and sway to a stop like a truck on soft springs. They come in oversized and white-hot,
+// slam down to size, and the white burns off into the colour, letter by letter.
 function enter(tl, { root, ink, fill, shine, streaks, away }) {
   // The start pose is set at once: with from(), one tween's start undid the other's.
   gsap.set(root, { x: away })
-  gsap.set([...ink, ...fill, ...shine], { x: 170, skewX: -42, transformOrigin: '50% 100%' })
+  gsap.set([...ink, ...fill, ...shine], { x: 170, skewX: -42, scale: PUNCH, transformOrigin: '50% 100%' })
+  gsap.set(shine, { opacity: 1, textShadow: FLASH_GLOW })
   tl.to(root, { x: 0, duration: 0.42, ease: 'power3.out' }, 0)
   for (const layer of [ink, fill, shine]) {
     tl.to(layer, { x: 0, duration: 0.5, stagger: { amount: 0.16 }, ease: 'back.out(1.5)' }, 0)
     tl.to(layer, { skewX: 0, duration: 0.95, stagger: { amount: 0.16 }, ease: 'elastic.out(1.1, 0.42)' }, 0.14)
+    tl.to(layer, { scale: 0.9, duration: 0.24, stagger: { amount: 0.16 }, ease: 'power2.in' }, 0)
+    tl.to(layer, { scale: 1, duration: 0.3, stagger: { amount: 0.16 }, ease: 'back.out(3)' }, 0.24)
   }
   tl.fromTo(streaks, { scaleX: 1 }, { scaleX: 0, duration: 0.4, stagger: 0.05, ease: 'power2.inOut' }, 0.1)
-  glint(tl, shine, 0.25, 1, 0.55)
+  tl.to(shine, { opacity: 0, duration: 0.3, stagger: { amount: 0.16 }, ease: 'power2.in' }, FLASH_HOLD)
+  // The later glints of a warning are plain white, without the glow.
+  tl.set(shine, { textShadow: 'none' }, FLASH_HOLD + 0.5)
 }
 
 // The white copy of the letters lights up and fades, one after the other.
@@ -167,8 +177,11 @@ export function createCallouts(parent, calm) {
     current = { ...build(parent, text, kind), text, priority, bad, from: now, until, tl: null }
     drawn.add(current)
     // No sound for a message the player can't see: callouts or the HUD off, crash and helicopter shots.
-    if (current.root.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true) {
+    if (onScreen(current.root)) {
       if (priority === 3) uiSound.warn()
+      else if (bad) uiSound.fail()
+      else if (reward) uiSound.reward(delay)
+      else if (/\bLAPS?\b/.test(text)) uiSound.lap()
       else uiSound.callout()
     }
     if (!calm()) {

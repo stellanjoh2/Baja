@@ -1,12 +1,12 @@
 // The five people of a pit crew. One runs out with an extinguisher as a truck comes in, and puts the fire out from in
 // front of it. Once nothing burns they plug the nitro hose into its nose. The other four wait beside its box with a new wheel each until that is done, and change one wheel each.
-// Then they all cheer it off and run home. They are ordinary spectators (crowd.js), moved by hand for as long as it
+// The two on each side then share one high five, and they all run home. They are ordinary spectators (crowd.js), moved by hand for as long as it
 // lasts. How they move is in crewMoves.js, and what they carry is drawn by kit.js.
 import * as THREE from 'three/webgpu'
 import { terrainHeight } from '../track.js'
 import { CORNERS } from '../truck.js'
 import { BAY_LAT, BOX_LAT, boxPose, PUMP } from './bays.js'
-import { carry, change, cheer, cheerCan, CREW_SCALE, DOUSE, DROP, FAR, fetch, FUEL, FUEL_ONLY, GRAB, HOLD, hold, holstered, HOP, LAID, LENGTH, NEW_AT, OLD_AT, PLUG, plug, PULL, SEAT, SPRAY, spray, standBy, SWEEP, WAITING } from './crewMoves.js'
+import { bring, carry, change, CREW_SCALE, DOUSE, DROP, FAR, fetch, FIVE, FUEL, FUEL_ONLY, GRAB, HOLD, hold, holstered, LAID, LENGTH, MEET, NEW_AT, OLD_AT, PLUG, plug, PULL, SEAT, SPRAY, spray, standBy, SWEEP, WAITING, waitWithNozzle } from './crewMoves.js'
 import { GAPS, WHEELS } from './guns.js'
 import { createKit } from './kit.js'
 import { advanceNitro } from './nitro.js'
@@ -18,9 +18,11 @@ const SPRINT = 15
 // Half the room they leave a truck: beside it, and past its ends (m).
 const SIDE = 1.9
 const END = 3.4
-// Seconds of cheering after it drives off, and how long the old wheels take to go.
-const CHEER = 1.6
+// Seconds they stay after it drives off, enough for the high five, and how long the old wheels take to go.
+const STAY = 1.7
 const TIDY = 0.35
+// How far from the truck's side they meet for the high five (m), clear of the old wheels on the ground.
+const MEET_OUT = 2.15
 // They go back if the truck they ran out for does not come (s).
 const GIVE_UP = 2
 // The old wheel's flight to the ground (s), and how high it lies.
@@ -29,15 +31,20 @@ const LYING = 0.17
 // Where the one with the extinguisher stands to use it, and out of the truck's way before and after, on the tents' side.
 // In truck space (x is left), from the middle of the box.
 const FRONT = { x: -0.5, z: 4.3 }
-const ASIDE = { x: -2.3, z: 5.4 }
+const ASIDE = { x: -2.05, z: 5.4 }
 // Where the hose goes into the truck's nose, where they stand for it (at an angle, so the camera sees it), and where the hose leaves the pump (y: over the
 // ground). The can is put down beside it.
 const PORT = { x: -0.5, z: 2.4 }
-const NOSE = { x: -1.22, z: 3.09 }
+const NOSE = { x: -1.27, z: 3.13 }
 const OUTLET = { x: BAY_LAT + PUMP.l - BOX_LAT + 0.1, y: 1.07, z: PUMP.f }
 const PUT_DOWN = { x: -3.35, z: 4.75 }
 // How fast the liquid runs through the hose, and drains again (hoses/s).
 const FLOW = 2.6
+// Where the hose comes to the ground beside its holder: how far to the left (radians, 0 is straight ahead) and how far out
+// (model m). Carried on the left, and on the road side at the truck, where the camera sees it. It swings over in front of
+// them, at this rate (1/s).
+const TRAIL = { left: 1.35, right: -0.75, out: 0.78 }
+const SWING = 18
 // The middle of the hood, and how far the horn's mouth is from the hand (model m).
 const HOOD_Z = 1.35
 const MOUTH = 0.34
@@ -59,7 +66,7 @@ export function createCrew(crew, scene, wheel) {
     // Where the extinguisher's mouth is and points, while it runs.
     jet: { on: false, x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0 },
     // How far the liquid has come through the hose, 0 to 1, and seconds of pumping.
-    full: 0, pumped: 0,
+    full: 0, pumped: 0, swing: 0,
     fire: false, on: false, coming: 0, work: null, left: null, spots: null, truck: null,
   }))
 
@@ -80,12 +87,14 @@ export function createCrew(crew, scene, wheel) {
     const pose = boxPose(team.bay)
     const sin = Math.sin(pose.yaw)
     const cos = Math.cos(pose.yaw)
+    // The two on one side, for the high five: who has come over, and seconds into it.
+    const pairs = { 1: { here: new Set(), five: 0 }, [-1]: { here: new Set(), five: 0 } }
     const spots = WHEELS.map((at, i) => {
       const side = Math.sign(at.x)
       const x = side * (1 + reach)
       const ox = side * cos
       const oz = -side * sin
-      return { wheel: i, side, x: pose.x + cos * x + sin * at.z, z: pose.z - sin * x + cos * at.z, ox, oz, yaw: Math.atan2(-ox, -oz), box: pose }
+      return { wheel: i, side, pair: pairs[side], x: pose.x + cos * x + sin * at.z, z: pose.z - sin * x + cos * at.z, ox, oz, yaw: Math.atan2(-ox, -oz), box: pose }
     })
     let best = null
     let least = Infinity
@@ -262,13 +271,24 @@ export function createCrew(crew, scene, wheel) {
     }
   }
 
+  // Done: over to the other one on their side of the truck, one high five, and nothing more.
   function celebrate(team, person, spot, dt) {
-    if (team.left !== null && team.left <= 0) return goHome(person, dt)
-    goTo(person, dt, ...standAt(spot, 1.6), 1.6)
-    person.wyaw += turnTo(person.wyaw, spot.yaw) * (1 - Math.exp(-12 * dt))
-    person.hop = ((person.hop ?? 0) + dt) % HOP
-    pose(person, 'Cheer', person.hop)
-    drawGun(person, cheer(person.hop).gun)
+    const { pair } = spot
+    if (team.left !== null && team.left <= 0 && !(pair.five > 0 && pair.five < FIVE)) return goHome(person, dt)
+    drawGun(person, holstered)
+    const other = team.spots.find((o) => o.pair === pair && o !== spot)
+    // The way to the other one.
+    const far = Math.hypot(other.x - spot.x, other.z - spot.z)
+    const ax = (other.x - spot.x) / far
+    const az = (other.z - spot.z) / far
+    const x = (spot.x + other.x) / 2 + spot.ox * MEET_OUT - ax * MEET.ahead + az * MEET.right
+    const z = (spot.z + other.z) / 2 + spot.oz * MEET_OUT - az * MEET.ahead - ax * MEET.right
+    if (!goTo(person, dt, x, z, WALK)) return act(person, 'Run', 0.75)
+    person.wyaw += turnTo(person.wyaw, Math.atan2(ax, az)) * (1 - Math.exp(-16 * dt))
+    pair.here.add(person)
+    if (pair.here.size === 2) pair.five += dt / 2
+    if (pair.five > 0 && pair.five < FIVE) pose(person, 'HighFive', pair.five)
+    else act(person, 'Idle', 1)
   }
 
   function walkHome(person, dt, clip) {
@@ -298,6 +318,8 @@ export function createCrew(crew, scene, wheel) {
   const outlet = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const slack = new THREE.Vector3()
+  const trail = new THREE.Vector3()
+  const past = new THREE.Vector3()
   // The nozzle in their hands and the hose from the pump to it.
   function drawNozzle(team, person, [x, y, z, up, turn]) {
     euler.set(-up, person.wyaw + turn, 0)
@@ -306,10 +328,16 @@ export function createCrew(crew, scene, wheel) {
     ahead.set(0, 0, 1).applyQuaternion(quat)
     const [ox, oz] = besideBox(team.spots[0].box, OUTLET)
     outlet.set(ox, terrainHeight(ox, oz) + OUTLET.y, oz)
-    // Its slack lies on the side of the road, in front of them.
+    // Its slack lies on the side of the road.
     const { yaw } = team.spots[0].box
     slack.set(Math.cos(yaw) + Math.sin(yaw) * 0.5, 0, Math.cos(yaw) * 0.5 - Math.sin(yaw))
-    kit.nitro(outlet, place.addScaledVector(ahead, -0.16 * CREW_SCALE), ahead, slack, footing(person) + 0.03, team.full, team.pumped)
+    // Round their side to the pump, never through them.
+    const angle = TRAIL.left + (TRAIL.right - TRAIL.left) * team.swing
+    toWorld(person, [Math.sin(angle) * TRAIL.out, 0, Math.cos(angle) * TRAIL.out], trail)
+    past.subVectors(outlet, trail).setY(0).normalize()
+    past.x -= Math.cos(person.wyaw) * team.swing
+    past.z += Math.sin(person.wyaw) * team.swing
+    kit.nitro(outlet, place.addScaledVector(ahead, -0.16 * CREW_SCALE), ahead, trail, past.normalize(), slack, footing(person) + 0.03, team.full, team.pumped)
   }
 
   // The same person with the nitro hose: waits by the pump, plugs it into the truck's nose, and pulls it out in time.
@@ -320,18 +348,19 @@ export function createCrew(crew, scene, wheel) {
     const times = team.fire ? FUEL : FUEL_ONLY
     const atTruck = left === null && t !== null && t >= times.go && t < times.until
     const there = goTo(person, dt, ...besideBox(box, atTruck ? NOSE : ASIDE), RUN)
-    let now = fetch()
+    let now = bring()
     let plugged = false
     if (there) {
       const [x, z] = besideBox(box, atTruck ? PORT : { x: 0, z: HOOD_Z })
       const off = turnTo(person.wyaw, Math.atan2(x - person.wx, z - person.wz))
       person.wyaw += off * (1 - Math.exp(-22 * dt))
       person.hop = (person.hop ?? 0) + dt
-      const [name, move, length] = atTruck ? ['Plug', plug, PLUG] : left !== null ? ['Cheer', cheerCan, HOP] : ['StandBy', standBy, HOLD]
+      const [name, move, length] = atTruck ? ['Plug', plug, PLUG] : ['WaitNozzle', waitWithNozzle, HOLD]
       now = move(person.hop % length)
       pose(person, name, person.hop % length)
       plugged = atTruck && Math.abs(off) < 0.2
-    } else act(person, 'Fetch', 1.4)
+    } else act(person, 'Bring', 1.4)
+    team.swing += ((atTruck ? 1 : 0) - team.swing) * (1 - Math.exp(-SWING * dt))
     const flowing = plugged && t >= times.from
     if (flowing) team.pumped += dt
     team.full = Math.max(0, Math.min(1, team.full + (flowing ? FLOW : -FLOW) * dt))
@@ -377,7 +406,7 @@ export function createCrew(crew, scene, wheel) {
     person.wyaw += toHood * (1 - Math.exp(-18 * dt))
     person.hop = (person.hop ?? 0) + dt
     const spraying = inFront && Math.abs(toHood) < 0.25 && t >= SPRAY.from && t < SPRAY.until
-    const [name, move, length] = spraying ? ['Spray', spray, SWEEP] : left !== null ? ['Cheer', cheerCan, HOP] : ['StandBy', standBy, HOLD]
+    const [name, move, length] = spraying ? ['Spray', spray, SWEEP] : ['StandBy', standBy, HOLD]
     const now = move(person.hop % length)
     pose(person, name, person.hop % length)
     drawCan(person, now, person.grown)
@@ -450,7 +479,7 @@ export function createCrew(crew, scene, wheel) {
       }
       for (const person of team.all) Object.assign(person, { home: false, there: false, empty: false, grown: 0, hop: undefined })
       showWheels(team)
-      Object.assign(team, { on: true, fire, full: 0, pumped: 0, work: null, left: null, spots: plan(team), truck: null })
+      Object.assign(team, { on: true, fire, full: 0, pumped: 0, swing: 0, work: null, left: null, spots: plan(team), truck: null })
     },
     // It stands still. rig: from rigTruck in truck.js. at: where the clock of pitStop.js starts.
     work(bay, rig, at = 0) {
@@ -463,7 +492,7 @@ export function createCrew(crew, scene, wheel) {
       const team = teams[bay]
       if (!team?.on) return
       showWheels(team)
-      team.left = CHEER
+      team.left = STAY
     },
     reset() {
       for (const team of teams) if (team.on) free(team)

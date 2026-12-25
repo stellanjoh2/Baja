@@ -2,11 +2,12 @@ import './hud.css'
 import { assetUrl } from './assetUrl.js'
 import { createCallouts } from './callouts.js'
 import { createDriverCard } from './driverCard.js'
+import { createRanks } from './ranks.js'
 import { createDevMenu } from './devMenu.js'
 import { BLUE, CREAM, GREEN, RED, YELLOW, css } from './palette.js'
 import { onSettings, resetSettings, SECTIONS, setSetting, settings } from './settings.js'
 import { createTouchControls } from './touchControls.js'
-import { uiSound } from './uiSound.js'
+import { onScreen, uiSound } from './uiSound.js'
 
 const DIFFICULTY_KEY = 'bounce-club-difficulty'
 // The outline colour of the interface (--ink in index.html).
@@ -83,15 +84,13 @@ export function createHud(startNames = []) {
   const tagline = add('p', null, menu, 'Three laps. Three rivals. ')
   add('span', 'tag-keys', tagline, 'Shift for nitro.')
   add('span', 'tag-touch', tagline, 'Hold NITRO to boost.')
-  // Two pages of buttons in one place: the menu itself, and the difficulty that RACE asks for.
+  // Pages of buttons in one place, one shown at a time: the menu itself, and what SOLO RACE and FRIEND RACE open.
   const menuPages = add('div', 'menu-pages', menu)
   const mainPage = add('div', 'menu-page on', menuPages)
-  const playBtn = add('button', 'btn btn-go', mainPage, 'RACE')
+  const playBtn = add('button', 'btn btn-go', mainPage, 'SOLO RACE')
   playBtn.type = 'button'
-  const createBtn = add('button', 'btn btn-alt', mainPage, 'CREATE LOBBY')
-  createBtn.type = 'button'
-  const joinMenuBtn = add('button', 'btn btn-alt', mainPage, 'JOIN LOBBY')
-  joinMenuBtn.type = 'button'
+  const friendBtn = add('button', 'btn btn-alt', mainPage, 'FRIEND RACE')
+  friendBtn.type = 'button'
   const autoBtn = add('button', 'btn btn-alt', mainPage, 'AUTO-RACE')
   autoBtn.type = 'button'
   const menuSettingsBtn = add('button', 'btn btn-alt', mainPage, 'SETTINGS')
@@ -108,6 +107,15 @@ export function createHud(startNames = []) {
   })
   const levelBackBtn = add('button', 'btn btn-alt', levelPage, 'BACK')
   levelBackBtn.type = 'button'
+  const friendPage = add('div', 'menu-page', menuPages)
+  friendPage.inert = true
+  add('div', 'menu-label', friendPage, 'Friend race')
+  const createBtn = add('button', 'btn btn-go', friendPage, 'CREATE LOBBY')
+  createBtn.type = 'button'
+  const joinMenuBtn = add('button', 'btn btn-alt', friendPage, 'JOIN LOBBY')
+  joinMenuBtn.type = 'button'
+  const friendBackBtn = add('button', 'btn btn-alt', friendPage, 'BACK')
+  friendBackBtn.type = 'button'
   // The last choice is kept. It is the yellow button, and what driving off the menu starts.
   let difficulty = 'hard'
   try { if (localStorage.getItem(DIFFICULTY_KEY) === 'easy') difficulty = 'easy' } catch {}
@@ -120,27 +128,34 @@ export function createHud(startNames = []) {
     try { localStorage.setItem(DIFFICULTY_KEY, level) } catch {}
   }
   setDifficulty(difficulty)
-  const levelsOpen = () => levelPage.classList.contains('on')
-  function showLevels(open) {
-    if (levelsOpen() === open) return
+  let menuPage = mainPage
+  function showPage(page) {
+    if (menuPage === page) return
     // Swapped by hand, the buttons don't wait for the logo as they do when the whole menu plays in.
     menuPages.style.setProperty('--after', 0)
-    mainPage.classList.toggle('on', !open)
-    levelPage.classList.toggle('on', open)
-    mainPage.inert = open
-    levelPage.inert = !open
+    menuPage = page
+    for (const each of menuPages.children) {
+      each.classList.toggle('on', each === page)
+      each.inert = each !== page
+    }
   }
   function openLevels() {
-    showLevels(true)
+    showPage(levelPage)
     levelBtns.find((btn) => btn.dataset.level === difficulty).focus({ preventScroll: true })
   }
-  function closeLevels() {
-    if (!levelsOpen()) return
-    showLevels(false)
-    playBtn.focus({ preventScroll: true })
+  function openFriends() {
+    showPage(friendPage)
+    createBtn.focus({ preventScroll: true })
+  }
+  // Back to the first page, onto the button that opened this one.
+  function closePage() {
+    if (menuPage === mainPage) return
+    const opener = menuPage === friendPage ? friendBtn : playBtn
+    showPage(mainPage)
+    opener.focus({ preventScroll: true })
   }
   // Space presses the button in focus here. Left to the game it would drive off on the last choice (input.js).
-  levelPage.addEventListener('keydown', (event) => {
+  for (const page of [levelPage, friendPage]) page.addEventListener('keydown', (event) => {
     if (event.code !== 'Space') return
     event.preventDefault()
     event.stopPropagation()
@@ -152,6 +167,7 @@ export function createHud(startNames = []) {
   stagger(menu)
   stagger(mainPage)
   stagger(levelPage)
+  stagger(friendPage)
   // The menu plays in again as the loading screen leaves (loading.js), so it isn't spent behind it.
   window.addEventListener('bounce:ready', () => {
     if (!menu.classList.contains('is-hidden')) replay(menu, 'is-in')
@@ -160,17 +176,14 @@ export function createHud(startNames = []) {
   const countdown = add('div', 'countdown', root)
   const gantry = add('div', 'lights', countdown)
   const lamps = [0, 1, 2].map(() => add('span', 'lamp', gantry))
-  // Race readout, split as racing games do: place and lap top left, times top right.
+  // Race readout, split as racing games do: the race order top left, times top right.
   // Everything that moves with the driving (setMotion) sits on this pane. The start lights, the nametag, the
   // touch controls and the cards stay still, outside it.
   const pane = add('div', 'hud-pane', root)
   const race = add('div', 'race', pane)
   const raceLeft = add('div', 'race-left', race)
   const raceRight = add('div', 'race-right', race)
-  const posEl = add('div', 'pos', raceLeft)
-  const posN = add('span', 'pos-n', posEl)
-  const posOf = add('span', 'pos-of', posEl)
-  const lapEl = add('div', 'lap', raceLeft)
+  const ranks = createRanks(raceLeft, calm)
   const raceTimeEl = add('div', 'race-time', raceRight)
   const lapTimeEl = add('div', 'lap-time', raceRight)
   const bestEl = add('div', 'best', raceRight)
@@ -201,6 +214,10 @@ export function createHud(startNames = []) {
     spectateBtn.blur()
     spectateFn?.()
   })
+  // Only when the player is out. Online the first button already leads back to the lobby.
+  const outMenuBtn = add('button', 'btn btn-alt', finishCard, 'MAIN MENU')
+  outMenuBtn.type = 'button'
+  outMenuBtn.hidden = true
   let againOnline = false
 
   // Spectating: whose truck it is, with a button to each side, and the legend of what the keys do.
@@ -242,7 +259,7 @@ export function createHud(startNames = []) {
   restartBtn.type = 'button'
   const menuBtn = add('button', 'btn btn-alt', pauseCard, 'MAIN MENU')
   menuBtn.type = 'button'
-  add('div', 'pause-hint', pauseCard, 'ESC\u00a0resume · R\u00a0reset\u00a0car · H\u00a0hud · F\u00a0fps · F3\u00a0hide · F4\u00a0wire')
+  add('div', 'pause-hint', pauseCard, 'ESC\u00a0resume · R\u00a0reset\u00a0car · H\u00a0hud · F\u00a0fps · Q\u00a0next\u00a0song · F3\u00a0hide · F4\u00a0wire')
   stagger(pauseCard)
 
   // The waiting screen of a race against a friend (net/friendRace.js). A card like the pause card, over the menu.
@@ -290,9 +307,30 @@ export function createHud(startNames = []) {
   })
   let chosenSlots = 2
   let lobbyPicking = false
+  // AI drivers take the seats no friend has joined.
+  const fillRow = add('div', 'fill-row', slotPick)
+  const fillLabel = add('label', 'name-label', fillRow, 'FILL WITH AI')
+  fillLabel.htmlFor = 'lobby-fill'
+  const fillBtn = add('button', 'switch', fillRow)
+  fillBtn.type = 'button'
+  fillBtn.id = 'lobby-fill'
+  add('span', 'switch-knob', fillBtn)
+  const fillWord = add('span', 'switch-word', fillBtn)
+  let chosenFill = false
+  const setChosenFill = (on) => {
+    chosenFill = on
+    fillBtn.setAttribute('aria-pressed', String(on))
+    fillWord.textContent = on ? 'ON' : 'OFF'
+  }
+  // Two drivers leave no seat to fill: switching on makes it a full grid, and picking 2 switches off.
+  fillBtn.addEventListener('click', () => {
+    if (!chosenFill && chosenSlots === 2) setChosenSlots(4)
+    setChosenFill(!chosenFill)
+  })
   const setChosenSlots = (n) => {
     chosenSlots = n === 3 || n === 4 ? n : 2
     slotBtns.forEach((btn, i) => btn.setAttribute('aria-pressed', String([2, 3, 4][i] === chosenSlots)))
+    if (chosenSlots === 2) setChosenFill(false)
   }
   setChosenSlots(2)
   slotPick.hidden = true
@@ -352,6 +390,8 @@ export function createHud(startNames = []) {
   const CHAT_STAYS = 9000
   // How long the name of a newly chosen camera stays up, in ms.
   const CAM_NOTE_STAYS = 1600
+  // The song on the radio, which takes longer to read.
+  const TRACK_NOTE_STAYS = 2400
   function closeChat() {
     if (chatForm.hidden) return
     chatForm.hidden = true
@@ -444,10 +484,12 @@ export function createHud(startNames = []) {
   let slideShown = false
   let doubled = false
   let slideEnding = 0
+  let slideReady = false
   function clearSlide() {
     clearTimeout(slideEnding)
     slideEnding = 0
     slideShown = false
+    slideReady = false
     nitro.classList.remove('is-sliding', 'is-ready', 'is-lost', 'is-won')
     setText(nitroLabel, doubled ? '2X' : 'NITRO')
     touch.setSlide(0, 0)
@@ -464,7 +506,12 @@ export function createHud(startNames = []) {
     setStyle(slidePart, 'left', `${Math.round(from * 200) / 2}%`)
     setStyle(slidePart, 'width', `${Math.round((to - from) * 200) / 2}%`)
     touch.setSlide(from, to)
-    nitro.classList.toggle('is-ready', slide >= 0.999)
+    const ready = slide >= 0.999
+    if (ready !== slideReady) {
+      slideReady = ready
+      nitro.classList.toggle('is-ready', ready)
+      if (ready && onScreen(nitro)) uiSound.toggle(true)
+    }
     if (slideShown) return
     slideShown = true
     nitro.classList.add('is-sliding')
@@ -474,7 +521,7 @@ export function createHud(startNames = []) {
   const upright = matchMedia('(max-width: 600px) and (orientation: portrait)')
   const map = add('canvas', 'minimap', dockLeft)
   const MAP = 168
-  const driverCard = createDriverCard(dockLeft, calm)
+  const driverCard = createDriverCard(dockLeft, calm, (on) => root.classList.toggle('has-talker', on))
   const ctx = map.getContext('2d')
   // Canvas pixels per CSS pixel: the screen's density times the interface scale, so the map stays sharp.
   let mapPx = 1
@@ -522,10 +569,18 @@ export function createHud(startNames = []) {
   coarse.addEventListener?.('change', () => applyHudSettings())
 
   const status = add('div', 'status', pane)
-  // The camera just switched to. Outside the pane, so it also shows over the helicopter and drone shots.
+  // The camera or song just switched to. Outside the pane, so it also shows over the helicopter and drone shots.
   const camNote = add('div', 'cam-note', root)
   camNote.setAttribute('role', 'status')
   let camNoteTimer = 0
+  function showNote(text, isTrack, stays) {
+    if (onScreen(root)) uiSound.card()
+    setText(camNote, text)
+    camNote.classList.toggle('is-track', isTrack)
+    camNote.classList.add('on')
+    clearTimeout(camNoteTimer)
+    camNoteTimer = setTimeout(() => camNote.classList.remove('on'), stays)
+  }
   const skipNote = add('div', 'skip-note', root)
   const callouts = createCallouts(add('div', 'callout', pane), calm)
   const flashEl = add('div', 'flash', root)
@@ -547,7 +602,8 @@ export function createHud(startNames = []) {
     setDifficulty(btn.dataset.level)
     playFn()
   })
-  levelBackBtn.addEventListener('click', () => { if (!wiping) closeLevels() })
+  friendBtn.addEventListener('click', () => { if (!wiping) openFriends() })
+  for (const btn of [levelBackBtn, friendBackBtn]) btn.addEventListener('click', () => { if (!wiping) closePage() })
   // Not while a race is already on its way in under the wipe.
   createBtn.addEventListener('click', () => { if (!wiping) friendFn() })
   joinMenuBtn.addEventListener('click', () => { if (!wiping) joinFn() })
@@ -557,12 +613,13 @@ export function createHud(startNames = []) {
   resetBtn.addEventListener('click', () => resetFn())
   restartBtn.addEventListener('click', () => restartFn())
   menuBtn.addEventListener('click', () => menuFn())
+  outMenuBtn.addEventListener('click', () => menuFn())
   menuSettingsBtn.addEventListener('click', () => openSettings())
   pauseSettingsBtn.addEventListener('click', () => openSettings())
   lobbySettingsBtn.addEventListener('click', () => openSettings())
 
   // Sounds for every control, in one place: hover over anything pressable, and a click by its kind.
-  const PRESSABLE = '.btn, .start-opt, .settings-tab, .switch, .set-range'
+  const PRESSABLE = '.btn, .start-opt, .settings-tab, .switch, .set-range, .watch-btn'
   let hovered = null
   document.addEventListener('pointerover', (event) => {
     const el = event.target.closest?.(PRESSABLE)
@@ -573,11 +630,11 @@ export function createHud(startNames = []) {
   document.addEventListener('click', (event) => {
     const el = event.target.closest?.(PRESSABLE)
     if (!el || !el.closest('.hud, .pause, .settings')) return
-    if (el === backBtn || el === levelBackBtn) uiSound.back()
+    if (el === backBtn || el === levelBackBtn || el === friendBackBtn) uiSound.back()
     else if (el.classList.contains('btn-go') || el.dataset.level) uiSound.confirm()
     else if (el.classList.contains('switch')) uiSound.toggle(el.getAttribute('aria-pressed') !== 'true')
     else if (el.classList.contains('btn')) uiSound.select()
-    else if (!el.classList.contains('set-range')) uiSound.tick()
+    else if (!el.matches('.set-range, .watch-btn')) uiSound.tick()
   }, { capture: true })
 
   // ---------- Settings screen ----------
@@ -645,7 +702,7 @@ export function createHud(startNames = []) {
         const out = add('output', 'set-value', wrap)
         input.addEventListener('input', () => {
           setSetting(item.key, Number(input.value))
-          uiSound.tick()
+          uiSound.tick((input.value - item.min) / (item.max - item.min))
           if (!calm()) replay(out, 'pop')
         })
         syncers.set(item.key, () => {
@@ -766,7 +823,6 @@ export function createHud(startNames = []) {
   // Each HUD part can be switched off on its own: a no-<part> class on the root hides it (hud.css).
   const PARTS = {
     hudPosition: 'no-pos',
-    hudLap: 'no-lap',
     hudTimes: 'no-times',
     hudBest: 'no-best',
     hudMinimap: 'no-minimap',
@@ -829,7 +885,7 @@ export function createHud(startNames = []) {
       const k = 1 - (1 - t) ** 3
       finishTitle.textContent = t < 1 ? showTime(end * k) : finishTarget
       if (t < 1) {
-        uiSound.tick()
+        uiSound.tick(k)
         countRaf = requestAnimationFrame(step)
       } else {
         countRaf = 0
@@ -857,25 +913,31 @@ export function createHud(startNames = []) {
     finishTimers.forEach(clearTimeout)
     finishTimers.length = 0
     layer(finish, true)
+    const result = finish.classList.contains('is-out') ? 'out' : finishKicker.textContent === 'YOU WON' ? 'win' : 'finish'
     if (calm()) {
       finishTitle.textContent = finishTarget
+      uiSound.result(result)
       return
     }
     if (finish.classList.contains('is-out')) {
       finishTitle.textContent = finishTarget
-      finishTimers.push(setTimeout(() => uiSound.slam(), 520))
+      finishTimers.push(setTimeout(() => {
+        uiSound.slam()
+        uiSound.result(result, 0.12)
+      }, 520))
       return
     }
     finishTitle.textContent = '0:00.00'
     finishTimers.push(setTimeout(() => {
       uiSound.slam()
+      uiSound.result(result, 0.12)
       burstConfetti()
     }, 520))
     finishTimers.push(setTimeout(countUp, 560))
   }
 
-  // Race readout bumps: the place, lap and best lap pop when they change, the nitro bar when it is full.
-  const last = { place: '', lap: '', best: '', camera: '', live: false, full: true }
+  // Race readout bumps: the best lap pops when it changes, the nitro bar when it is full.
+  const last = { best: '', camera: '', live: false, full: true, hurt: 0 }
   let pauseShown = false
   // Auto-race, as of the last setRace.
   let watchingReplay = false
@@ -894,16 +956,18 @@ export function createHud(startNames = []) {
     startHealth() {
       return devMenu?.startHealth() ?? 1
     },
-    // 'easy' (NOOB) or 'hard' (PRO): the last one picked under RACE.
+    // 'easy' (NOOB) or 'hard' (PRO): the last one picked under SOLO RACE.
     difficulty() {
       return difficulty
     },
     openDifficulty: openLevels,
+    openFriends,
+    friendsOpen: () => menuPage === friendPage,
     // Esc and the gamepad's B go back too (input.js), with the same sound as BACK.
-    closeDifficulty() {
-      if (!levelsOpen() || wiping) return
+    closeMenuPage() {
+      if (menuPage === mainPage || wiping) return
       uiSound.back()
-      closeLevels()
+      closePage()
     },
     onResume(fn) {
       resumeFn = fn
@@ -960,7 +1024,7 @@ export function createHud(startNames = []) {
       add('span', null, line, text)
       while (chatLog.children.length > CHAT_LINES) chatLog.firstChild.remove()
       setTimeout(() => line.classList.add('is-old'), CHAT_STAYS)
-      if (!mine && name) uiSound.tick()
+      if (!mine && name) uiSound.chat()
     },
     // state: 'asking', 'on', 'muted' or 'blocked' (net/voice.js).
     setMic(state) {
@@ -1005,8 +1069,8 @@ export function createHud(startNames = []) {
           name: nameInput.hidden ? '' : nameInput.value,
           link: pasteInput.hidden ? '' : pasteInput.value,
         }
-        // slots is 2, 3 or 4 on create; join and paste omit it.
-        if (lobbyPicking) payload.slots = chosenSlots
+        // slots is 2, 3 or 4 on create, fill whether AI takes the empty ones; join and paste omit both.
+        if (lobbyPicking) Object.assign(payload, { slots: chosenSlots, fill: chosenFill })
         join(payload)
       })
       readyBtn.addEventListener('click', ready)
@@ -1022,6 +1086,7 @@ export function createHud(startNames = []) {
           getSelection().selectAllChildren(lobbyLink)
         }
         setText(copyBtn, done ? 'COPIED' : 'PRESS COPY')
+        if (done) uiSound.toggle(true)
         setTimeout(() => setText(copyBtn, 'COPY LINK'), 1600)
       })
     },
@@ -1058,8 +1123,8 @@ export function createHud(startNames = []) {
       })
     },
     // First screen: { asking, pasting, pasteError, name, host, pickingSlots, slots }.
-    // Room: { slots, seats: [{ name, state: 'you'|'waiting'|'here'|'ready', paint, mine }],
-    //   link, status, ready, ping, name }. Old fields friend, friendName, paint, friendPaint still work.
+    // Room: { slots, seats: [{ name, state: 'you'|'waiting'|'here'|'ready'|'ai', paint, mine }],
+    //   link, status, ready, canReady, ping, name }. canReady left out means every seat is filled. Old fields friend, friendName, paint, friendPaint still work.
     // null hides it.
     setLobby(state) {
       const opening = !!state && !lobbyShown
@@ -1078,6 +1143,7 @@ export function createHud(startNames = []) {
         else if (settingsOpen) closeSettings()
       }
       if (!state) {
+        for (const seat of seatEls) seat.was = null
         lobbyPicking = false
         return
       }
@@ -1101,6 +1167,7 @@ export function createHud(startNames = []) {
       if (first) {
         nameLabel.hidden = nameInput.hidden = !needName
         pasteLabel.hidden = pasteInput.hidden = !pasting
+        if (state.pasteError && lobbyNote.textContent !== state.pasteError) uiSound.fail()
         setText(lobbyNote, state.pasteError || 'Voice is optional. Press MIC in the lobby if you want it.')
         setText(joinBtn, state.host || picking ? 'CREATE LOBBY' : 'JOIN LOBBY')
         syncJoin()
@@ -1138,10 +1205,19 @@ export function createHud(startNames = []) {
         if (!show) return
         const data = list[i] || { state: 'waiting' }
         const away = data.state === 'waiting' || data.state == null
-        if (!away) filled += 1
+        const ai = data.state === 'ai'
+        if (!away && !ai) filled += 1
         const ready = data.state === 'ready' || (data.mine && state.ready)
+        // Somebody else comes, goes or gets ready. The player's own buttons have their sounds.
+        const now = away ? 'away' : ai ? 'ai' : ready ? 'ready' : 'here'
+        if (seat.was && seat.was !== now && !ai && !data.mine) {
+          if (away) uiSound.back()
+          else if (seat.was === 'away') uiSound.join()
+          else uiSound.toggle(ready)
+        }
+        seat.was = now
         setText(seat.name, away ? 'WAITING' : (data.name || (data.mine ? state.name : '…')))
-        setText(seat.state, away ? 'WAITING' : ready ? 'READY' : 'NOT READY')
+        setText(seat.state, away ? 'WAITING' : ai ? 'AI' : ready ? 'READY' : 'NOT READY')
         seat.el.classList.toggle('is-ready', !away && ready)
         seat.el.classList.toggle('is-away', away)
         seat.el.querySelector('.seat-dot').style.background = away ? '' : css(data.paint ?? SLOT_PAINTS[i] ?? BLUE)
@@ -1150,8 +1226,8 @@ export function createHud(startNames = []) {
       setText(lobbyLink, state.link)
       setText(lobbyStatus, state.ping == null ? state.status : `${state.status} · ping ${state.ping} ms`)
       setText(readyBtn, state.ready ? 'NOT READY' : 'READY')
-      readyBtn.disabled = !allHere
-      // The link stays until every seat is filled, not merely until the first friend arrives.
+      readyBtn.disabled = !(state.canReady ?? allHere)
+      // The link stays until a person sits in every seat, not merely until the first friend arrives.
       lobbyLink.hidden = copyBtn.hidden = allHere
     },
     setMenuDip(amount) {
@@ -1165,7 +1241,7 @@ export function createHud(startNames = []) {
       if (visible) {
         if (!menu.classList.contains('is-hidden') && !menu.classList.contains('is-leaving')) return
         menu.classList.remove('is-hidden', 'is-leaving')
-        showLevels(false)
+        showPage(mainPage)
         menuPages.style.removeProperty('--after')
         replay(menu, 'is-in')
         return
@@ -1191,7 +1267,7 @@ export function createHud(startNames = []) {
     },
     // Called every frame while the race is finished; only the first call plays the results in.
     // headline: how the player did, on the chip.
-    // out: the truck blew up. No confetti, and the button says RESTART.
+    // out: the truck blew up. No confetti, the button says RESTART, and MAIN MENU comes last.
     // spectate: offers SPECTATE under it.
     setFinished(title, sub, headline = 'FINISH', out = false, spectate = false) {
       const show = title != null
@@ -1205,6 +1281,8 @@ export function createHud(startNames = []) {
         return
       }
       if (spectateBtn.hidden === spectate) spectateBtn.hidden = !spectate
+      const toMenu = out && !againOnline
+      if (outMenuBtn.hidden === toMenu) outMenuBtn.hidden = !toMenu
       finishSub.textContent = sub ?? ''
       setText(finishKicker, headline)
       finish.classList.toggle('is-out', out)
@@ -1245,6 +1323,9 @@ export function createHud(startNames = []) {
           if (hit >= 0.03 && !calm()) replay(health, 'is-hit')
         }
       }
+      const hurt = burning ? 2 : amount < 0.5 ? 1 : 0
+      if (hurt > last.hurt && onScreen(health)) uiSound.warn()
+      last.hurt = hurt
       health.classList.toggle('is-hurt', !burning && amount < 0.5)
       health.classList.toggle('is-burning', burning)
       setText(healthLabel, burning ? 'FIRE!' : 'HEALTH')
@@ -1261,7 +1342,10 @@ export function createHud(startNames = []) {
         if (!slideShown) setText(nitroLabel, doubled ? '2X' : 'NITRO')
       }
       const full = amount >= 0.999
-      if (full && !last.full && !calm()) replay(nitro, 'is-full')
+      if (full && !last.full) {
+        if (!calm()) replay(nitro, 'is-full')
+        if (onScreen(nitro)) uiSound.full()
+      }
       last.full = full
       nitro.classList.toggle('is-on', !!active)
       showSlide(Math.max(0, Math.min(1, amount)), slide)
@@ -1272,20 +1356,17 @@ export function createHud(startNames = []) {
     // The slide on the bar is over: won turns its part into nitro, lost blinks it red and takes it away.
     endSlide(won) {
       if (!slideShown || slideEnding) return
+      slideReady = false
       nitro.classList.remove('is-ready')
       nitro.classList.add(won ? 'is-won' : 'is-lost')
       touch.setSlideEnd(won ? 'won' : 'lost')
       if (won && !calm()) replay(nitro, 'is-full')
       slideEnding = setTimeout(clearSlide, won ? SLIDE_WON : SLIDE_LOST)
     },
-    setRace({ phase, lights, lap, raceTime, lapTime, bestText, position, camera = '', aerial = false }) {
+    setRace({ phase, lights, raceTime, lapTime, bestText, order, camera = '', aerial = false }) {
       root.classList.toggle('is-aerial', aerial)
       watchingReplay = !!camera
       root.classList.toggle('is-watching', watchingReplay || !watch.hidden)
-      // "2nd / 4": the place large, the field small.
-      const [place = '', field = ''] = (position ?? '').split(' / ')
-      setText(posN, place)
-      setText(posOf, field ? `/ ${field}` : '')
       countdown.classList.toggle('on', !!lights)
       countdown.classList.toggle('is-go', !!lights?.go)
       lamps.forEach((lamp, i) => {
@@ -1296,11 +1377,12 @@ export function createHud(startNames = []) {
       race.classList.toggle('on', live)
       // The minimap, speed and nitro come in with the rest on GO, not over the intro flight (hud.css, is-live).
       root.classList.toggle('is-live', live)
+      if (phase === 'countdown') ranks.load()
+      ranks.update(order, live)
       if (!live) {
         last.live = false
         return
       }
-      setText(lapEl, lap)
       const now = performance.now()
       if (phase === 'finished' || now - timesAt >= READOUT_STEP) {
         timesAt = now
@@ -1315,11 +1397,9 @@ export function createHud(startNames = []) {
       }
       // Only changes during a race pop, not the first values as the HUD comes in.
       if (last.live && !calm()) {
-        if (place !== last.place) replay(posEl, 'bump')
-        if (lap !== last.lap) replay(lapEl, 'bump')
         if (bestText !== last.best) replay(bestEl, 'bump')
       }
-      Object.assign(last, { place, lap, best: bestText, live: true })
+      Object.assign(last, { best: bestText, live: true })
     },
     // How the driving moves the race HUD this frame (game/hudMotion.js): x and y in baseline pixels, roll, yaw
     // and pitch in degrees, boost from 0 (at rest) to 1 (full size). One transform, so nothing is repainted.
@@ -1344,7 +1424,9 @@ export function createHud(startNames = []) {
         root.classList.toggle('is-watching', watchingReplay || !!state)
       }
       if (!state) return
-      setText(watchName, state.name.toUpperCase())
+      const name = state.name.toUpperCase()
+      if (watchName.textContent !== name) uiSound.card(0.6)
+      setText(watchName, name)
       setStyle(watchDot, 'background', css(state.paint))
       if (state.keys === watchKeysShown) return
       watchKeysShown = state.keys
@@ -1356,10 +1438,11 @@ export function createHud(startNames = []) {
       }
     },
     showCamera(name) {
-      setText(camNote, name)
-      camNote.classList.add('on')
-      clearTimeout(camNoteTimer)
-      camNoteTimer = setTimeout(() => camNote.classList.remove('on'), CAM_NOTE_STAYS)
+      showNote(name, false, CAM_NOTE_STAYS)
+    },
+    // The song the radio was just switched to, in the same chip with a music note.
+    showTrack(name) {
+      showNote(name.toUpperCase(), true, TRACK_NOTE_STAYS)
     },
     // How to skip the intro flight. Empty hides it; the words stay while it fades.
     setSkip(text) {
@@ -1425,6 +1508,20 @@ export function createHud(startNames = []) {
         roadCtx.strokeStyle = css(CREAM)
         roadCtx.lineWidth = 4 * bold
         roadCtx.stroke()
+        // The finish line, where the points start: a checkered strip across the road.
+        const [from, to] = points
+        roadCtx.save()
+        roadCtx.translate(X(from.x), Y(from.z))
+        roadCtx.rotate(Math.atan2(to.x - from.x, to.z - from.z))
+        roadCtx.scale(bold, bold)
+        const check = 3.5
+        roadCtx.fillStyle = INK
+        roadCtx.fillRect(-2.5 * check - 1.5, -check - 1.5, 5 * check + 3, 2 * check + 3)
+        roadCtx.fillStyle = css(CREAM)
+        for (let i = 0; i < 10; i += 2) {
+          roadCtx.fillRect(((i % 5) - 2.5) * check, i < 5 ? -check : 0, check, check)
+        }
+        roadCtx.restore()
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, map.width, map.height)

@@ -23,7 +23,8 @@ Lessons: `music-mix` (always), `truck-speed-tuning` (engine ranges)
 
 - **The mix has no headroom left.** With a full pack the output already peaks at 1.0. To bring something forward,
   lower what covers it, usually the engines.
-- **Music** sits level with one engine at full throttle (`MUSIC_LEVEL`). Rivals' engines stack on top of that.
+- **Music** sits about 7 dB over one engine at full throttle and 5 dB over a full pack (`MUSIC_LEVEL`, `ENGINE_MIX`). It
+  drops to 40% while someone talks (`TALK_DUCK_MUSIC`). To bring it further out, lower the engines, not the other way.
 - **Slow motion** has to bend every sound. A system that makes its own audio must go through `src/slowmoAudio.js`.
 - **`make_placeholder_sfx.mjs` writes into `public/sounds/`.** Read what it overwrites before running it.
 - **ffmpeg** isn't on the PATH. Use the one from Python's `imageio_ffmpeg`.

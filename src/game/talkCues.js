@@ -8,6 +8,12 @@ const FROM = 3
 // Some passes go by in silence, so the calls stay special.
 const PASS_TALK = 0.7
 const START_AT = 0.6
+// What Buzz says over the opening (s into it): from here, or a little later if it is still loading. His welcome takes 7 s,
+// and the picture cuts away from the flight at 9.5 s. He speaks again just before the view through his camera, which
+// zooms in on the grid from 12.9 to 14.5 s (cameras/introLens.js). The rivals answer him, this long after one another
+// (s). The first two are done before the first red light beeps at 20 s, and the last one before GO at 23 s.
+const OPENING = [{ cue: 'welcome', from: 1.2, by: 2.4 }, { cue: 'ready', from: 12, by: 13, answers: 'readyToo' }]
+const ANSWER = 0.25
 // Two rivals passed within this long (s) is a streak: praise, in place of what those two would have said.
 const STREAK = 8
 // Last by this much, or leading by it (s at race pace), and for this long: somebody has something to say about it.
@@ -44,16 +50,28 @@ const PIT_BUZZ = 0.2
 const FINISH_AT = 1.4
 const WRAP = 0.5
 const FINALE = 1 / 8
+// A truck blows up: a beat after the bang its driver has some dry last words, and cuts off whoever is talking. Then,
+// after a breath, one of the others says something, and often a second one too (s).
+const LAST_WORDS_AT = 0.9
+const GASP = 0.5
+const SECOND = 0.6
 
 // say(line) starts a line and returns whether it could.
 export function createTalkCues(cues, say, random = Math.random) {
   let live = false
   let over = false
+  // How many of the opening's lines have had their turn.
+  let opened = 0
+  // Who is still to answer him, and from when.
+  let answers = []
+  let answerAt = Infinity
   let lastTime = 0
   let freeAt = 0
   let banterAt = 0
   let started = false
-  let wasOut = 0
+  // Everyone who has blown up this race.
+  let dead = new Set()
+  let dying = false
   // Rival -> whether they are ahead of the player, and the health a new loss is measured from.
   let ahead = new Map()
   let hurt = new Map()
@@ -75,14 +93,30 @@ export function createTalkCues(cues, say, random = Math.random) {
   let script = []
   let speaking = false
   const askedAt = new Map()
-  // The last take of each kind, kept from race to race: never the same twice in a row.
+  // Never the same line twice in a row, not even in another's mouth. All kept from race to race: what was said last,
+  // what was said last of each kind, by anyone, and the last take of each key.
+  let latest = []
+  const heard = new Map()
   const last = new Map()
+  const kindOf = (key) => key.split(' ')[0]
+  const isNew = (take) => !take.some((l) => latest.includes(l.says))
 
+  // Rather not what this kind said last time either, if there is anything else. Nothing at all if there are no takes.
   function pick(key, takes) {
-    const choice = takes.length > 1 ? takes.filter((take) => take !== last.get(key)) : takes
+    const before = [...(last.get(key) ?? []), ...(heard.get(kindOf(key)) ?? [])]
+    const other = takes.filter((take) => !take.some((l) => before.includes(l.says)))
+    const choice = other.length ? other : takes
     const take = choice[Math.floor(random() * choice.length)]
-    last.set(key, take)
+    if (take) last.set(key, take.map((l) => l.says))
     return take
+  }
+
+  // Says a line and remembers it if it was heard. key: given with the first line of a take.
+  function tell(l, key) {
+    if (!say(l)) return false
+    if (key) heard.set(kindOf(key), latest = [])
+    latest.push(l.says)
+    return true
   }
 
   // wait: how long the call may wait for its turn before it is old news (s). from: not before then.
@@ -108,7 +142,8 @@ export function createTalkCues(cues, say, random = Math.random) {
     freeAt = time
     banterAt = time + BANTER_FIRST
     started = false
-    wasOut = 0
+    dead = new Set()
+    dying = false
     ahead = new Map()
     hurt = new Map()
     led = false
@@ -205,6 +240,34 @@ export function createTalkCues(cues, say, random = Math.random) {
     pitting = new Set(rivals.filter((r) => r.pitting).map((r) => r.name))
   }
 
+  // What the others say of whoever blew up: one of them, or two who don't say the same. Nor does the first repeat the
+  // last thing said of the truck before.
+  function shock(name, witnesses) {
+    const left = witnesses.filter((w) => cues.shock[w])
+    const lines = []
+    let before = heard.get('reactions')?.at(-1)
+    while (left.length && lines.length < 2 && (!lines.length || random() < SECOND)) {
+      const [who] = left.splice(Math.floor(random() * left.length), 1)
+      const fits = cues.shock[who].filter(([l]) => (!l.about || l.about.includes(name)) && l.says !== before)
+      lines.push(...pick(`shock ${who}`, fits))
+      before = lines.at(-1).says
+    }
+    return lines
+  }
+
+  function watchDeaths(time, { outs, rivals, player }) {
+    for (const name of outs) {
+      if (dead.has(name)) continue
+      dead.add(name)
+      // Nothing else is worth saying now, but for another's last words.
+      queue = queue.filter((q) => q.key.startsWith('exploded '))
+      script = []
+      ask(`exploded ${name}`, cues.exploded[name], time, 4, time + LAST_WORDS_AT)
+      const lines = shock(name, [player, ...rivals.map((r) => r.name), 'Buzz'].filter((w) => !outs.includes(w)))
+      ask(`reactions ${name}`, [lines], time, 8, time + LAST_WORDS_AT + 0.1)
+    }
+  }
+
   function watchBanter(time, progress, rivals) {
     if (time < banterAt || queue.length || script.length) return
     const find = (name) => rivals.find((r) => r.name === name && Math.abs(r.progress - progress) < NEAR)
@@ -229,43 +292,82 @@ export function createTalkCues(cues, say, random = Math.random) {
     if (!r || random() < WRAP) ask('wrap', cues.wrap, time, 14, time + FINISH_AT + 0.1)
   }
 
+  // Last words wait for nobody but another's last words.
+  function lastWords(time, talking) {
+    if (talking && dying) return false
+    const i = queue.findIndex((q) => q.key.startsWith('exploded ') && q.from <= time)
+    if (i < 0) return false
+    const [next] = queue.splice(i, 1)
+    script = []
+    const take = pick(next.key, next.takes.filter(isNew))
+    speaking = dying = !!take && tell(take[0], next.key)
+    return speaking
+  }
+
   function speak(time, talking) {
-    if (talking) return
+    if (lastWords(time, talking) || talking) return
     if (speaking) {
       speaking = false
-      freeAt = time + (script.length ? REPLY : QUIET)
+      freeAt = time + (script.length ? REPLY : dying ? GASP : QUIET)
+      dying = false
     }
     if (time < freeAt) return
+    let key
     if (!script.length) {
       queue = queue.filter((q) => q.until > time)
       const i = queue.findIndex((q) => q.from <= time)
       if (i < 0) return
       const [next] = queue.splice(i, 1)
-      script = [...pick(next.key, next.takes)]
+      // Better silent than the same again.
+      const take = pick(next.key, next.takes.filter(isNew))
+      if (!take) return
+      key = next.key
+      script = [...take]
     }
-    speaking = say(script.shift())
+    speaking = tell(script.shift(), key)
     // Nobody answers a line that wasn't heard.
     if (!speaking) script = []
   }
 
-  // Every frame that isn't paused. phase: 'racing', 'finished', 'out' once the player has blown up, or null.
+  function opening({ introTime, time, talking }) {
+    const next = OPENING[opened]
+    if (next && introTime >= next.from) {
+      const take = cues[next.cue][0]
+      // Restarted while he was saying it: not again.
+      const again = !isNew(take)
+      const said = !again && tell(take[0], next.cue)
+      if (said) answers = [...(cues[next.answers] ?? [])]
+      if (said || again || introTime >= next.by) opened++
+      answerAt = Infinity
+    } else if (answers.length) {
+      if (talking) answerAt = time + ANSWER
+      else if (time >= answerAt) tell(answers.shift()[0], 'answer')
+    }
+  }
+
+  // Every frame that isn't paused. phase: 'intro' until GO, unless it was skipped, introTime seconds into it, 'racing',
+  // 'finished', 'out' once the player has blown up, or null.
   // time: any clock that keeps going after the finish. talking: a line is playing now.
   // rivals: [{ name, progress, health, finished, hitWall, hitTruck }] still in the race, the last two true for a
-  // moment after such a hit, and pitting: on its way through the pit lane. outs: how many trucks have blown up, the
-  // player's too. The player: bumped, how many spectators they have run into this race; slides,
+  // moment after such a hit, and pitting: on its way through the pit lane. outs: the names of everyone who has
+  // blown up, the player's too. player: the name of the player's character. The player: bumped, how many spectators they have run into this race; slides,
   // how many powerslides they have nailed; wet, in deep water; burning;
   // stopped, being mended in the pits.
   return function update(now) {
-    const { phase, time, raceTime, progress, rivals, outs = 0, talking } = now
-    if (!phase) {
+    const { phase, time, raceTime, progress, rivals, outs = [], talking } = now
+    if (phase !== 'intro') {
+      opened = 0
+      answers = []
+    }
+    if (!phase || phase === 'intro') {
       live = false
+      if (phase) opening(now)
       return
     }
     if (!live) start(time, now)
     const dt = Math.max(0, time - lastTime)
     lastTime = time
-    if (outs > wasOut) ask('explosion', cues.explosion, time, 6, time + 0.8)
-    wasOut = outs
+    watchDeaths(time, { ...now, outs })
     if (phase === 'racing') {
       if (!started && raceTime >= START_AT) {
         started = true

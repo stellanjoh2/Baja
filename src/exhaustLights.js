@@ -1,5 +1,5 @@
 // The light a truck's exhaust throws on the ground, its own tail and whatever it passes: cyan while it boosts, and
-// orange, as strong, when the pipes pop flames. A point light without shadows, but not one of three's:
+// orange, as strong, when the pipes pop flames. The wave of a full tank (truckSweep.js) throws the cyan one too. A point light without shadows, but not one of three's:
 // adding or hiding one of those rebuilds every lit shader, and it costs its full price even when dark. This is part of
 // the sky light (seaLight.js), which every lit material already has.
 // Lit pixels only loop over the trucks with fire at the back right now, and nothing runs while there are none.
@@ -49,6 +49,16 @@ export function addExhaustLight(position, heading, nitro, pop) {
     kind.reach * kind.reach,
   )
   glows[i].set(kind.color.r * k, kind.color.g * k, kind.color.b * k, kind.core * kind.core)
+  count.value = i + 1
+}
+
+// The wave that runs over a truck in the pits. level 0..1.
+export function addSweepLight(at, level) {
+  const i = count.value
+  if (i >= MOST || !(level > 0.02)) return
+  const k = NITRO.power * 0.5 * level
+  spots[i].set(at.x, at.y, at.z, NITRO.reach * NITRO.reach)
+  glows[i].set(NITRO.color.r * k, NITRO.color.g * k, NITRO.color.b * k, NITRO.core * NITRO.core)
   count.value = i + 1
 }
 

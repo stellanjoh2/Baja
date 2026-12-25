@@ -103,3 +103,23 @@ export function setSlowmo(next) {
     }
   }
 }
+
+// The time ramps of the pit stop are short and go both ways. Bending everything would make the song, the engine and the
+// crowd wail, so only sounds that must stay with a movement on the screen follow them, at exactly the world's speed.
+const ramped = new Set()
+let rampCents = 0
+
+export function followRamp(node) {
+  ramped.add(node)
+  node.addEventListener('ended', () => ramped.delete(node))
+  node.detune.value = cents + rampCents
+  return node
+}
+
+// speed: the world's, 1 is normal.
+export function setTimeRamp(speed) {
+  const next = 1200 * Math.log2(speed)
+  if (next === rampCents) return
+  rampCents = next
+  for (const node of ramped) node.detune.setTargetAtTime(cents + rampCents, node.context.currentTime, GLIDE)
+}

@@ -156,6 +156,9 @@ export function createLook(renderer, scene, camera, settings) {
   const variants = new Map()
   let current = null
 
+  // A full-size copy of the picture so far. Without the depth buffer three.js adds, which nothing here reads (8 MB each).
+  const flat = (node) => convertToTexture(node, null, null, { depthBuffer: false })
+
   function chain({ toneMapping: name, aberration, tiltShift, ao: shaded, aoView }) {
     if (aoView && ao) return ao.view()
     let base = shaded ? ao.shade(color) : color
@@ -163,8 +166,8 @@ export function createLook(renderer, scene, camera, settings) {
     const mapped = renderOutput(grade(base), TONE_MAPPINGS[name] ?? ACESFilmicToneMapping, SRGBColorSpace)
     const edge = smoothstep(u.vignetteInner, u.vignetteOuter, uv().sub(0.5).length())
     let out = vec4(acid(mapped.rgb.mul(float(1).sub(edge.mul(u.vignette)))), mapped.a)
-    out = lens(convertToTexture(out))
-    if (aberration) out = chromaticAberration(out, u.aberration, vec2(0.5, 0.5), u.aberrationScale)
+    out = lens(flat(out))
+    if (aberration) out = chromaticAberration(flat(out), u.aberration, vec2(0.5, 0.5), u.aberrationScale)
     return out
   }
 
