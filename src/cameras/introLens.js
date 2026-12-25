@@ -53,7 +53,8 @@ const MOVE_SOUNDS = [
 ]
 // The first shot, start and end, in meters from where his camera turns: the lens ahead, to the right and up, then what it
 // looks at in the same way, the field of view, and the lean in radians. Any lower and the door sill hides the pilot.
-const WAKE_FROM = [7.2, -6.2, -0.5, -1.9, 0.1, 1.55, 42, -0.265]
+// It starts well back and rushes in, then settles.
+const WAKE_FROM = [11.4, -10.2, -0.5, -2.4, 0.2, 1.7, 45, -0.3]
 const WAKE_TO = [6, -5.6, -0.2, -1.3, 0, 1.3, 40.5, -0.175]
 // The second, in the same way: it closes in on his camera.
 const LOOK_FROM = [2.5, -2, 0.05, -0.15, 0, 0.12, 40, -0.12]
@@ -95,6 +96,8 @@ const ship = { x: 0, y: 0, z: 0 }
 const mix = (a, b, k) => a + (b - a) * k
 // Eased from 0 to 1 between two moments.
 const ease = (from, to, u) => smooth01((u - from) / (to - from))
+// Fast from the first frame and slowing all the way, but still just moving at the end.
+const rush = (u) => (1 - (1 - 0.9 * u) ** 3) / (1 - 0.1 ** 3)
 // Up and back to 0 between two moments.
 const hump = (from, to, u) => Math.sin(Math.PI * clamp((u - from) / (to - from), 0, 1))
 
@@ -146,7 +149,7 @@ export function closeShot(t) {
   const [start, end] = wake ? [WAKE_FROM, WAKE_TO] : [LOOK_FROM, LOOK_TO]
   const u = clamp(wake ? t / WAKE_FOR : (t - WAKE_FOR) / LOOK_FOR, 0, 1)
   // It never quite stops, so the shot is moving when it cuts in and out.
-  const k = ease(-0.1, 1.1, u)
+  const k = wake ? rush(u) : ease(-0.1, 1.1, u)
   const at = shipAt(t)
   const q = (i) => mix(start[i], end[i], k)
   const from = fromPivot(at, q(0), q(1), q(2))
@@ -159,6 +162,18 @@ export function closeShot(t) {
     fov: q(6),
     roll: q(7),
     tilt: 0,
+  }
+}
+
+// For the grid mirrored in his lens (gridInLens.js): the way from the glass to us as the second shot ends, and the place
+// on the grid that the view through it looks at.
+export function glassView() {
+  const { turn } = turnedAt(WATCH_FOR)
+  const glass = fromPivot(shipAt(WATCH_FOR), Math.cos(turn) * GLASS, Math.sin(turn) * GLASS, 0)
+  const us = closeShot(WATCH_FOR - 1e-3)
+  return {
+    axis: new THREE.Vector3(us.x - glass.x, us.y - glass.y, us.z - glass.z).normalize(),
+    grid: new THREE.Vector3(mid.x - fx * GRID_SHORT, mid.y + GRID_UP, mid.z - fz * GRID_SHORT),
   }
 }
 

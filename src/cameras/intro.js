@@ -5,7 +5,7 @@ import { MAP_INTRO } from '../race.js'
 import { terrainHeight } from '../track.js'
 import { game } from '../game/state.js'
 import { clamp } from '../track/math.js'
-import { closeOn, introChase, throughLens } from './introFlight.js'
+import { closeOn, gridInGlass, introChase, throughLens } from './introFlight.js'
 import { smooth01 } from './spring.js'
 
 // The countdown's length, and how far into it the glide has arrived: just before GO.
@@ -18,7 +18,7 @@ const AIM = 9
 
 function mapIntroBlend(intro) {
   const u = clamp((MAP_INTRO - intro) / MAP_INTRO, 0, 1)
-  return { u, throughLens: throughLens(u * MAP_INTRO), closeOn: closeOn(u * MAP_INTRO) }
+  return { u, throughLens: throughLens(u * MAP_INTRO), closeOn: closeOn(u * MAP_INTRO), gridInGlass: gridInGlass(u * MAP_INTRO) }
 }
 
 // Where the flight ends and the glide begins: a high three-quarter view with the trucks, the arch and the straight in it.

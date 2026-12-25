@@ -7,6 +7,7 @@ import { PALM_TOPS } from './flora.js'
 import { poleTops } from './powerline.js'
 import { villaTops } from './villas.js'
 import { MISSION_TOPS } from './missionSite.js'
+import { gridOver } from './gridInLens.js'
 import { createHeliCamera } from './heliCamera.js'
 import { createHeliPilot } from './heliPilot.js'
 import { createHeliAudio } from './heliSound.js'
@@ -74,6 +75,8 @@ const CRUISE_DRAG = 0.045
 // Hover trim: a touch nose-up, one skid low.
 const HOVER_NOSE = -2 * DEG
 const HOVER_BANK = 1.5 * DEG
+// Held in the race intro as he flies on over the grid: to his right, with the road.
+const APPROACH_BANK = -9 * DEG
 const VEL_SMOOTH = 5
 const ACCEL_SMOOTH = 2.6
 const ROLL_OMEGA = 1.9
@@ -206,7 +209,7 @@ function glassMaterial(paint, skyAt, lens = false) {
   const seen = mix(land, sky, smoothstep(-0.12, 0.03, y))
   const mirrored = min(seen.mul(mirror), GLASS_MOST)
   if (lens) {
-    mat.emissiveNode = mirrored
+    mat.emissiveNode = min(gridOver(mirrored), GLASS_MOST)
     return mat
   }
   // Blending scales everything by the opacity, so the reflection is lifted by as much to keep its strength.
@@ -373,8 +376,8 @@ export async function createHelicopter(scene, skyAt) {
   }
 
   // Lean and point the body from the path just flown. `idleYaw` is where he looks while too
-  // slow for the airflow to line the tail up behind him.
-  function flyAttitude(idleYaw, dt) {
+  // slow for the airflow to line the tail up behind him. `lean`: how much of APPROACH_BANK he holds instead of the turn's own, 0 to 1.
+  function flyAttitude(idleYaw, dt, lean = 0) {
     const x = root.position.x
     const z = root.position.z
     const vx = (x - motion.x) / dt
@@ -414,7 +417,8 @@ export async function createHelicopter(scene, skyAt) {
     // Lean that balances the turn, eased into its limit so he never hits a stop.
     const maxBank = MAX_BANK + (MAX_BANK_SKIM - MAX_BANK) * skim + (FREE_BANK - MAX_BANK) * free
     const hover = 1 - moving
-    const bankT = Math.atan2(accelSide, GRAVITY) + HOVER_BANK * hover + Math.sin(clock * 0.63) * 0.6 * DEG
+    const turnBank = Math.atan2(accelSide, GRAVITY) + HOVER_BANK * hover
+    const bankT = turnBank + (APPROACH_BANK - turnBank) * lean + Math.sin(clock * 0.63) * 0.6 * DEG
     const noseT = Math.atan2(accelAhead * 0.6 + ahead * CRUISE_DRAG, GRAVITY) + HOVER_NOSE * hover + Math.sin(clock * 0.47 + 1.3) * 0.5 * DEG
     const maxNose = noseT > 0 ? MAX_NOSE_DOWN : MAX_NOSE_UP + (FREE_NOSE_UP - MAX_NOSE_UP) * free
     swing(roll, maxBank * Math.tanh(bankT / maxBank), ROLL_OMEGA, ROLL_RATE, dt)
@@ -1068,7 +1072,7 @@ export async function createHelicopter(scene, skyAt) {
           roll.a = a.bank
           pitch.a = 0
           applyAttitude()
-        } else flyAttitude(a.yaw, step)
+        } else flyAttitude(a.yaw, step, a.lean)
         s = sample.s ?? s
         skim = 0
       } else if (sample.follow && Number.isFinite(sample.carX)) {

@@ -140,8 +140,9 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
       radio?.set(next)
     },
     get playing() { return playing?.file ?? null },
-    // Every frame of a race without friends, once the camera has its place.
-    update(dt, camera) {
+    // Every frame of a race without friends, once the camera has its place. `bare`: a shot no card may lie over; whoever
+    // talks is only heard.
+    update(dt, camera, bare = false) {
       const on = settings.rivalVoices
       if (on && !asked && race.phase !== 'menu') load()
       const phase = phaseNow()
@@ -175,7 +176,7 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
       }
       game.talking = !!playing?.talking
       if (playing && !playing.talking && (playing.left -= dt) <= 0) playing = null
-      if (!playing) {
+      if (!playing || bare) {
         game.hud.setTalker(null)
         return game.hud.setNametags(null)
       }

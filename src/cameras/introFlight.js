@@ -21,10 +21,10 @@ const LINE = new THREE.CatmullRomCurve3([
   [-86, 29, -125],
   [-62, 29.5, -101],
   [-30, 29.5, -88],
-  [8, 30, -83],
-  [50, 34, -82],
-  [92, 41, -76],
-  [112, 45, -70],
+  [8, 28.2, -81],
+  [50, 30, -72],
+  [92, 35, -58],
+  [112, 38, -49],
 ].map((p) => new THREE.Vector3(...p)), false, 'centripetal')
 LINE.arcLengthDivisions = 600
 const LENGTH = LINE.getLength()
@@ -45,6 +45,12 @@ const CAM_PACE = (CAM_END - CAM_START) / (BRAKE_FROM + BRAKE_FOR / 2)
 const AIM_LATE = 0.3
 // When it cuts to his camera: he is coming up behind the trucks, straight along the road.
 const CUT_AT = 9.5
+// After it he goes on at this share of his speed, or he is over the grid and gone before we have seen him.
+const ONWARD_PACE = 0.7
+// He banks to the right on the way, as the road under him bends: seconds to get there, and when he levels out again and
+// how long that takes, from the cut back to him.
+const LEAN_IN = 1.8
+const LEAN_OUT = [6, 2.5]
 // The opening in parts, each a cut from the one before: the flight, him and the camera under his nose, close on that
 // camera, the view through its lens, and the rest of the flight.
 const CLOSE = 1
@@ -73,12 +79,15 @@ const eased = (t, span) => {
   return span * (w ** 3 - w ** 4 / 2) + Math.max(0, t - span)
 }
 
-const reach = (t) => clamp(START + CRUISE * t - (CRUISE - DRIFT) * eased(t - SLOW_FROM, SLOW_FOR), 0, LENGTH)
+const flown = (t) => START + CRUISE * t - (CRUISE - DRIFT) * eased(t - SLOW_FROM, SLOW_FOR)
+const CUT_REACH = flown(CUT_AT)
+const reach = (t) => clamp(t < CUT_AT ? flown(t) : CUT_REACH + (flown(t) - CUT_REACH) * ONWARD_PACE, 0, LENGTH)
 
 // `part` changes where the picture cuts. `watch` is what his camera is turned to, or null when it follows the player;
 // with it, he hangs level but for `bank` instead of leaning as he flies. `onLens`: seconds since the cut to it.
+// `lean`: how much of his bank is the held one to the right (helicopter.js), 0 to 1, instead of the turn's own.
 // `close`: how loud he is held for it, 0 to 1, or 0 for his usual.
-const heli = { x: 0, y: 0, z: 0, yaw: 0, speed: 0, bank: 0, part: 0, watch: null, onLens: 0, close: 0 }
+const heli = { x: 0, y: 0, z: 0, yaw: 0, speed: 0, bank: 0, part: 0, watch: null, onLens: 0, close: 0, lean: 0 }
 const p = new THREE.Vector3()
 const way = new THREE.Vector3()
 const aim = new THREE.Vector3()
@@ -96,6 +105,9 @@ export const throughLens = (t) => partAt(t) === LENS
 // Close on him, right in the flock over a food truck, so the gulls are out for it: a wing would fill the picture.
 export const closeOn = (t) => partAt(t) === CLOSE || partAt(t) === LOOK
 
+// Close on his camera alone: the grid shows in its lens (gridInLens.js).
+export const gridInGlass = (t) => partAt(t) === LOOK
+
 // Where he is, `t` seconds into the opening.
 export function introHeli(t) {
   const part = partAt(t)
@@ -104,6 +116,8 @@ export function introHeli(t) {
     fly(part === ONWARD ? t - LENS_CUT : t)
     heli.watch = null
   }
+  const on = t - LENS_CUT - CUT_AT
+  heli.lean = part === ONWARD ? smooth01(on / LEAN_IN) * (1 - smooth01((on - LEAN_OUT[0]) / LEAN_OUT[1])) : 0
   heli.part = part
   heli.close = part === CLOSE ? 1 : part === LOOK ? LOOK_ROTOR : 0
   return heli

@@ -8,6 +8,7 @@ import { createHud } from './hud.js'
 import { createJuice } from './juice.js'
 import { createPhotoMode } from './photoMode.js'
 import { createPlacer } from './placer.js'
+import { createGridInLens } from './gridInLens.js'
 import { createPuddles } from './puddles.js'
 import { createPuddleSplash } from './puddleSplash.js'
 import { preloadAssets, releasePreload } from './preload.js'
@@ -96,6 +97,7 @@ async function main() {
   const { car, rivals, racers, truckBodies, driverHeads } = await createTrucks({ world, scene, sky, tuner })
   const { model, forward } = car
   const puddles = createPuddles(scene, { renderer, sun: sky.sun, sunDir: flareDir, skyAt })
+  const gridInLens = createGridInLens({ renderer, scene, sun: sky.sun, heli: props.heli })
   puddles.tagForMirror(racers.map((r) => r.model))
   sky.made.lampFlares = createLampFlares(scene, [car.truck, ...rivals.list.map((r) => r.rig)])
   applyLook(tuner.settings)
@@ -360,8 +362,9 @@ async function main() {
       camera.updateProjectionMatrix()
     }
     if (game.online) game.online.placeTag(camera)
-    else talk.update(dt, camera)
+    else talk.update(dt, camera, !!introBlend?.gridInGlass)
     try {
+      gridInLens.update(!!introBlend?.gridInGlass && settings.reflections && !debug.raw)
       puddles.update(ambientDt, camera, settings.reflections && !debug.raw)
       if (debug.raw) renderer.render(scene, camera)
       else {
@@ -392,7 +395,7 @@ async function main() {
   rivals.reset()
   // Build every pipeline behind the overlay so the first frames don't stall on shader compiles.
   showLoading('Compiling shaders')
-  const warm = await warmPipelines({ renderer, scene, grade, lost, onProgress: showCompiled, more: () => puddles.warm(camera) })
+  const warm = await warmPipelines({ renderer, scene, grade, lost, onProgress: showCompiled, more: () => { puddles.warm(camera); gridInLens.warm() } })
   if (!warm) {
     // The page is on its way out and starts over; stay behind the loading screen until it does.
     if (fallBackToWebGL(renderer)) return

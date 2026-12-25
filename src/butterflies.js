@@ -6,13 +6,14 @@ import { pointAtS, terrainHeight } from './track.js'
 // Made by scripts/butterflies_slim.py: one shape, a 1 s flap, and an orange and a blue 64 px texture.
 const MODEL_URL = '/models/butterflies.glb'
 const FPS = 30
-const FLAP_SPEED = 2
+const FLAP_SPEED = 4
 // Far larger than life, so they read from a truck at speed.
 const WINGSPAN = 1.2
 const NOSE_UP = 0.25
 const MAX_BANK = 0.6
-// Rises a little on each flap.
+// Rises and sinks a little as it flies: meters, and times a second. Slower than the flap, or it shakes.
 const BOB = 0.05
+const BOB_SPEED = 2
 
 // Over the green stretches of the lap. Each flies a figure eight: s is meters into the lap, side is meters
 // left of the middle of the road (minus is right), along and across are half its size, up is above the
@@ -178,7 +179,7 @@ export async function createButterflies(scene) {
       const climb = (Math.cos(a * 3) * 1.2 + Math.cos(a) * p.dive) * rate
       dummy.position.set(
         p.x + p.fx * along + p.fz * across,
-        p.y + Math.sin(a * 3) * 0.4 + Math.sin(a) * p.dive + Math.sin((flap.value + p.phase) * Math.PI * 2) * BOB,
+        p.y + Math.sin(a * 3) * 0.4 + Math.sin(a) * p.dive + Math.sin((clock * BOB_SPEED + p.phase) * Math.PI * 2) * BOB,
         p.z + p.fz * along - p.fx * across,
       )
       // The nose is +Z and the left wing +X; a left turn drops the left wing.
