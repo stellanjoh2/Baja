@@ -1,3 +1,4 @@
+import { createCurveEditor } from './curveEditor.js'
 import { TONE_MAPPINGS } from './grade.js'
 import { LOOK } from './look.js'
 
@@ -18,6 +19,11 @@ const POST = [
       ['tintR', 'Tint red', 0.5, 1.5, 0.01],
       ['tintG', 'Tint green', 0.5, 1.5, 0.01],
       ['tintB', 'Tint blue', 0.5, 1.5, 0.01],
+    ]],
+    // On the finished picture, after everything else.
+    ['Curves', [
+      ['curvesOn', 'Use curves', true],
+      ['curves', 'Curves', 'curves'],
     ]],
   ]],
   ['Glow and shade', [
@@ -327,7 +333,9 @@ export function createTuner(onChange, { onClose, keepOpen, onStow } = {}) {
     body.className = 'tuner-body'
     for (const group of groups) {
       body.append(makeGroup(group, (key, label, range) => {
-        const made = makeRow(settings, key, label, range, changed)
+        const made = range[0] === 'curves'
+          ? createCurveEditor(settings, changed)
+          : makeRow(settings, key, label, range, changed)
         syncs.push(made.sync)
         return made.row
       }))

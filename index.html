@@ -286,6 +286,30 @@
       .tuner input[type="range"] { width: 100%; accent-color: var(--yellow); }
       .tuner input[type="color"] { width: 100%; height: 20px; padding: 0; border: 0; background: none; }
       .tuner select { width: 100%; background: #100e0c; color: #f6f1e6; border: 1px solid rgba(246, 241, 230, 0.3); }
+      .curves { margin-top: 6px; }
+      .curves svg { display: block; width: 100%; touch-action: none; cursor: crosshair; }
+      .curves-grid { fill: #100e0c; stroke: rgba(246, 241, 230, 0.16); }
+      .curves-line { fill: none; stroke-width: 2; }
+      .curves-line.is-other { opacity: 0.4; stroke-width: 1.5; }
+      /* Redrawn while dragging, so the clicks must land on the grid behind or a double-click is lost. */
+      .curves g { pointer-events: none; }
+      .curves circle { stroke: #100e0c; stroke-width: 1.5; }
+      .curves-tabs { display: flex; gap: 4px; margin-bottom: 4px; }
+      .curves button {
+        padding: 4px 8px;
+        border: 0;
+        border-radius: 4px;
+        background: rgba(246, 241, 230, 0.1);
+        color: #f6f1e6;
+        font: inherit;
+        cursor: pointer;
+      }
+      .curves button:hover { background: rgba(246, 241, 230, 0.2); }
+      .curves button:focus-visible { outline: 2px solid #f6f1e6; }
+      .curves-tabs button { flex: 1; border-bottom: 2px solid transparent; }
+      .curves-tabs button.is-bent { border-bottom-color: var(--curve); }
+      .curves-tabs button.is-on { background: var(--curve); color: #100e0c; }
+      .curves-foot { display: flex; align-items: center; justify-content: space-between; color: rgba(246, 241, 230, 0.75); }
       .tuner-actions { display: flex; gap: 8px; padding: 12px 16px; }
       .tuner-actions .btn { flex: 1; padding: 12px 8px; font-size: 13px; }
       .tuner-actions .btn:not(:first-child) { flex: 0 0 auto; color: #f6f1e6; }

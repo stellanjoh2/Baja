@@ -1,9 +1,10 @@
-import { ACESFilmicToneMapping, AgXToneMapping, ClampToEdgeWrapping, LinearToneMapping, NeutralToneMapping, NoColorSpace, ReinhardToneMapping, RenderPipeline, SRGBColorSpace, TextureLoader, Vector3 } from 'three/webgpu'
+import { ACESFilmicToneMapping, AgXToneMapping, ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, LinearToneMapping, NeutralToneMapping, NoColorSpace, ReinhardToneMapping, RenderPipeline, RGBAFormat, SRGBColorSpace, TextureLoader, Vector3 } from 'three/webgpu'
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js'
 import { convertToTexture, dot, float, Fn, If, int, Loop, luminance, mix, pass, renderOutput, rtt, screenSize, screenUV, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { createAO } from './ao.js'
+import { bakeCurves, curvesActive, CHANNELS, LUT_SIZE } from './colorCurves.js'
 import { createNitroPortal } from './nitroPortal.js'
 import { createSunMeter } from './sunMeter.js'
 import { createUnderwaterLens } from './underwaterLens.js'
@@ -125,6 +126,28 @@ export function createLook(renderer, scene, camera, settings) {
     return hard.mul(keep).add(light).clamp(0, 1)
   }
 
+  // The color curves (colorCurves.js) as a table, read once per color at the very end, like a curves layer on the video.
+  const curveData = new Uint16Array(LUT_SIZE * 4)
+  const curveMap = new DataTexture(curveData, LUT_SIZE, 1, RGBAFormat, HalfFloatType)
+  curveMap.minFilter = curveMap.magFilter = LinearFilter
+  const curveTex = texture(curveMap)
+  let baked = ''
+  function bake(s) {
+    const key = CHANNELS.map(([name]) => s[name]).join('|')
+    if (key === baked) return
+    baked = key
+    bakeCurves(s, (i, r, g, b) => {
+      curveData.set([r, g, b, 1].map(DataUtils.toHalfFloat), i * 4)
+    })
+    curveMap.needsUpdate = true
+  }
+  function curved(picture) {
+    // From the middle of the first step to the middle of the last.
+    const at = picture.rgb.clamp(0, 1).mul((LUT_SIZE - 1) / LUT_SIZE).add(0.5 / LUT_SIZE).toVar()
+    const read = (x) => curveTex.sample(vec2(x, 0.5))
+    return vec4(read(at.r).r, read(at.g).g, read(at.b).b, picture.a)
+  }
+
   const portal = createNitroPortal()
   const water = createUnderwaterLens()
 
@@ -155,14 +178,14 @@ export function createLook(renderer, scene, camera, settings) {
   // runs another full-screen pass, and at zero strength it still ran every frame. The nitro blur
   // stays in permanently: swapping it out when nitro ended shifted the frame darker.
   // Tilt shift is left out the same way at zero strength, so its blur passes cost nothing when off.
-  const want = { toneMapping: null, aberration: false, tiltShift: false, ao: false, aoView: false }
+  const want = { toneMapping: null, aberration: false, tiltShift: false, curves: false, ao: false, aoView: false }
   const variants = new Map()
   let current = null
 
   // A full-size copy of the picture so far. Without the depth buffer three.js adds, which nothing here reads (8 MB each).
   const flat = (node) => convertToTexture(node, null, null, { depthBuffer: false })
 
-  function chain({ toneMapping: name, aberration, tiltShift, ao: shaded, aoView }) {
+  function chain({ toneMapping: name, aberration, tiltShift, curves, ao: shaded, aoView }) {
     if (aoView && ao) return ao.view()
     let base = shaded ? ao.shade(color) : color
     if (tiltShift) base = tilted(base)
@@ -171,11 +194,12 @@ export function createLook(renderer, scene, camera, settings) {
     let out = vec4(acid(mapped.rgb.mul(float(1).sub(edge.mul(u.vignette)))), mapped.a)
     out = lens(flat(out))
     if (aberration) out = chromaticAberration(flat(out), u.aberration, vec2(0.5, 0.5), u.aberrationScale)
+    if (curves) out = curved(out.toVar())
     return out
   }
 
   function select() {
-    const key = `${want.toneMapping}|${want.aberration}|${want.tiltShift}|${want.ao}|${want.aoView}`
+    const key = `${want.toneMapping}|${want.aberration}|${want.tiltShift}|${want.curves}|${want.ao}|${want.aoView}`
     if (key === current) return
     current = key
     if (!variants.has(key)) variants.set(key, chain(want))
@@ -187,6 +211,8 @@ export function createLook(renderer, scene, camera, settings) {
     want.toneMapping = s.toneMapping
     want.aberration = s.aberration > 0
     want.tiltShift = s.tiltStrength > 0
+    want.curves = curvesActive(s)
+    if (want.curves) bake(s)
     want.ao = !!ao && s.aoStrength > 0
     if (ao) {
       ao.u.strength.value = s.aoStrength
