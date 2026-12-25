@@ -317,7 +317,7 @@ Work by others used in this game.
 
 ## Rival voices
 
-- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_v4`, on the free plan, 2026-12-24
+- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_v4`, on the free plan, 2026-12-24 and 25
 - **Files:** the 154 lines in `public/sounds/voices/`
 - **Voices:** Vega, Rook and Moss are designed for the game. Buzz is "Jacob L." from the ElevenLabs library.
 - **License:** non-commercial use only, by [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for the free plan (read 2026-12-24). Before the game earns money, ask ElevenLabs whether a paid plan covers these recordings or make them again on one.
@@ -325,7 +325,7 @@ Work by others used in this game.
 
 ## Driver pictures
 
-- **Files:** `vega.webp`, `rook.webp`, `moss.webp` and `buzz.webp` in `public/textures/UI/`
+- **Files:** `vega.webp`, `rook.webp`, `moss.webp`, `buzz.webp` and `nico.webp` in `public/textures/UI/`
 - **Made with:** an image generator, by the project's owner, 2026-12-24. Which one is not recorded yet.
 - **License:** check the generator's terms before release
 - **Changes:** cropped square, resized to 600 px and packed as WebP. The originals are in `originals/textures/drivers/`.
