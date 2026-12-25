@@ -7,7 +7,7 @@ import { PALM_TOPS } from './flora.js'
 import { poleTops } from './powerline.js'
 import { villaTops } from './villas.js'
 import { MISSION_TOPS } from './missionSite.js'
-import { gridOver } from './gridInLens.js'
+import { gridOver, shineUnderGrid } from './gridInLens.js'
 import { createHeliCamera } from './heliCamera.js'
 import { createHeliPilot } from './heliPilot.js'
 import { createHeliAudio } from './heliSound.js'
@@ -210,6 +210,7 @@ function glassMaterial(paint, skyAt, lens = false) {
   const mirrored = min(seen.mul(mirror), GLASS_MOST)
   if (lens) {
     mat.emissiveNode = min(gridOver(mirrored), GLASS_MOST)
+    mat.roughnessNode = shineUnderGrid(paint.roughness)
     return mat
   }
   // Blending scales everything by the opacity, so the reflection is lifted by as much to keep its strength.

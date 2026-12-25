@@ -10,9 +10,9 @@ const PASS_TALK = 0.7
 const START_AT = 0.6
 // What Buzz says over the opening (s into it): from here, or a little later if it is still loading. His welcome takes 7 s,
 // and the picture cuts away from the flight at 9.5 s. He speaks again just before the view through his camera, which
-// zooms in on the grid from 12.9 to 14.5 s (cameras/introLens.js). The rivals answer him, this long after one another
-// (s). The first two are done before the first red light beeps at 20 s, and the last one before GO at 23 s.
-const OPENING = [{ cue: 'welcome', from: 1.2, by: 2.4 }, { cue: 'ready', from: 12, by: 13, answers: 'readyToo' }]
+// zooms in on the grid from 13.5 to 15.1 s (cameras/introLens.js). The rivals answer him, this long after one another
+// (s). The first two are done before the first red light beeps at 20.6 s, and the last one before GO at 23.6 s.
+const OPENING = [{ cue: 'welcome', from: 1.2, by: 2.4 }, { cue: 'ready', from: 12.6, by: 13.6, answers: 'readyToo' }]
 const ANSWER = 0.25
 // Two rivals passed within this long (s) is a streak: praise, in place of what those two would have said.
 const STREAK = 8

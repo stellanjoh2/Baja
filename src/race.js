@@ -7,7 +7,7 @@ const EPS = 1e-8
 // The opening before the start lights, in seconds: the flight in over the villas, and the cut to the helicopter's nose
 // camera partway through it (cameras/introLens.js).
 export const FLIGHT = 13
-export const LENS_CUT = 5
+export const LENS_CUT = 5.6
 export const MAP_INTRO = FLIGHT + LENS_CUT
 
 function cross(ax, az, bx, bz) {

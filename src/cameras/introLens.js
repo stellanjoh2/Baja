@@ -11,7 +11,7 @@ import { smooth01 } from './spring.js'
 
 // How long each of the first two shots is, and both. The rest of LENS_CUT is the view through the lens.
 export const WAKE_FOR = 1.8
-const LOOK_FOR = 1.6
+const LOOK_FOR = 2.2
 export const WATCH_FOR = WAKE_FOR + LOOK_FOR
 const LENS_FOR = LENS_CUT - WATCH_FOR
 
@@ -21,6 +21,9 @@ const UP = 15.3
 const CREEP = 1.2
 // He rocks from side to side by this much, in radians, and is otherwise level.
 const ROCK = 0.02
+// He comes out of the flight banking to the left, and rolls up level over the first shot: radians, and from when to when.
+const BANKED = 0.22
+const LEVEL_OUT = [0.15, 1.7]
 // Where his camera turns, from his middle: ahead and down. From the model, GimbalPan and GimbalTilt.
 const PIVOT_AHEAD = 5.15
 const PIVOT_DOWN = 2.52
@@ -53,12 +56,18 @@ const MOVE_SOUNDS = [
 ]
 // The first shot, start and end, in meters from where his camera turns: the lens ahead, to the right and up, then what it
 // looks at in the same way, the field of view, and the lean in radians. Any lower and the door sill hides the pilot.
-// It starts well back and rushes in, then settles.
-const WAKE_FROM = [11.4, -10.2, -0.5, -2.4, 0.2, 1.7, 45, -0.3]
-const WAKE_TO = [6, -5.6, -0.2, -1.3, 0, 1.3, 40.5, -0.175]
+// It starts well back and rushes in, then settles. Hardly any lean, or it would hide his own (BANKED).
+const WAKE_FROM = [11.4, -10.2, -0.5, -2.4, 0.2, 1.7, 45, -0.03]
+const WAKE_TO = [6, -5.6, -0.2, -1.3, 0, 1.3, 40.5, -0.06]
 // The second, in the same way: it closes in on his camera.
 const LOOK_FROM = [2.5, -2, 0.05, -0.15, 0, 0.12, 40, -0.12]
 const LOOK_TO = [2.1, -1.75, 0, 0, 0, 0.02, 33, -0.05]
+// Then, once it has stared at us for a moment, a quick push in until the glass fills the picture, straight into the cut
+// to the view through it. When that starts, in seconds of the shot.
+const PUSH_TO = [1.1, -0.91, 0, 0, 0, 0, 31, 0]
+const PUSH_AT = 1.68
+// When it centres on his camera, from and to, in seconds of the shot.
+const CENTRED = [0.7, 1.18]
 // The view through the lens: where it starts to the side of the grid (radians), how far it swings past, and the zoom.
 const SEEK = 0.42
 const SEEK_PAST = 0.05
@@ -68,6 +77,11 @@ const TIGHT = 38
 const SWING_IN = [0, 0.34]
 const ZOOM = [0.3, 0.62]
 const FOCUS = [0.68, 0.74]
+// It hunts for focus: how soft the picture is at which share of that view, as shares of SOFT. It is lost in the zoom,
+// found, passed, and locked on the last beep.
+const HUNT = [[0, 0.8], [0.14, 0.1], [0.28, 0.1], [0.46, 1], [0.6, 0.12], [0.67, 0.5], [0.74, 0]]
+// The most blur, as the grade measures it (grade.js defocus).
+const SOFT = 2.4
 
 // How much louder the motors run in the first two shots, to be heard over his rotor.
 const CLOSE_LEVEL = 2.7
@@ -109,6 +123,8 @@ function shipAt(t) {
   return ship
 }
 
+const bankAt = (t) => BANKED * (1 - ease(...LEVEL_OUT, t)) + ROCK * Math.sin(t * 1.4)
+
 // `ahead`, `right` and `up` in meters from where his camera turns, as a place on the map.
 function fromPivot(at, ahead, right, up) {
   const along = PIVOT_AHEAD + ahead
@@ -139,7 +155,7 @@ export function hover(t, heli) {
   heli.yaw = yaw
   heli.speed = CREEP
   heli.onLens = t
-  heli.bank = ROCK * Math.sin(t * 1.4)
+  heli.bank = bankAt(t)
   heli.watch = watch.set(p.x, p.y, p.z)
 }
 
@@ -151,9 +167,17 @@ export function closeShot(t) {
   // It never quite stops, so the shot is moving when it cuts in and out.
   const k = wake ? rush(u) : ease(-0.1, 1.1, u)
   const at = shipAt(t)
-  const q = (i) => mix(start[i], end[i], k)
-  const from = fromPivot(at, q(0), q(1), q(2))
-  const to = fromPivot(at, q(3), q(4), q(5))
+  // Gathers speed all the way into the cut.
+  const push = wake ? 0 : clamp((t - WAKE_FOR - PUSH_AT) / (LOOK_FOR - PUSH_AT), 0, 1) ** 1.7
+  const q = (i) => mix(mix(start[i], end[i], k), PUSH_TO[i], push)
+  // In the second shot we hang from him: his lean swings his camera to the side, and this close that would show. By the
+  // time it stares at us, it is dead centre.
+  const lean = wake ? 0 : bankAt(t)
+  const right = PIVOT_DOWN * Math.sin(lean)
+  const up = PIVOT_DOWN * (1 - Math.cos(lean))
+  const off = wake ? 1 : 1 - ease(...CENTRED, t - WAKE_FOR)
+  const from = fromPivot(at, q(0), q(1) + right, q(2) + up)
+  const to = fromPivot(at, q(3) * off, q(4) * off + right, q(5) * off + up)
   return {
     ...from,
     lx: to.x,
@@ -175,6 +199,17 @@ export function glassView() {
     axis: new THREE.Vector3(us.x - glass.x, us.y - glass.y, us.z - glass.z).normalize(),
     grid: new THREE.Vector3(mid.x - fx * GRID_SHORT, mid.y + GRID_UP, mid.z - fz * GRID_SHORT),
   }
+}
+
+// How far out of focus the view through the lens is.
+export function softness(t) {
+  const u = (t - WATCH_FOR) / LENS_FOR
+  if (u < 0 || u >= 1) return 0
+  let i = 0
+  while (i < HUNT.length - 2 && u > HUNT[i + 1][0]) i++
+  const [from, a] = HUNT[i]
+  const [to, b] = HUNT[i + 1]
+  return SOFT * mix(a, b, ease(from, to, u))
 }
 
 export function lensShot(t) {

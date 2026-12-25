@@ -57,6 +57,8 @@ export function createLook(renderer, scene, camera, settings) {
     tiltFocus: uniform(0.4),
     tiltBand: uniform(0.14),
     tiltFalloff: uniform(0.35),
+    // How far out of focus the whole picture is, in the same measure as tiltStrength. Needs tilt shift to be on.
+    defocus: uniform(0),
     lensDirt: uniform(settings.lensDirt ?? 1.6),
     lensDirtTint: uniform(new Vector3(1, 1, 1)),
     lensDirtThreshold: uniform(4),
@@ -82,14 +84,15 @@ export function createLook(renderer, scene, camera, settings) {
   const tiltEdge = float(1).sub(screenUV.y).sub(u.tiltFocus).abs().sub(u.tiltBand).div(u.tiltFalloff)
   const tiltMask = smoothstep(float(0), float(1), tiltEdge)
   // Half-resolution passes; scaled by height so a photo at a higher resolution blurs the same.
-  const tiltRadius = tiltMask.mul(u.tiltStrength).mul(screenSize.y.div(540))
+  const softness = tiltMask.mul(u.tiltStrength).max(u.defocus)
+  const tiltRadius = softness.mul(screenSize.y.div(540))
   // The shaded frame is copied at half size for the blur, which runs at half size anyway.
   const tilted = (base) => mix(
     base,
     base === color
       ? gaussianBlur(color, tiltRadius, 4, { resolutionScale: 0.5 })
       : gaussianBlur(rtt(ao.shade(color), null, null, { resolutionScale: 0.5, depthBuffer: false }), tiltRadius, 4),
-    smoothstep(float(0), float(0.25), tiltMask.mul(u.tiltStrength)),
+    smoothstep(float(0), float(0.25), softness),
   )
 
   function grade(base) {
@@ -223,6 +226,10 @@ export function createLook(renderer, scene, camera, settings) {
     setNitro(amount) {
       u.nitro.value = amount
       u.acid.value = Math.max(amount, portal.tint)
+    },
+    // 0 is sharp. For a lens finding its focus (cameras/introLens.js).
+    setDefocus(amount) {
+      u.defocus.value = amount
     },
     // The burst for a nitro reward (game/nitroReward.js fires it).
     portal,

@@ -364,11 +364,12 @@ async function main() {
     if (game.online) game.online.placeTag(camera)
     else talk.update(dt, camera, !!introBlend?.gridInGlass)
     try {
-      gridInLens.update(!!introBlend?.gridInGlass && settings.reflections && !debug.raw)
+      gridInLens.update(!!introBlend?.gridInGlass && settings.reflections && !debug.raw, camera)
       puddles.update(ambientDt, camera, settings.reflections && !debug.raw)
       if (debug.raw) renderer.render(scene, camera)
       else {
         grade.setSun(flareDir)
+        grade.setDefocus(introBlend?.soft ?? 0)
         grade.render()
       }
       game.photo.afterRender()

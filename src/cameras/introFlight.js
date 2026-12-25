@@ -6,7 +6,7 @@
 import * as THREE from 'three/webgpu'
 import { clamp } from '../track/math.js'
 import { FLIGHT, LENS_CUT } from '../race.js'
-import { closeShot, hover, lensShot, WAKE_FOR, WATCH_FOR } from './introLens.js'
+import { closeShot, hover, lensShot, softness, WAKE_FOR, WATCH_FOR } from './introLens.js'
 import { smooth01 } from './spring.js'
 
 // His line, over the grid and away. The camera needs a little of it before START.
@@ -107,6 +107,9 @@ export const closeOn = (t) => partAt(t) === CLOSE || partAt(t) === LOOK
 
 // Close on his camera alone: the grid shows in its lens (gridInLens.js).
 export const gridInGlass = (t) => partAt(t) === LOOK
+
+// How far out of focus the picture is.
+export const introSoftness = (t) => softness(t - CUT_AT)
 
 // Where he is, `t` seconds into the opening.
 export function introHeli(t) {
