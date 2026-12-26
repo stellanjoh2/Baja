@@ -6,7 +6,7 @@ import { createAntenna } from './antenna.js'
 import { createCargo } from './cargo.js'
 import { createTires, rubberShare } from './tireSquash.js'
 import { findLinks, poseLinks } from './truckLinks.js'
-import { createSweep, sweepGlow } from './truckSweep.js'
+import { createSweep, sweepGlow, underBlink } from './truckSweep.js'
 import { SUSPENSION } from './vehicle.js'
 
 export const CORNERS = ['FL', 'FR', 'RL', 'RR']
@@ -64,7 +64,7 @@ export function paintTruck(model, hex) {
       } else {
         mat.colorNode = vec3(tint.r, tint.g, tint.b).mul(COLOR_GAIN)
       }
-      mat.colorNode = mix(mat.colorNode, vec3(0.02, 0.017, 0.015), soot)
+      mat.colorNode = underBlink(mix(mat.colorNode, vec3(0.02, 0.017, 0.015), soot))
       mat.emissiveNode = sweepGlow()
       cache.set(src, mat)
       return mat
@@ -362,7 +362,7 @@ function finishMaterial(key, objects) {
     const sand = vec3(TIRE_SAND.r, TIRE_SAND.g, TIRE_SAND.b).mul(COLOR_GAIN)
     // Lamp glass is nearly white, and would look lit without its glow.
     const dark = power.oneMinus().mul(glow.x.greaterThan(0).select(1 - DEAD_GLASS, 0))
-    mat.colorNode = vec4(mix(rubber, sand, glow.x.negate().clamp(0, 1)).mul(dark.oneMinus()), 1)
+    mat.colorNode = vec4(underBlink(mix(rubber, sand, glow.x.negate().clamp(0, 1)).mul(dark.oneMinus())), 1)
     mat.userData.readsColor = true
     mat.outputNode = vec4(output.rgb, glow.w)
     finishMaterials.set(key, mat)

@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu'
 import { DIFFICULTY, DRIVERS, RACE_DISTANCE, createRacer, driveRacer, settleRacer, startRacer } from './ai.js'
 import { createSinking, depthAt, seaAt } from './game/sinking.js'
+import { noteEarned, REWARD, STUCK_IT_DELAY, stuckIt } from './nitroEarned.js'
 import { gridPose, groundColorAt, onPavement, pavedShare } from './track.js'
 import { CORNERS, paintTruck, poseWheels, rigTruck } from './truck.js'
-import { applyDrag, createTruckBody, createVehicle } from './vehicle.js'
+import { applyDrag, createTruckBody, createVehicle, fillNitro } from './vehicle.js'
 
 // Last on the grid so the player has to chase.
 export const PLAYER_SLOT = 3
@@ -45,6 +46,8 @@ export function createRivals(world, scene, template) {
       contacts: rig.corners.map((corner) => ({ x: 0, y: 0, z: 0, grounded: false, paved: false, slip: 0, front: corner.front, color: [0, 0, 0] })),
       grounded: 4,
       impact: 0,
+      // Seconds left until a clean landing is paid. 0 when none is due.
+      stuckItIn: 0,
       nitroVisual: 0,
       braking: false,
       reversing: false,
@@ -87,6 +90,13 @@ export function createRivals(world, scene, template) {
     quat.set(q.x, q.y, q.z, q.w)
   }
 
+  function payLanding(r) {
+    r.stuckItIn = 0
+    if (r.gone || r.out || r.remote) return
+    fillNitro(r.racer.tank, REWARD.stuckIt)
+    noteEarned(r.racer, REWARD.stuckIt)
+  }
+
   function viewsFor(self, player) {
     const out = [player]
     for (const r of list) {
@@ -111,6 +121,8 @@ export function createRivals(world, scene, template) {
         startRacer(r.racer, gridPose(r.slot, start?.s), !!start)
         capture(r, r.prevPos, r.prevQuat)
         r.grounded = 4
+        r.stuckItIn = 0
+        r.racer.earned = 0
       }
     },
     beforeStep() {
@@ -121,6 +133,8 @@ export function createRivals(world, scene, template) {
       for (const r of list) {
         const before = r.vehicle.grounded
         const vy = r.body.linvel().y
+        const { airTime } = r.racer
+        if (r.stuckItIn > 0 && (r.stuckItIn -= dt) <= 0) payLanding(r)
         if (life?.drive(r.racer, dt, viewsFor(r, player), phase)) { /* The pits or the wreck have it. */ }
         else if (r.remote) r.remote.drive(dt, phase === 'countdown')
         else if (r.racer.water.wet) {
@@ -128,7 +142,11 @@ export function createRivals(world, scene, template) {
           r.vehicle.step(dt, r.racer.input)
           r.racer.water.hold(dt)
           applyDrag(r.body, dt)
-        } else driveRacer(r.racer, dt, viewsFor(r, player), phase)
+        } else {
+          driveRacer(r.racer, dt, viewsFor(r, player), phase)
+          // The player's rule, and the player's pay (simulate.js).
+          if (phase === 'racing' && before === 0 && r.vehicle.grounded > 0 && vy < -2.5 && stuckIt(airTime, r.body.rotation(), r.body.angvel())) r.stuckItIn = STUCK_IT_DELAY
+        }
         if (before === 0 && r.vehicle.grounded > 0 && vy < -2.5) r.impact = Math.max(r.impact, -vy)
         r.grounded = r.vehicle.grounded
         r.reversing = r.vehicle.reversing

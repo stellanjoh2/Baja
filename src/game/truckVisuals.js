@@ -9,8 +9,9 @@ import { previewRumbleOn, updateRumble } from './rumble.js'
 import { game } from './state.js'
 import { addExhaustLight, addSweepLight, beginExhaustLights } from '../exhaustLights.js'
 import { settings } from '../settings.js'
+import { takeEarned } from '../nitroEarned.js'
 
-export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks, puddleSplash }) {
+export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks, puddleSplash, nitroWave }) {
   const { model, truck, body, vehicle, nitro, velocity, forward } = car
   const { crowd, heli } = props
   const wheels = truck.wheels
@@ -82,6 +83,10 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     for (const r of rivals.list) if (!r.gone) addExhaustLight(r.model.position, r.heading, r.nitroVisual, r.rig.flame.glow)
     addSweepLight(truck.sweep.at, truck.sweep.level)
     for (const r of rivals.list) if (!r.gone) addSweepLight(r.rig.sweep.at, r.rig.sweep.level)
+    // Whoever has just earned nitro. In an auto-race the player's truck is paid as a rival for its drifts.
+    nitroWave.fire(truck, Math.max(takeEarned(car), takeEarned(car.racer)))
+    for (const r of rivals.list) nitroWave.fire(r.rig, r.gone ? 0 : takeEarned(r.racer))
+    nitroWave.update(game.paused ? 0 : simDt)
     if (truck.flame.bang) juice.crackle(model.position.x, model.position.z, truck.flame.bang, truck.flame.tip)
     if (truck.flame.soot > 0) {
       juice.exhaust(simDt, truck.flame.pipes, truck.flame.sootEmit, truck.flame.soot, velocity, forward)

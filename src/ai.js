@@ -1,5 +1,7 @@
 import { BRIDGE_END, BRIDGE_S, GORGE_S, JUMP_S, TRACK_HALF, TRACK_LENGTH, isOffLimits, nearestOnTrack, pointAtS, terrainHeight } from './track.js'
 import { SMOKE } from './game/damage.js'
+import { noteEarned, REWARD } from './nitroEarned.js'
+import { createOwnStretch } from './ownStretch.js'
 import { createPowerslide } from './game/powerslide.js'
 import { AIR, airControl, applyDrag, createNitro, fillNitro, FLOW_ARC, inPowerDrift, NITRO, placeBody, steerLock, stepNitro } from './vehicle.js'
 import { BLUE, GREEN, RED } from './palette.js'
@@ -535,6 +537,7 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
     wrongTime: 0,
     danger: 0,
     progress: createProgress(),
+    stretch: createOwnStretch(),
     finished: false,
     finishTime: null,
     respawns: 0,
@@ -560,7 +563,8 @@ export function createRacer(world, body, vehicle, spec, random = Math.random) {
   racer.judge = createPowerslide((good) => {
     if (!good) return
     racer.slides++
-    fillNitro(racer.tank, 1)
+    fillNitro(racer.tank, REWARD.powerslide)
+    noteEarned(racer, REWARD.powerslide)
   })
   return racer
 }
@@ -569,6 +573,7 @@ export function placeRacer(racer, pose) {
   placeBody(racer.body, racer.vehicle, pose)
   forget(racer)
   observe(racer.body, racer.vehicle, racer.me)
+  racer.stretch.place(racer.me.s)
 }
 
 // Everything it was in the middle of.
@@ -601,6 +606,7 @@ export function resumeRacer(racer, finishTime) {
   forget(racer)
   observe(racer.body, racer.vehicle, racer.me)
   racer.progress.lastS = racer.me.s
+  racer.stretch.place(racer.me.s)
   racer.finished = finishTime != null
   racer.finishTime = finishTime
   racer.input.steady = true
@@ -975,7 +981,7 @@ export function freePose(others, s) {
 
 export function respawnRacer(racer, others, reason) {
   // Where it left the track, if it went on from there into the water.
-  const pose = freePose(others, (racer.leftS ?? racer.me.s) - 4)
+  const pose = freePose(others, (racer.leftS ?? racer.stretch.s) - 4)
   placeRacer(racer, pose)
   lowerPace(racer, pose.s + 30, 60, 0.9)
   racer.respawns++
@@ -1274,9 +1280,10 @@ export function driveRacer(racer, dt, others, phase) {
 }
 
 // Where the racer is and how far it has come. All that is left to do for one that the pits have (truckLife.js).
-export function trackRacer(racer, raceTime) {
+export function trackRacer(racer, raceTime, dt = 0) {
   observe(racer.body, racer.vehicle, racer.me)
-  advanceProgress(racer.progress, racer.me.s)
+  racer.stretch.step(racer.me, dt)
+  advanceProgress(racer.progress, racer.stretch.s)
   if (racer.finished || racer.progress.value < RACE_DISTANCE) return
   racer.finished = true
   racer.finishTime = raceTime
@@ -1294,13 +1301,13 @@ export function settleRacer(racer, dt, others, phase, raceTime) {
   const off = isOffLimits(racer.body.translation().x, racer.body.translation().y, racer.body.translation().z)
   const water = racer.water && phase === 'racing' ? racer.water.step(dt, off) : null
   if (water) {
-    racer.leftS ??= racer.me.s
+    racer.leftS ??= racer.stretch.s
     if (water !== 'wait') respawnRacer(racer, others, water)
     else observe(racer.body, racer.vehicle, me)
     return water === 'wait' ? null : water
   }
   racer.leftS = null
-  trackRacer(racer, raceTime)
+  trackRacer(racer, raceTime, dt)
   if (phase !== 'racing') return null
 
   racer.upsideTime = me.up.y < 0.35 ? racer.upsideTime + dt : 0
@@ -1309,7 +1316,7 @@ export function settleRacer(racer, dt, others, phase, raceTime) {
   racer.lostTime = me.dist > TRACK_HALF + 7 ? racer.lostTime + dt : 0
 
   let reason = null
-  if (isOffLimits(me.x, me.y, me.z)) reason = 'Off the track'
+  if (racer.stretch.lost || isOffLimits(me.x, me.y, me.z)) reason = 'Off the track'
   else if (racer.upsideTime > 2) reason = 'Flipped'
   else if (racer.stuckTime > 5) reason = 'Stuck'
   else if (racer.lostTime > 3) reason = 'Lost'

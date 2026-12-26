@@ -3,11 +3,13 @@ import * as THREE from 'three/webgpu'
 import { advanceProgress, driveRacer, freePose, observe } from '../ai.js'
 import { crossedGate, nextGateOnRoad, onGate, tick } from '../race.js'
 import { GATES, gridPose, isOffLimits, nearestOnTrack, pointAtS, pointAtT, TRACK_HALF, TRACK_LENGTH } from '../track.js'
+import { createOwnStretch } from '../ownStretch.js'
 import { createBarrierGlide } from '../barrierGlide.js'
 import { createCrashBounce } from '../crashBounce.js'
 import { AIR, airControl, applyDrag, createDriftNitro, inPowerDrift, placeBody, stepDriftNitro, stepNitro } from '../vehicle.js'
 import { clamp } from '../track/math.js'
 import { readInput } from './input.js'
+import { STUCK_IT_DELAY, stuckIt } from '../nitroEarned.js'
 import { REWARD, rewardNitro } from './nitroReward.js'
 import { createPowerslide } from './powerslide.js'
 import { game } from './state.js'
@@ -57,21 +59,6 @@ function finishGate(race, car, rivals, juice, gate) {
   juice.startLine()
 }
 
-// Roof within about 26° of upright, and not still tumbling. Yaw rate does not count.
-function landingLevel(rotation, angvel) {
-  const qx = rotation.x
-  const qy = rotation.y
-  const qz = rotation.z
-  const qw = rotation.w
-  const ux = 2 * (qx * qy - qz * qw)
-  const uy = 1 - 2 * (qx * qx + qz * qz)
-  const uz = 2 * (qw * qx + qy * qz)
-  if (uy < 0.9) return false
-  const yaw = angvel.x * ux + angvel.y * uy + angvel.z * uz
-  const spin = angvel.x * angvel.x + angvel.y * angvel.y + angvel.z * angvel.z - yaw * yaw
-  return spin < 1.35 * 1.35
-}
-
 export function createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals, sinking, life }) {
   const { model, truck, body, vehicle, nitro } = car
   const playerRacer = car.racer
@@ -97,6 +84,8 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   let upsideTime = 0
   let stuckTime = 0
   let offTime = 0
+  // Seconds left until a clean landing gets its reward. 0 when none is due.
+  let stuckItIn = 0
   // Where the stuck clock started. Getting STUCK_RADIUS away from it clears the clock.
   const stuckAt = { x: 0, z: 0 }
   // Set once the whole truck has been off the ground for a moment. Each axle clears its own
@@ -108,6 +97,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   // Last in-bounds spot, so shoulder progress can follow the truck's own motion.
   let roadPrev = null
   let lastIn = null
+  const stretch = createOwnStretch()
   // The nearest spot on the lap one step ago, for the checkpoints. Null after a respawn.
   let gateFromS = null
 
@@ -136,11 +126,13 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   function respawn(reason, pose) {
     placeBody(body, vehicle, pose)
     powerslide.reset()
+    stuckItIn = 0
     car.slideCharge = 0
     crashBounce.reset()
     sinking.reset()
     car.wet = false
     car.roadS = nearestOnTrack(pose.x, pose.z).s
+    stretch.place(car.roadS)
     roadPrev = null
     gateFromS = null
     lastIn = { x: pose.x, z: pose.z }
@@ -187,6 +179,14 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     // The pits have the truck, or it has blown up: nothing here may drive it or put it back on the road.
     life.step(dt, input.steer)
     const held = life.holds(0)
+    if (stuckItIn > 0) {
+      stuckItIn -= dt
+      if (stuckItIn <= 0) {
+        stuckItIn = 0
+        rewardNitro(car, REWARD.stuckIt)
+        game.hud.callout('STUCK IT', 1, true)
+      }
+    }
     if (!game.autoRace) {
       if (race.phase === 'countdown' || race.phase === 'finished' || held) {
         input.throttle = 0
@@ -214,11 +214,13 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     // Rivals drive the same world, so they think and push forces before the shared step.
     const aiPhase = race.phase === 'finished' ? 'racing' : race.phase
     observe(body, vehicle, playerView)
-    playerView.progress = advanceProgress(playerProgress, playerView.s)
+    stretch.step(playerView, held ? 0 : dt)
+    playerView.progress = advanceProgress(playerProgress, stretch.s)
     // Keep the last stretch while the truck is still in play, including the shoulder.
     // Asphalt-only tracking froze as soon as a truck ran wide, so a later fall
     // came back wherever it had last been on the racing surface.
-    if (!isOffLimits(playerView.x, playerView.y, playerView.z)) {
+    // Another leg of the lap is not in play: it goes back to the one it left.
+    if (!stretch.strayed && !isOffLimits(playerView.x, playerView.y, playerView.z)) {
       if (playerView.dist < 6) {
         car.roadS = playerView.s
       } else if (roadPrev && stretchDist(playerView.x, playerView.z, car.roadS) < STRETCH_DIST) {
@@ -290,12 +292,9 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
       // A real jump held flat is a stick: half a tank of nitro, and the camera only settles.
       // Crooked, or still rotating, keeps the full slam.
       const ang = body.angvel()
-      const stuck = !held && fellFor > 0.4 && landingLevel(model.quaternion, ang)
+      const stuck = !held && stuckIt(fellFor, model.quaternion, ang)
       kickCam(intensity, rollSign, stuck ? 0.42 : 1.25)
-      if (stuck) {
-        rewardNitro(car, REWARD.stuckIt)
-        game.hud.callout('STUCK IT', 1, true)
-      }
+      if (stuck) stuckItIn = STUCK_IT_DELAY
     }
     if (car.hasLanded && car.airTime > JUMP_AIR) axleInAir.fill(true)
     for (let axle = 0; axle < 2; axle++) {
@@ -379,15 +378,15 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     } else if (race.phase === 'racing' || race.phase === 'menu') {
       const pos = body.translation()
       for (let i = 0; i < GATES.length; i++) {
-        if (!crossedGate(before.x, before.z, pos.x, pos.z, GATES[i])) continue
+        if (stretch.strayed || !crossedGate(before.x, before.z, pos.x, pos.z, GATES[i])) continue
         // HUD-free driving uses checkpoints without starting a timed race.
         if (race.phase === 'menu') race.lastGate = i
         else finishGate(race, car, rivals, juice, onGate(race, i))
       }
       // A truck that stays in bounds but runs wide clears the checkpoint too. Missing one would lose the
       // race without a word: the rest only count in order, the finish line included.
-      if (race.phase === 'racing' && !isOffLimits(pos.x, pos.y, pos.z)) {
-        const s = nearestOnTrack(pos.x, pos.z).s
+      if (race.phase === 'racing' && !stretch.strayed && !isOffLimits(pos.x, pos.y, pos.z)) {
+        const s = stretch.s
         const gate = gateFromS == null ? null : nextGateOnRoad(race, gateFromS, s)
         gateFromS = s
         if (gate === 'passed') finishGate(race, car, rivals, juice, onGate(race, race.nextGate))
@@ -407,9 +406,9 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     }
 
     const at = body.translation()
-    const off = isOffLimits(at.x, at.y, at.z)
+    const off = stretch.lost || isOffLimits(at.x, at.y, at.z)
     offTime = off ? offTime + dt : 0
-    const spared = off && !game.autoRace && offTime < OFF_SECONDS && !isOffLimits(at.x, at.y, at.z, OFF_SLACK)
+    const spared = off && !stretch.lost && !game.autoRace && offTime < OFF_SECONDS && !isOffLimits(at.x, at.y, at.z, OFF_SLACK)
 
     // Past the reset line it may still reach the water, and in the water it stays until that has played out.
     if (!game.autoRace && race.phase !== 'countdown') {

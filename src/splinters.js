@@ -108,7 +108,7 @@ export function createSplinters(scene, puff) {
     const p = cursor * 4
     cursor = (cursor + 1) % POOL
     fresh = Math.min(fresh + 1, POOL)
-    const carry = rand(0.35, 0.85)
+    const carry = rand(0.35, 0.85) - (touch.slower ?? 0)
     // On through with the truck on a square hit; off to either side when rubbing along.
     const out = s.push * rand(0.6, 1.15) + rand(-1.5, 2.5) * (1 - s.square)
     const fan = s.wide * rand(0.5, 2) + rand(-1.2, 1.2)
@@ -124,7 +124,7 @@ export function createSplinters(scene, puff) {
 
   function dust(touch, step, strength) {
     const s = place(touch, step)
-    const carry = rand(0.1, 0.35)
+    const carry = rand(0.1, 0.35) - (touch.slower ?? 0)
     const out = s.push * rand(0.1, 0.4) + rand(0, 0.8) * (1 - s.square)
     puff(
       DUST,

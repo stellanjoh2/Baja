@@ -848,6 +848,7 @@ export function createFriendRace({ race, car, rivals, flow, props, paste = false
         const { body, racer } = bot.rival
         room?.send(writeState({
           body, input: racer.input, health: racer.health, nitro: { active: racer.input.nitro > 0 }, progress: racer.progress,
+          rewards: racer.rewards, lastReward: racer.lastReward,
         }, { seq: ++bot.seq, time, finishTime: bot.finishTime, bot: bot.slot }))
       }
     },

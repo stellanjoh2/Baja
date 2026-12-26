@@ -64,6 +64,7 @@ dependency order: each may import only from files above it.
 | `game/contacts.js` | truck bumps, object hits, fence breaks | 101 |
 | `game/rumble.js` | controller vibration: knocks from hits and landings, a light bed from nitro and ground | 125 |
 | `game/hudMotion.js` | how driving moves the race HUD: turns, jumps, nitro, hits | 100 |
+| `ownStretch.js` (in `src/`) | which stretch of the lap a truck is on, and when it counts as lost on another one; player and rivals | 85 |
 | `game/simulate.js` | one physics step, reset, flip and stuck checks | 254 |
 | `game/sinking.js` | the truck in water: getting there past the reset line, how water holds it, splash or sink | 210 |
 | `game/damage.js` | the damage rules: what hits cost, smoke, fire, out. No physics or drawing | 110 |
@@ -107,6 +108,9 @@ who holds a truck. Nothing else decides about health. Tests: `scripts/damage.tes
 | `pit/guns.js` | when each wheel gun runs, for the sound, sparks and crew | 22 |
 | `wheelGunSound.js` | the procedural wheel guns | 168 |
 | `exhaustLights.js` | the light behind each truck, cyan on nitro and orange when the exhaust pops, part of the sky light (`seaLight.js`) | 77 |
+| `nitroEarned.js` | what a clean landing, a drift and a pass pay, for every truck, and the note each leaves when it is paid | 35 |
+| `nitroWave.js` | what a truck that earned nitro looks like: the pits' line of light over its body, then ribbons and glitter off the back. Two draws, none while idle | 289 |
+| `vfxPanel.js` | the VFX tab of the dev panel (P): a button per effect. New effects get one here | 115 |
 | `groundSound.js` | procedural tire sound on sand, gravel and grass, by the ground under each wheel. Listen at `/sounds.html` | 324 |
 | `uiSound.js`, `uiSoundMap.js` | every interface sound, from one file packed by `scripts/ui_sounds.py` | 116 |
 | `gimbalSound.js` | the gimbal motor, lens motor and focus beeps of the camera under the helicopter's nose, in the intro. Listen at `/sounds.html` | 86 |

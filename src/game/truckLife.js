@@ -46,6 +46,10 @@ const DROWNED = -60
 const STEAM = 2.2
 // Smoke still curls off the hood this long (s) after the fire is out.
 const WISPS = 1.2
+// A truck blinks red when it loses this much health at once: one percent, the least the health bar shows.
+const BLINK = 0.01
+// A friend's health comes in steps of 1/63 (net/remoteTruck.js). While it burns, one step is only the fire.
+const BLINK_BURNING_FRIEND = 0.02
 const LEVEL = { forward: { x: 0, y: 0, z: 0 }, left: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 } }
 // The pit prompt shows from here (m before the lane).
 const PROMPT = 300
@@ -72,6 +76,8 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
       // What water does to it (sinking.js).
       water: isPlayer ? sinking : source.racer.water,
       health: createHealth(),
+      // Its health when the last frame was drawn.
+      drawn: 1,
       debt: {},
       wantsIn: false,
       // Spectators it has run into this race, for what the rivals say (rivalTalk.js).
@@ -262,6 +268,28 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
     onCinema('out', truck)
   }
 
+  // For the VFX tab (vfxPanel.js): everything an explosion does to the picture, and to nobody's race.
+  function showBlast(truck) {
+    const { x, y, z } = truck.model.position
+    const floor = Math.max(terrainHeight(x, z), seaAt(x, z))
+    fire.explode(x, Math.max(y, floor), z, truck.body.linvel(), floor)
+    juice.explode(x, z, truck.isPlayer)
+    const at = { x, y: Math.max(floor, y - 2), z }
+    crowd.blast(at)
+    cones.blast(at, truck.body)
+    looseCacti.blast(at, truck.body)
+    fences.blast(at)
+    startBarriers.blast(at)
+  }
+  // The wave of a full tank in the pits, wherever the truck is.
+  function showSweep(truck) {
+    rigOf(truck).sweep.start()
+    if (truck.isPlayer) juice.charge(false)
+  }
+
+  // The red blink of a truck that has taken damage.
+  const showHit = (truck) => rigOf(truck).sweep.blink()
+
   // About to blow up anyway: then water is the end of it, on the surface, and not a dip it comes back from.
   const doomed = (truck) => truck.health.out || (live(truck) && lastGasp(truck.health))
   function hitWater(truck) {
@@ -445,7 +473,14 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
       fire.engine(truck.debt, simDt, model.position, axes, pit.on ? zero : v, smoke, flames)
       if (pit.stage === 'work') workshop(truck, simDt)
     }
-    for (const truck of trucks) rigOf(truck).sweep.update(simDt)
+    for (const truck of trucks) {
+      const { health, drawn } = truck
+      truck.drawn = health.health
+      // Fire takes far less than this in a frame, so only a hit shows.
+      const least = truck.source.remote && health.burning ? BLINK_BURNING_FRIEND : BLINK
+      if (!health.out && drawn - health.health >= least) showHit(truck)
+      rigOf(truck).sweep.update(simDt, game.paused ? 0 : dt)
+    }
     if (simDt > 0) crew.update(simDt)
     fire.update(simDt)
     // The truck on screen: the player's, or the one they watch after their own is gone.
@@ -504,7 +539,7 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
   const needsPit = () => race.phase === 'racing' && player.health.burning && !player.health.out
 
   return {
-    reset, step, drive, update, report, player, trucks, nameOf, blowUp, looseWheels,
+    reset, step, drive, update, report, player, trucks, nameOf, blowUp, showBlast, showSweep, showHit, looseWheels,
     nameOfRival: (rival) => nameOf({ isPlayer: false, source: rival }),
     doomed: () => doomed(player),
     hitWater: (racer) => hitWater(racer ? byBody.get(racer.body.handle) : player),

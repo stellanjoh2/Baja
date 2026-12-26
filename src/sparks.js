@@ -92,7 +92,7 @@ export function createSparks(scene) {
     from.array[p + 3] = clock.value - late
     // They leave from the top of the blocks, or the truck hides them, and drop back along it. Most go over
     // the wall, the rest back over the road.
-    const carry = rand(0.55, 1)
+    const carry = rand(0.55, 1) - (touch.slower ?? 0)
     const off = rand(-2.5, 1 + 2 * strength)
     const spread = rand(-1.5, 1.5) * (1 + 3 * square)
     const push = Math.min(at, 0) * rand(1, 1.35)
@@ -104,6 +104,7 @@ export function createSparks(scene) {
 
   return {
     // One physics step of one truck against something; touch comes from barrierGlide.js or bumpSparks.js.
+    // slower: only from the test buttons (vfxPanel.js), how far the truck is short of the speed in touch, 0 to 1.
     scrape(step, touch) {
       // A square hit stops the truck, so the speed it came in with counts too.
       const speed = Math.max(touch.rub ?? Math.hypot(touch.vx, touch.vz), touch.into)

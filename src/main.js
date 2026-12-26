@@ -18,6 +18,7 @@ import { gridPose, START_POINTS } from './track.js'
 import { settings } from './settings.js'
 import { createSkidmarks } from './skidmarks.js'
 import { createTuner } from './tuner.js'
+import { createVfxPage } from './vfxPanel.js'
 import { connectReward } from './game/nitroReward.js'
 import { actions, keys, readInput } from './game/input.js'
 import { game, PLAY_CAMS, REPLAY_CAMS, setPaused } from './game/state.js'
@@ -46,6 +47,7 @@ import { createRenderer, fallBackToWebGL } from './game/renderer.js'
 import { createFriendRace, friendRaceWanted } from './net/friendRace.js'
 import { createTruckLife } from './game/truckLife.js'
 import { createLampFlares } from './lampFlares.js'
+import { createNitroWave } from './nitroWave.js'
 import { SUNK_FLARES } from './lampShafts.js'
 import { createSimulation } from './game/simulate.js'
 import { createSpectate } from './game/spectate.js'
@@ -148,9 +150,10 @@ async function main() {
   const contacts = createContacts({ world, car, truckBodies, juice, chase, fpsCam, hudMotion, report: life.report })
   const skidmarks = createSkidmarks(scene, 1 + rivals.list.length)
   const puddleSplash = createPuddleSplash(scene, { trucks: 1 + rivals.list.length, puddles, juice })
-  const visuals = createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks, puddleSplash })
+  const nitroWave = createNitroWave(scene, [car.truck, ...rivals.list.map((r) => r.rig)])
+  const visuals = createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks, puddleSplash, nitroWave })
   const sim = createSimulation({ world, race, car, rivals, truckBodies, props, juice, chase, crashCam, contacts, visuals, sinking, life })
-  if (import.meta.env.DEV) Object.assign(globalThis.__baja, { car, rivals, skidmarks, puddles, puddleSplash, sinking, sinkCam, fish, life, dramaCam, victoryCam })
+  if (import.meta.env.DEV) Object.assign(globalThis.__baja, { car, rivals, skidmarks, puddles, puddleSplash, sinking, sinkCam, fish, life, dramaCam, victoryCam, nitroWave })
   const spectate = createSpectate({ race, rivals, life, chase, dramaCam })
   if (import.meta.env.DEV) globalThis.__baja.spectate = spectate
   const talk = createRivalTalk({ race, car, rivals, life, heli: props.heli })
@@ -199,6 +202,8 @@ async function main() {
       }
     },
   })
+  // Effects need the world to run, and the panel opens on photo mode, which freezes it.
+  tuner.addTab('VFX', createVfxPage({ car, life, grade, juice, sinkCam, chase }), () => game.photo.exit())
   tuner.addTab('PHOTOMODE', game.photo.page, () => {
     // It freezes the world, which a race against a friend can't do.
     if (!game.online) game.photo.enter()

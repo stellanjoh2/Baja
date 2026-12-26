@@ -1,5 +1,5 @@
 // Drives a truck at the rock step in the last hairpin before the tall bridge. From the lower leg it must not get up to
-// the upper one; from the upper leg it may drop off, which only costs time. Counts those that end on their roof.
+// the upper one; from the upper leg it may drop off: further than 50 m of track back, the game puts it back up (ownStretch.js). Counts those that end on their roof.
 //   node scripts/hairpin-wall.test.mjs
 import RAPIER from '@dimforge/rapier3d-compat'
 import { addGroundCollider, groundGrid, nearestOnTrack, pointAtS, terrainHeight } from '../src/track.js'

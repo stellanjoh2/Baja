@@ -4,6 +4,7 @@
 import * as THREE from 'three/webgpu'
 import { levelInAir, observe } from '../ai.js'
 import { AIR, airControl, applyDrag, placeBody } from '../vehicle.js'
+import { noteEarned, REWARD } from '../nitroEarned.js'
 import { STATE } from './room.js'
 
 const BYTES = 1 + 4 + 8 + 13 * 4 + 4 + 1 + 4 + 4 + 1
@@ -23,8 +24,13 @@ const NITRO = 2
 // The rest of that byte: how damaged the truck is, 0 for whole to 63 for blown up (game/damage.js).
 const DAMAGE_SHIFT = 2
 const DAMAGE_FULL = 63
-// The last byte: whose truck it is, 0 for the sender's own or the grid slot of an AI truck, and whether an AI means to slide.
+// The last byte: whose truck it is, 0 for the sender's own or the grid slot of an AI truck, whether an AI means to slide,
+// and the last nitro reward: which one, and a bit that flips with every new one, so a lost packet loses nothing.
 const DRIFT = 128
+const PAID = 64
+const PRIZE_SHIFT = 4
+const PRIZES = [REWARD.overtake, REWARD.stuckIt, REWARD.powerslide]
+const SLOT = 15
 
 export function writeState(car, { seq, time, finishTime, bot = 0 }) {
   const view = new DataView(new ArrayBuffer(BYTES))
@@ -50,12 +56,13 @@ export function writeState(car, { seq, time, finishTime, bot = 0 }) {
   view.setUint8(at++, (input.handbrake ? HANDBRAKE : 0) | (car.nitro.active ? NITRO : 0) | (lost << DAMAGE_SHIFT))
   f32(car.progress.value)
   f32(finishTime ?? -1)
-  view.setUint8(at, bot | (input.drift ? DRIFT : 0))
+  const prize = Math.max(0, PRIZES.indexOf(car.lastReward))
+  view.setUint8(at, bot | (input.drift ? DRIFT : 0) | ((car.rewards ?? 0) % 2 ? PAID : 0) | (prize << PRIZE_SHIFT))
   return view.buffer
 }
 
 // The grid slot of the AI truck a packet is about, or 0 for the sender's own.
-export const botOf = (view) => (view.byteLength === BYTES ? view.getUint8(BYTES - 1) & ~DRIFT : 0)
+export const botOf = (view) => (view.byteLength === BYTES ? view.getUint8(BYTES - 1) & SLOT : 0)
 
 function readState(view) {
   if (view.byteLength !== BYTES) return null
@@ -83,7 +90,10 @@ function readState(view) {
     progress: f32(),
     finishTime: f32(),
   }
-  input.drift = !!(view.getUint8(at) & DRIFT)
+  const last = view.getUint8(at)
+  input.drift = !!(last & DRIFT)
+  snap.paid = !!(last & PAID)
+  snap.prize = PRIZES[(last >> PRIZE_SHIFT) & 3] ?? REWARD.stuckIt
   // Rapier stops for good on a NaN, so nothing odd may reach it.
   if (![...n, snap.time, snap.progress, snap.finishTime].every(Number.isFinite) || snap.quat.lengthSq() < 0.5) return null
   snap.quat.normalize()
@@ -193,6 +203,8 @@ export function createRemoteTruck(rival, { ai = false } = {}) {
     receive(view, now, time) {
       const snap = readState(view)
       if (!snap || (newest && snap.seq <= newest.seq)) return
+      // Paid over there; here it is only seen (nitroWave.js).
+      if (newest && snap.paid !== newest.paid) noteEarned(racer, snap.prize)
       newest = snap
       heardAt = now
       Object.assign(racer.input, snap.input)

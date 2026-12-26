@@ -12,7 +12,7 @@ const NITRO = { color: new THREE.Color(0.02, 0.72, 1), power: 19.5, reach: 10.5,
 const POP = { color: new THREE.Color(1, 0.3, 0.04), power: 19.5, reach: 10.5, core: 2.4, back: 3 }
 const UP = 0.7
 const WRAP = 0.25 // the flames are long, so light bends a little past the edge of things
-const MOST = 4 // trucks, one light each
+const MOST = 6 // four trucks, and room for the waves of two that boost as well
 
 // spots: where, and the reach squared. glows: color times strength, and the core squared. The lit ones come first.
 const spots = Array.from({ length: MOST }, () => new THREE.Vector4())
@@ -52,7 +52,7 @@ export function addExhaustLight(position, heading, nitro, pop) {
   count.value = i + 1
 }
 
-// The wave that runs over a truck in the pits. level 0..1.
+// The wave that runs over a truck in the pits, or when it earns nitro (nitroWave.js). level 0..1.
 export function addSweepLight(at, level) {
   const i = count.value
   if (i >= MOST || !(level > 0.02)) return

@@ -117,7 +117,9 @@ motion crash camera. That is a big part of the game's personality, and also its 
   bridge parapets, boulders and buildings are solid.
 - **Recovery:** the player can reset at any time. A truck that's flipped, stuck or fallen off the world is put back
   on the road automatically. Run past the edge of the drivable ground and there are 2.5 s to steer back, up to 8 m
-  out; further than that, or down a drop, it is put back at once.
+  out; further than that, or down a drop, it is put back at once. Landing on another part of the lap, ahead or behind,
+  or on a bank below the road that can't be climbed, puts it back where it left after 1 s (`src/ownStretch.js`, tested by
+  `scripts/out-of-bounds.test.mjs`). The rivals follow the same rule.
 
 ### 5.2 The player's truck [Built]
 
@@ -187,7 +189,7 @@ Developer keys (F, F3, F4, F5, M and the tuning panel) are tools for the team, n
 - **3 laps.** A lap is about **1,425 m**.
 - **7 gates** in order: Start/Finish, CP1 to CP6. A lap only counts through all of them, so a short cut costs the
   lap. CP2 sits at the top of the mesa hairpin and CP3 down on the ocean drive, which stops the two obvious cuts.
-  Passing one wide on the shoulder counts. A shortcut past one puts the truck back just before it, with the note
+  Passing one wide on the shoulder counts. Leaving the road beside one and coming back well past it puts the truck back just before it, with the note
   "Missed a checkpoint" (`nextGateOnRoad()` in `src/race.js`, tested by `scripts/gates.test.mjs`).
 - Position, race time, lap time and best lap on the HUD. **Best lap** is saved in the browser.
 - Finishing shows place, total time and best lap or "New best lap".
