@@ -23,6 +23,10 @@ const GAP_HOLD = 4
 const GAP_REST = 45
 // Some good powerslides get no praise either.
 const DRIFT_TALK = 0.7
+// Buzz calls laps two and three as they start, and the last stretch this far round the final one. These go before all other talk, and wait
+// this long at most for whoever is speaking (s).
+const STRETCH = 0.5
+const CALL_WAIT = 8
 // Health lost at once that makes a big hit. One crash can take a few steps, so a loss is forgotten at FORGET a
 // second: a burning engine loses less than that and says nothing.
 const BIG_HIT = 0.05
@@ -87,6 +91,9 @@ export function createTalkCues(cues, say, random = Math.random) {
   let crowd = 0
   let wetWas = false
   let burningWas = false
+  let twoLeft = false
+  let finalLap = false
+  let lastStretch = false
   let pitting = new Set()
   let queue = []
   // Lines left of the cue that is playing.
@@ -126,6 +133,28 @@ export function createTalkCues(cues, say, random = Math.random) {
     queue.push({ key, takes, from, until: from + wait })
   }
 
+  // First in the queue, and nothing but an explosion comes before it.
+  function call(key, time) {
+    queue = queue.filter((q) => !q.urgent)
+    queue.unshift({ key, takes: cues[key], from: time, until: time + CALL_WAIT, urgent: true })
+  }
+
+  // lapsLeft: the one being driven counts too. lapShare: how far round it the player is, 0 to 1.
+  function watchLap(time, { lapsLeft, lapShare }) {
+    if (lapsLeft === 2 && !twoLeft) {
+      twoLeft = true
+      call('twoLeft', time)
+    }
+    if (lapsLeft !== 1) return
+    if (!finalLap) {
+      finalLap = true
+      call('finalLap', time)
+    } else if (!lastStretch && lapShare >= STRETCH) {
+      lastStretch = true
+      call('lastStretch', time)
+    }
+  }
+
   function start(time, { bumped = 0, slides = 0 }) {
     bumpedWas = bumped
     slidesWas = slides
@@ -135,6 +164,9 @@ export function createTalkCues(cues, say, random = Math.random) {
     crowd = 0
     wetWas = false
     burningWas = false
+    twoLeft = false
+    finalLap = false
+    lastStretch = false
     pitting = new Set()
     live = true
     over = false
@@ -208,7 +240,7 @@ export function createTalkCues(cues, say, random = Math.random) {
     }
     if (wet && !wetWas) {
       // Nothing else is worth saying now.
-      queue = []
+      queue = queue.filter((q) => q.urgent)
       ask('water', seen('water', progress, rivals), time, 3.5, time + WATER_AT)
     }
     wetWas = wet
@@ -260,7 +292,7 @@ export function createTalkCues(cues, say, random = Math.random) {
       if (dead.has(name)) continue
       dead.add(name)
       // Nothing else is worth saying now, but for another's last words.
-      queue = queue.filter((q) => q.key.startsWith('exploded '))
+      queue = queue.filter((q) => q.key.startsWith('exploded ') || (q.urgent && name !== player))
       script = []
       ask(`exploded ${name}`, cues.exploded[name], time, 4, time + LAST_WORDS_AT)
       const lines = shock(name, [player, ...rivals.map((r) => r.name), 'Buzz'].filter((w) => !outs.includes(w)))
@@ -311,7 +343,7 @@ export function createTalkCues(cues, say, random = Math.random) {
       freeAt = time + (script.length ? REPLY : dying ? GASP : QUIET)
       dying = false
     }
-    if (time < freeAt) return
+    if (time < freeAt && (script.length || !queue[0]?.urgent)) return
     let key
     if (!script.length) {
       queue = queue.filter((q) => q.until > time)
@@ -352,7 +384,7 @@ export function createTalkCues(cues, say, random = Math.random) {
   // moment after such a hit, and pitting: on its way through the pit lane. outs: the names of everyone who has
   // blown up, the player's too. player: the name of the player's character. The player: bumped, how many spectators they have run into this race; slides,
   // how many powerslides they have nailed; wet, in deep water; burning;
-  // stopped, being mended in the pits.
+  // stopped, being mended in the pits; lapsLeft and lapShare, see watchLap.
   return function update(now) {
     const { phase, time, raceTime, progress, rivals, outs = [], talking } = now
     if (phase !== 'intro') {
@@ -373,6 +405,7 @@ export function createTalkCues(cues, say, random = Math.random) {
         started = true
         ask('start', cues.start, time, 2)
       }
+      watchLap(time, now)
       watchPlayer(time, dt, now)
       watchPits(time, rivals)
       watchRivals(time, dt, raceTime, progress, rivals)

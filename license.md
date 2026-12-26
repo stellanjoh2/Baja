@@ -323,8 +323,8 @@ Work by others used in this game.
 
 ## Rival voices
 
-- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_v4`: 154 lines on the free plan, 2026-12-24 and 25, and the 37 newest (`*_exploded_*`, `*_shock_*`, `*_ready_1`, `buzz_welcome_1`) on the Starter plan, 2026-12-25
-- **Files:** the 191 lines in `public/sounds/voices/`
+- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_v4`: 154 lines on the free plan, 2026-12-24 and 25, and the 40 newest (`*_exploded_*`, `*_shock_*`, `*_ready_1`, `buzz_welcome_1`, `buzz_two_laps_1`, `buzz_final_lap_1`, `buzz_last_stretch_1`) on the Starter plan, 2026-12-25 and 26
+- **Files:** the 194 lines in `public/sounds/voices/`
 - **Voices:** Vega, Rook and Moss are designed for the game. Buzz is "Jacob L." and Nico is "VALF" (Anime Protagonist), both from the ElevenLabs library.
 - **License:** the 154 lines from the free plan are for non-commercial use only, by [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for the free plan (read 2026-12-24). Before the game earns money, ask ElevenLabs whether a paid plan covers these recordings or make them again on one.
 - **Changes:** cut into one file per line, trimmed, and packed as AAC. The full recordings are in `originals/voices/`.

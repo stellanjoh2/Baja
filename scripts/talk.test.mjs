@@ -10,7 +10,7 @@ import { CUES, FILES } from '../src/game/voiceLines.js'
 const every = Object.values(CUES).flatMap((c) => (Array.isArray(c) ? c : Object.values(c).flat())).flatMap((c) => c.lines ?? c)
 {
   const onDisk = readdirSync(new URL('../public/sounds/voices/', import.meta.url)).filter((f) => f.endsWith('.m4a')).map((f) => f.slice(0, -4))
-  assert.equal(FILES.length, 191)
+  assert.equal(FILES.length, 194)
   assert.deepEqual([...onDisk].sort(), [...FILES].sort())
   assert.deepEqual([...new Set(every.map((l) => l.file))].sort(), [...FILES].sort(), 'every file is used')
   for (const l of every) assert.ok(l.level > 0 && ['Vega', 'Rook', 'Moss', 'Nico', 'Buzz'].includes(l.who), l.file)
@@ -86,6 +86,19 @@ const FAR = { Vega: 300, Rook: 200, Moss: 100 }
   t.s.progress = 90; t.run(6); assert.deepEqual(t.said.splice(0), ['moss_passes_you_1'])
   t.s.progress = 210; t.run(1); t.s.progress = 310; t.run(12)
   assert.deepEqual(t.said.splice(0), ['buzz_streak_1', 'buzz_lead_1'], 'two at once is a streak')
+}
+{ // Two laps left, the final lap, and halfway round it: Buzz calls each once, before anything else that waits, but cuts nobody off.
+  const t = setup({ Vega: 600 }); t.skipStart()
+  Object.assign(t.s, { lapsLeft: 2, lapShare: 0.9 }); t.run(8); assert.deepEqual(t.said.splice(0), ['buzz_two_laps_1'])
+  t.s.slides = 1; t.run(0.1); assert.deepEqual(t.said.splice(0), ['buzz_drift_1'])
+  Object.assign(t.s, { lapsLeft: 1, lapShare: 0, bumped: 5 }); t.run(1); assert.deepEqual(t.said, [], 'waits for the one speaking')
+  t.run(1.5); assert.deepEqual(t.said.splice(0), ['buzz_final_lap_1'], 'no quiet before it, and ahead of the crowd')
+  t.s.lapShare = 0.49; t.run(10); assert.ok(!t.said.splice(0).some((f) => /lap|stretch/.test(f)))
+  t.s.lapShare = 0.5; t.s.wet = true; t.run(3); assert.equal(t.said.splice(0)[0], 'buzz_last_stretch_1')
+  t.s.lapShare = 0.9; t.run(20); assert.ok(!t.said.some((f) => /lap|stretch/.test(f)), 'once each')
+  const u = setup({ Vega: 600 }); u.skipStart()
+  Object.assign(u.s, { lapsLeft: 1, lapShare: 0, outs: ['Nico'], phase: 'out' }); u.run(12)
+  assert.ok(!u.said.some((f) => /final_lap/.test(f)), 'not once the player has blown up')
 }
 { // Two passed in a row: praise, and neither of them complains. Too far apart, or one of them in the pits: no streak.
   const pass = (wait, change = () => {}) => {

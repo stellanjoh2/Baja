@@ -8,6 +8,8 @@ const LEVELS = {
   buzz_ahead_1: 2.04, buzz_behind_1: 2.4, buzz_crowd_1: 1.81, buzz_crowd_2: 2.25,
   buzz_drift_1: 1.82, buzz_drift_2: 2.67, buzz_explosion_1: 3.0, buzz_finish_1: 2.03,
   buzz_fire_1: 1.94, buzz_lead_1: 2.1, buzz_pit_1: 1.73, buzz_start_1: 1.81,
+  buzz_final_lap_1: 1.86, buzz_last_stretch_1: 2.1,
+  buzz_two_laps_1: 2.21,
   buzz_streak_1: 1.73, buzz_streak_2: 1.88, buzz_water_1: 2.56, buzz_water_2: 1.77,
   finale_moss: 2.07, finale_rook: 0.97, finale_vega: 1.72, moss_ahead_1: 1.53,
   moss_ahead_2: 1.0, moss_behind_1: 2.17, moss_behind_2: 1.1, moss_crowd_1: 1.7,
@@ -156,6 +158,10 @@ export const CUES = {
     Buzz: takes('buzz_ahead', 'Buzz', [1]),
   },
   lead: takes('buzz_lead', 'Buzz', [1]),
+  // The player starts lap two, then the final lap, and is halfway round that.
+  twoLeft: takes('buzz_two_laps', 'Buzz', [1]),
+  finalLap: takes('buzz_final_lap', 'Buzz', [1]),
+  lastStretch: takes('buzz_last_stretch', 'Buzz', [1]),
   // A truck blows up: its driver has some dry last words, then the others are shocked. Buzz has no truck to blow up.
   exploded: {
     Vega: takes('vega_exploded', 'Vega', [1, 2, 3]),

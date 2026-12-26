@@ -1,5 +1,6 @@
 // The rivals' voices, the player's own driver's and Buzz's in the TV helicopter, over a helmet radio, with a speech bubble over whoever is
 // talking. The lines are in voiceLines.js, when they speak is decided in talkCues.js, and the radio is radio.js.
+import { LAP_COUNT } from '../ai.js'
 import { assetUrl } from '../assetUrl.js'
 import { CREAM, css, YELLOW } from '../palette.js'
 import { MAP_INTRO } from '../race.js'
@@ -7,6 +8,7 @@ import { createRadio, CUT, fadeOut } from '../radio.js'
 import { settings } from '../settings.js'
 import { keepPitch, outputFor } from '../slowmoAudio.js'
 import { TAG_UP, talkSpot } from '../tagSpot.js'
+import { TRACK_LENGTH } from '../track.js'
 import { game } from './state.js'
 import { createTalkCues } from './talkCues.js'
 import { CUES, FILES } from './voiceLines.js'
@@ -163,6 +165,8 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
           introTime: MAP_INTRO - race.intro + (race.intro > 0 ? 0 : 5 - race.countdown),
           raceTime: race.raceTime,
           progress: car.progress.value,
+          lapsLeft: LAP_COUNT + 1 - race.lap,
+          lapShare: car.progress.value / TRACK_LENGTH - (race.lap - 1),
           rivals: phase ? rivals.running().map(rivalNow) : [],
           player: PLAYER,
           outs: life.trucks.filter((t) => t.source.out).map((t) => (t.isPlayer ? PLAYER : t.source.spec.name)),
