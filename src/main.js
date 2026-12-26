@@ -17,6 +17,7 @@ import { PLAYER_SLOT } from './rivals.js'
 import { gridPose, START_POINTS } from './track.js'
 import { settings } from './settings.js'
 import { createSkidmarks } from './skidmarks.js'
+import { createTrailerPass } from './cameras/trailerPass.js'
 import { createTuner } from './tuner.js'
 import { createVfxPage } from './vfxPanel.js'
 import { connectReward } from './game/nitroReward.js'
@@ -116,6 +117,7 @@ async function main() {
   if (import.meta.env.DEV) globalThis.__baja.menuCam = menuCam
   const fpsCam = createFpsCam({ car, racers, camera })
   const replay = createReplay({ race, car, crowd: props.crowd, heli: props.heli, drone: props.drone, camera })
+  const trailerPass = createTrailerPass({ race, car, camera, heli: props.heli })
   const crashCam = createCrashCam({ race, car, rivals, truckBodies, crowd: props.crowd, heli: props.heli, camera })
   const fish = await createCuriousFish(scene, { floorAt, seaAt })
   const sinkCam = createSinkCam({ scene, car, camera, sky, grade, juice, heli: props.heli, fish, controls: () => (game.autoRace ? null : readInput()) })
@@ -330,6 +332,7 @@ async function main() {
     else if (playView === 'top') topCam.update(dt)
     // From the grid down into the camera that was just set.
     if (playView) intro.land(shots, targetYaw)
+    trailerPass(!game.paused && (replayMode === 'fps' || playView === 'fps'))
     const victoryView = victoryCam.update(dt, hudFree)
     const crashView = crashCam.update(dt, hudFree, sinkCam.filming(hudFree) || dramaCam.hidesHud(hudFree) || (victoryView && !victoryCam.cardReady()))
     const sinkView = sinkCam.update(dt, simDt, sinking, hudFree)

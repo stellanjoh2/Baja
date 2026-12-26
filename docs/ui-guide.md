@@ -21,6 +21,7 @@ built in this style, and everything else follows it.
 | `src/game/loading.js` | Drives the loading bar: the step names, how far each one is along, the fade out. |
 | `src/game/raceFlow.js` | Decides what the HUD shows during a race (race order, times, start lights, finish). |
 | `src/settings.js` | The settings: every one with its tab, kind, range and default, saved in the browser. The settings screen is built from it (section 6a). |
+| `src/touchControls.js`, `src/thumbDrive.js`, `src/thumbView.js` | The touch controls, and the rules and the drawing of the one-thumb controller (section 5). |
 | `src/uiSound.js` | The interface's sounds and how loud each plays (section 6b). Packed by `scripts/ui_sounds.py`. |
 | `src/game/applySettings.js` | What the look, shadow, resolution, sound and camera settings do to the game. |
 | `ui.html` + `src/uiPreview.js` | **Preview page, dev only.** Every screen with made-up data, no 3D world. Not in the build. |
@@ -172,7 +173,7 @@ other racing games have taught them to.
   Above it, a dark chip names the camera for 1.6 s each time the player switches (`CHASE`, `DRIVER`), over the helicopter and drone shots too.
   The same chip, with a gold music note, names the song for 2.4 s when the radio is switched.
 - **Bottom right during the intro flight, the skip prompt:** `SPACEBAR TO SKIP`, or the bottom face button of the plugged-in
-  gamepad (`X` on PlayStation, `A` on Xbox and others, `B` on Nintendo). `GAS TO SKIP` on touch, in the status line's spot.
+  gamepad (`X` on PlayStation, `A` on Xbox and others, `B` on Nintendo). `GAS TO SKIP` on touch, in the status line's spot, and `TAP TO SKIP` on an upright phone.
   Gone once the first red light is due, and never in a friend race.
 - **Nametag:** in a race against friends, each other driver's name over their truck, smaller with distance. Your own truck has none on your screen.
 - **Speech bubble:** Phosphor's `chat-centered-dots` in the truck's paint, over whoever is talking: a friend on voice chat (above their name), or a rival or the TV helicopter saying a line (`game/rivalTalk.js`, no name). Out of view it stops at the edge of the screen on their side, on an oval clear of the corners (`src/tagSpot.js`).
@@ -234,23 +235,50 @@ Desktop at 16:9 is the main platform; **upright (9:16) is the main way to play o
 
 - **Top:** race order and a 76 px map down the left, clock, speed and health down the right, and
   PAUSE (32 px, with a larger tap area) between the columns. No lap clock and no best lap.
-- **Bottom:** the stick (88 px) on the left; GAS (72 px), BRAKE, NITRO and DRIFT (46–52 px) in an arc round the right thumb,
-  about 10 px apart, each with 7 px of extra tap area round it.
+- **Bottom:** nothing but the one-thumb controller (below), and that only while it is held or still being learned.
+- **Messages** stand on the middle line of the screen, over the truck's roof. The status line and the camera note go above them.
 - **Health** keeps its bar here, smaller and without its label.
-- **Nitro** has no bar: its charge is the ring round the NITRO button, red when nearly empty.
+- **Nitro** has no bar: its charge is the ring round the controller's puck, red when nearly empty.
 - **CAM** is only there in auto-race, where the driving controls go away (on every touch screen) as there is nothing to steer.
 
 Check every change at 390×700 and on a small phone, 360×560.
 
 ### Touch controls
 
-`src/touchControls.js`, built by `hud.js` inside the HUD, styled in the **Touch** section of `hud.css`. They show
+`src/touchControls.js`, built by `hud.js` inside the HUD, styled in the **Touch** and **Thumb** sections of `hud.css`. They show
 while racing when `html` has `.is-touch`: **Touch controls** in the settings is On, or Auto on a touch screen
-(`pointer: coarse`). The preview page has *Touch: racing*, *Touch: watching*, *Touch: intro* and *Touch: lights*.
+(`pointer: coarse`). The preview page has *Touch: racing*, *Touch: watching*, *Touch: intro* and *Touch: lights*, and the *Thumb* states for an upright window.
+
+**Upright phones: one thumb.** No buttons to look for: one finger does everything, in either hand, anywhere in the lower 45% of
+the screen. `src/thumbDrive.js` holds the rules and, in `THUMB`, every number (`node scripts/thumb-drive.test.mjs`);
+`src/thumbView.js` draws it.
+
+| Gesture | Does |
+|---|---|
+| Hold | Full gas at once. Where the finger lands is the steering's middle |
+| Slide sideways | Steers: nothing for 6 points, full lock at 65, gentler near the middle and more so at speed. Near an edge, full lock comes within the room there is |
+| Flick up | Nitro for 1 s (45 points in 180 ms), also mid-corner. Needs 20% in the tank, as Shift does |
+| Pull down and hold | Brake, then reverse (55 points, 150 ms). Back within 30 is gas again |
+| Let go | Coasts, wheels straighten. Pausing, chat, turning the phone or leaving the page lets go too |
+
+- **Look:** a see-through charcoal rail, a yellow puck, white and cyan arrows. It is flat and light, unlike the buttons, because it
+  lies over the road and the user wants it airy. Words and arrows still have their ink edge.
+- **Learning:** a new player sees the whole picture low on the screen before the first touch: HOLD, BOOST, REVERSE, SLIDE TO STEER.
+  Each word goes once its gesture was used, and all of them after a finished race (`bounce-club-thumb-v1` in `localStorage`).
+  Then nothing shows until a finger is down: a faint rail, the puck and the cyan arrows.
+- **States:** arrows lit when a flick works, grey when the tank is too low; the puck glows cyan while the nitro burns, and turns
+  pale with an arrow down in reverse. The ring round it is the nitro bar (section 6d).
+- **Points, not HUD pixels:** its lengths don't follow the interface scale, as a thumb doesn't either.
+- **No handbrake:** there is no DRIFT here, so power drifts and POWERSLIDE! are out of reach.
+- Android phones buzz lightly on a boost and when reverse engages (off with Controller vibration at 0). iPhones can't from a web page.
+- The rest of the screen is the picture, and dragging it turns the view, also with a second finger. Over the intro flight a
+  tap anywhere skips it.
+
+**Phones held sideways and tablets:**
 
 | Part | Where | Does |
 |---|---|---|
-| Stick | Left 42% of the screen, below the top quarter; rests bottom left | Centres where the thumb lands, steers by the sideways slide (56 px to full lock, 41 upright, small dead zone) |
+| Stick | Left 42% of the screen, below the top quarter; rests bottom left | Centres where the thumb lands, steers by the sideways slide (56 px to full lock, small dead zone) |
 | GAS | Bottom right, 108 px, gloss yellow | Throttle; also skips the intro flight, as Space does |
 | BRAKE | Left of GAS, 80 px, dark | Brake and reverse |
 | NITRO | Above GAS, 80 px, orange | Nitro, and drives too (one thumb can't hold both) |
@@ -403,7 +431,7 @@ A message races in from the right edge with speed lines behind it, brakes above 
 sway to a stop like a truck on soft springs. The letters come in oversized and glowing white, slam down to size, and
 the white burns off into the colour letter by letter (`PUNCH`, `FLASH_*`). To leave it crouches back and launches
 off to the right. One that is cut off is knocked up and fades. Long messages shrink to the right half of the
-screen, so the truck stays clear. On touch screens they stand above the round buttons. **Two colours:** yellow,
+screen, so the truck stays clear. On touch screens they stand above the round buttons, and upright on the middle line of the screen. **Two colours:** yellow,
 and red for bad news and warnings (WRONG WAY, PIT LANE RIGHT, POWERSLIDE FAILED). The ones that paid nitro
 (STUCK IT, POWERSLIDE!, OVERTAKE) come in
 with their wave (`src/nitroPortal.js`), so they cut in on anything but a warning. **Rule:** a new message gets no look or move of its own,
@@ -447,7 +475,7 @@ One bar for both. Cyan is the nitro you have; the gold part after it is what the
 - **Lost:** a slide that was meant (1 s or more, round 20° of bend) was ruined or ended too early: the part blinks red
   three times in 0.75 s and goes. The nitro already in the tank stays. Shorter slides just fade away.
 - **Full tank:** the gold covers the last 40% of the cyan, so there is always room to show it.
-- **Phones held upright:** the same on the ring round NITRO.
+- **Phones held upright:** the same on the ring round the puck.
 
 ---
 
@@ -468,8 +496,8 @@ One bar for both. Cyan is the nitro you have; the gold part after it is what the
 
 1. **Font:** League Gothic is on trial since 24 Dec 2026, picked by the user. The start arch's texture still uses
    other fonts.
-2. **Touch controls:** built, but only tried with simulated touches. Try them on a real phone: sizes, the
-   stick's reach and the button spread may need tuning.
+2. **Touch controls:** built, but only tried with simulated touches. Try them on a real phone: the one-thumb
+   controller's distances and times, and sideways the sizes, the stick's reach and the button spread.
 3. **Suspension gauges:** hidden from players since 19 Dec 2026. Bring them back as a player feature?
 4. **The final logo** replaces `logo.webp` at the same size and shape (about 2:1).
 5. **Sound for the interface:** done 2026-12-25 with ElevenLabs (section 6b).

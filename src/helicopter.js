@@ -136,6 +136,10 @@ const RUN_ACCEL = 8
 const BUNCH_AHEAD = 90
 // Off the middle of the road, toward the bend he is about to take, so he stays in the windshield.
 const FLYBY_LANE = 6
+// The trailer's pass, straight over the player's truck (passOver): seconds until he is over it, how much faster than it he
+// goes, his least speed until then, how long he stays out in front of it, low, before he pulls up, how far out that is in
+// meters, and the side he wheels off to.
+const PASS = { reach: 1.5, closing: 18, least: 26, front: 3.6, gap: 34, turn: -1 }
 const GATHER_ALT = 18
 // Over the trucks his skids are 6.3 m up, which clears one in mid-jump.
 const OVER_ALT = 10
@@ -777,6 +781,60 @@ export async function createHelicopter(scene, skyAt) {
     }
   }
 
+  // Where the player's truck will be `t` seconds on, keeping to its side of the road, and which way the road goes there.
+  function truckIn(t, sample, out) {
+    const wrap = (at) => pointAtS(((at % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH)
+    const now = wrap(sample.s)
+    const side = (sample.carX - now.x) * now.fz - (sample.carZ - now.z) * now.fx
+    const p = wrap(sample.s + carSpeed * t)
+    out.x = p.x + p.fz * side
+    out.z = p.z - p.fx * side
+    out.fx = p.fx
+    out.fz = p.fz
+    return out
+  }
+
+  // The trailer's pass: one curve from behind onto the truck, which stays on it as the truck moves, then on up the road.
+  function flyOver(sample, dt) {
+    const f = flyby
+    f.t += dt
+    settleLow(dt)
+    if (f.t < PASS.reach) {
+      const to = truckIn(PASS.reach - f.t, sample, here)
+      // Its bumps and swerves reach him softened, but he is right over it when he gets there.
+      const k = 1 - Math.exp(-8 * dt)
+      f.x += (to.x - f.x) * k
+      f.z += (to.z - f.z) * k
+      const u = f.t / PASS.reach
+      const span = PASS.reach
+      const v = Math.max(PASS.least, carSpeed + PASS.closing)
+      const x = bend(f.fromX, f.dx * span, f.x, to.fx * v * span, u)
+      const z = bend(f.fromZ, f.dz * span, f.z, to.fz * v * span, u)
+      pvx = (x - px) / dt
+      pvz = (z - pz) / dt
+      px = x
+      pz = z
+      aimX = aimZ = 0
+    } else {
+      // On up the road and out in front of the truck, round its bends, slowing to keep that place in the driver's sight.
+      const on = clamp((PASS.gap - f.gap) * 0.9, 0, PASS.closing)
+      f.gap += on * dt
+      const to = pointAtS((sample.s + f.gap) % TRACK_LENGTH)
+      const vx = to.fx * (carSpeed + on) + (to.x - px) * 1.4
+      const vz = to.fz * (carSpeed + on) + (to.z - pz) * 1.4
+      steer(vx, vz, 16, dt)
+    }
+    // Down with the road once the truck is behind him, or downhill he would be over the windshield.
+    climbTo(OVER_ALT + (SKIM_ALT - OVER_ALT) * smooth01((f.gap - 6) / 14), f.gap > 6 ? -Infinity : sample.carY - 0.6, dt, 0)
+    if (f.t > PASS.reach + PASS.front) {
+      const speed = Math.hypot(pvx, pvz) || 1
+      flyby = { part: 'break', t: 0, spot: PASS, x: pvx / speed, z: pvz / speed }
+    }
+    root.position.set(px, py, pz)
+    flyAttitude(Math.atan2(pvx, pvz), dt)
+    if (Number.isFinite(sample.s)) s = sample.s
+  }
+
   function flyFlyby(sample, dt) {
     const f = flyby
     f.t += dt
@@ -857,8 +915,8 @@ export async function createHelicopter(scene, skyAt) {
     }
     root.position.set(px, py, pz)
     // Too slow for the wind to turn him, he faces the way he is about to go.
-    const way = onLine(f.line, clamp(f.u, 0, f.line.end), 0)
-    flyAttitude(f.part === 'break' ? heading.a : Math.atan2(way.fx, way.fz), dt)
+    const way = f.part === 'break' ? null : onLine(f.line, clamp(f.u, 0, f.line.end), 0)
+    flyAttitude(way ? Math.atan2(way.fx, way.fz) : heading.a, dt)
     if (Number.isFinite(sample.s)) s = sample.s
   }
 
@@ -1005,6 +1063,37 @@ export async function createHelicopter(scene, skyAt) {
 
   return {
     root,
+    // For the trailer: puts him behind the player's truck, already at speed, to come straight over it. Only for a moment
+    // when he is not in the picture. `sample` is what update() takes; it needs s, carX, carY, carZ and speed.
+    passOver(sample) {
+      carSpeed = sample.speed
+      const to = truckIn(PASS.reach, sample, here)
+      const v = Math.max(PASS.least, carSpeed + PASS.closing)
+      // Straight behind it as it points now, so he is behind the driver on a bend too.
+      const now = pointAtS(((sample.s % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH)
+      const behind = (v - carSpeed) * PASS.reach
+      const fromX = sample.carX - now.fx * behind
+      const fromZ = sample.carZ - now.fz * behind
+      const dx = (to.x - fromX) / PASS.reach
+      const dz = (to.z - fromZ) / PASS.reach
+      flyby = { part: 'over', t: 0, x: to.x, z: to.z, dx, dz, fromX, fromZ, gap: 0 }
+      px = fromX
+      pz = fromZ
+      pvx = dx
+      pvz = dz
+      pvy = aimX = aimZ = 0
+      py = sample.carY + OVER_ALT
+      // Settled at the height he would hold here, over whatever stands in his way.
+      for (let i = 0; i < 120; i++) climbTo(OVER_ALT, sample.carY - 0.6, 1 / 30, 0)
+      pvy = 0
+      audio.cut()
+      root.position.set(px, py, pz)
+      snapAttitude(Math.atan2(pvx, pvz))
+      pitch.a = Math.atan2(v * CRUISE_DRAG, GRAVITY)
+      applyAttitude()
+      gimbal.cut()
+      root.updateMatrixWorld(true)
+    },
     resume() {
       audio.resume()
     },
@@ -1088,12 +1177,13 @@ export async function createHelicopter(scene, skyAt) {
           flyby = start
           aimX = aimZ = 0
         }
-        if (wantShore(sample)) {
+        if (flyby?.part !== 'over' && wantShore(sample)) {
           if (!flyby) aimX = aimZ = 0
           flyby = { part: 'shore', t: 0, at: shoreIn.from, rate: shoreIn.pace }
         }
         if (sample.wreck) flyWreck(sample, step)
         else if (flyby?.part === 'shore') flyShore(sample, step)
+        else if (flyby?.part === 'over') flyOver(sample, step)
         else if (flyby) flyFlyby(sample, step)
         else followCar(sample, step)
       } else {

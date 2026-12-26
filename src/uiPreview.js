@@ -366,6 +366,59 @@ const STATES = {
     racing()
     forceTouch(true)
   },
+  // One thumb, for an upright window (ui-guide.md, Touch controls). It can be driven with a finger or the mouse;
+  // the states below hold it with a made-up one.
+  'Thumb: first drive': () => thumb({ knows: false }),
+  'Thumb: first touch': () => {
+    thumb({ knows: false })
+    finger(0.5, 0.79, [[34, 0]])
+  },
+  'Thumb: learned': () => {
+    thumb()
+    finger(0.68, 0.8, [[-40, 0]])
+  },
+  'Thumb: boost': () => {
+    thumb()
+    finger(0.5, 0.8, [[30, 0], [30, -30], [30, -62]])
+  },
+  'Thumb: tank low': () => {
+    thumb({ tank: 0.1 })
+    finger(0.5, 0.8)
+  },
+  'Thumb: powerslide': () => {
+    thumb({ tank: 0.3, slide: 0.7 })
+    finger(0.4, 0.8, [[60, 0]])
+  },
+  'Thumb: reverse': () => {
+    thumb({ knows: false })
+    finger(0.5, 0.75, [[-25, 62]])
+  },
+  'Thumb: left edge': () => {
+    thumb({ knows: false })
+    finger(0.1, 0.8)
+  },
+  'Thumb: right edge, low': () => {
+    thumb({ knows: false })
+    finger(0.93, 0.94)
+  },
+  'Thumb: callout': () => {
+    thumb({ knows: false })
+    hud.callout('POWERSLIDE!', 1, true)
+    hud.setStatus('Missed a checkpoint')
+  },
+  'Thumb: menu': () => {
+    forceTouch(true)
+    STATES.Menu()
+  },
+  'Thumb: lights': () => {
+    thumb({ knows: false })
+    hud.setRace({ phase: 'countdown', lights: { red: 2, go: false } })
+  },
+  'Thumb: intro': () => {
+    thumb({ knows: false })
+    hud.setRace({ phase: 'countdown', lights: null })
+    hud.setSkip('TAP TO SKIP')
+  },
   'Touch: watching': () => {
     racing({ camera: 'BROADCAST · CHASE' })
     forceTouch(true)
@@ -383,6 +436,29 @@ const STATES = {
     racing()
     hud.setOff(true)
   },
+}
+
+// The one-thumb controller goes by the clock and the tank, which the game gives it. Here a pretend tank does.
+let thumbTimer = 0
+function thumb({ knows = true, tank = 0.64, slide = 0 } = {}) {
+  forceTouch(true)
+  racing()
+  hud.touch.setLearned(knows, false)
+  thumbTimer = setInterval(() => {
+    hud.touch.step()
+    const burning = hud.touch.state.nitro && tank > 0
+    tank = Math.max(0, Math.min(1, tank + (burning ? -1 / 3 : slide ? 0 : 1 / 30) * 0.016))
+    hud.setNitro(tank, burning, slide)
+  }, 16)
+}
+// Puts a finger down at this share of the window and moves it by each [dx, dy] in turn, 30 ms apart.
+function finger(x, y, moves = []) {
+  const zone = document.querySelector('.thumb-zone')
+  const send = (type, dx = 0, dy = 0) => zone.dispatchEvent(new PointerEvent(type, {
+    pointerId: 99, button: 0, bubbles: true, cancelable: true, clientX: innerWidth * x + dx, clientY: innerHeight * y + dy,
+  }))
+  send('pointerdown')
+  moves.forEach(([dx, dy], i) => setTimeout(() => send('pointermove', dx, dy), 30 * (i + 1)))
 }
 
 let touchForced = false
@@ -406,12 +482,15 @@ const buttons = Object.keys(STATES).map((name) => {
 function show(name) {
   clearInterval(slideTimer)
   clearInterval(orderTimer)
+  clearInterval(thumbTimer)
+  hud.touch.release()
   hud.closeSettings()
   hud.setLobby(null)
   hud.setNametags(null)
   hud.setTalker(null)
   hud.clearCallouts()
   hud.setSkip('')
+  hud.setStatus('')
   forceTouch(false)
   hud.setOff(false)
   STATES[name]()
@@ -424,7 +503,10 @@ window.addEventListener('hashchange', () => {
   if (name in STATES) show(name)
 })
 window.addEventListener('keydown', (event) => {
-  if (event.code === 'KeyB' && !hud.settingsOpen()) bar.classList.toggle('is-hidden')
+  if (event.code === 'KeyB' && !hud.settingsOpen()) {
+    // Out of the way of a thumb too.
+    bar.style.pointerEvents = bar.classList.toggle('is-hidden') ? 'none' : ''
+  }
   if (event.code === 'Escape') {
     if (hud.settingsOpen()) hud.closeSettings()
     else if (hud.lobbyOpen()) hud.closeLobby()

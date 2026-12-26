@@ -6,7 +6,7 @@ import { createRanks } from './ranks.js'
 import { createDevMenu } from './devMenu.js'
 import { BLUE, CREAM, GREEN, RED, YELLOW, css } from './palette.js'
 import { onSettings, resetSettings, SECTIONS, setSetting, settings } from './settings.js'
-import { createTouchControls } from './touchControls.js'
+import { createTouchControls, UPRIGHT } from './touchControls.js'
 import { onScreen, uiSound } from './uiSound.js'
 
 const DIFFICULTY_KEY = 'bounce-club-difficulty'
@@ -84,6 +84,7 @@ export function createHud(startNames = []) {
   const tagline = add('p', null, menu, 'Three laps. Three rivals. ')
   add('span', 'tag-keys', tagline, 'Shift for nitro.')
   add('span', 'tag-touch', tagline, 'Hold NITRO to boost.')
+  add('span', 'tag-thumb', tagline, 'Flick up to boost.')
   // Pages of buttons in one place, one shown at a time: the menu itself, and what SOLO RACE and FRIEND RACE open.
   const menuPages = add('div', 'menu-pages', menu)
   const mainPage = add('div', 'menu-page on', menuPages)
@@ -398,6 +399,7 @@ export function createHud(startNames = []) {
   function closeChat() {
     if (chatForm.hidden) return
     chatForm.hidden = true
+    touch.setBlocked(false)
     chat.classList.remove('is-open')
     chatInput.value = ''
     chatInput.blur()
@@ -521,7 +523,7 @@ export function createHud(startNames = []) {
     setText(nitroLabel, 'DRIFT')
   }
 
-  const upright = matchMedia('(max-width: 600px) and (orientation: portrait)')
+  const upright = matchMedia(UPRIGHT)
   const map = add('canvas', 'minimap', dockLeft)
   const MAP = 168
   const driverCard = createDriverCard(dockLeft, calm, (on) => root.classList.toggle('has-talker', on))
@@ -1014,6 +1016,7 @@ export function createHud(startNames = []) {
     openChat() {
       if (chat.hidden) return
       chatForm.hidden = false
+      touch.setBlocked(true)
       chat.classList.add('is-open')
       chatInput.focus({ preventScroll: true })
     },
@@ -1308,6 +1311,7 @@ export function createHud(startNames = []) {
     // Always in km/h; shown in the unit the settings ask for.
     setSpeed(kmhNumber) {
       lastKmh = kmhNumber
+      touch.setSpeed(kmhNumber)
       showSpeed()
     },
     // amount: 1 is a whole truck. pit: meters to the pit lane, or null while it isn't needed.
@@ -1370,6 +1374,7 @@ export function createHud(startNames = []) {
       root.classList.toggle('is-aerial', aerial)
       watchingReplay = !!camera
       root.classList.toggle('is-watching', watchingReplay || !watch.hidden)
+      touch.setPhase(phase, !!lights, watchingReplay || !watch.hidden)
       countdown.classList.toggle('on', !!lights)
       countdown.classList.toggle('is-go', !!lights?.go)
       lamps.forEach((lamp, i) => {

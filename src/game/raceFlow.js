@@ -178,7 +178,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     if (!game.online && skipIntro(race)) uiSound.select()
   }
   game.hud.setMenuVisible(true)
-  // Touch buttons: pause, the next camera, and GAS skips the intro flight as Space does.
+  // Touch: pause, the next camera, and GAS or a tap on an upright phone skips the intro flight as Space does.
   game.hud.touch.on('pause', () => setPaused(true))
   game.hud.touch.on('camera', cycleCamera)
   game.hud.touch.on('gas', () => actions.skipRaceIntro?.())
@@ -226,6 +226,8 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
         game.hud.setFinished('ELIMINATED', sub, life.nameOf(life.player).toUpperCase(), true, !watching && spectate.canStart())
       }
     } else if (race.phase === 'finished' && victoryCam.cardReady()) {
+      // A whole race driven: an upright phone needs no more labels on its controls.
+      if (!game.autoRace) game.hud.touch.setLearned(true)
       game.hud.setFinished(
         formatTime(race.raceTime),
         race.improved ? 'New best lap' : `Best lap ${formatTime(race.bestLap)}`,

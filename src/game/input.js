@@ -2,10 +2,12 @@
 import { clamp } from '../track/math.js'
 import { setSetting, settings } from '../settings.js'
 import { trackAfter } from '../tracks.js'
+import { UPRIGHT } from '../touchControls.js'
 import { uiSound } from '../uiSound.js'
 import { game, PLAY_CAMS, PLAY_LABELS, REPLAY_CAMS, replayLabel, setPaused } from './state.js'
 
 export const keys = new Set()
+const upright = matchMedia(UPRIGHT)
 
 // C, the gamepad's Y (Triangle) and the touch camera button: the next driving camera, or in auto-race
 // Broadcast (cuts between them all), then each of its cameras held. The choice stays until the player changes it.
@@ -197,7 +199,9 @@ export function watchKeys() {
 // What skips the intro flight, as printed on whatever is plugged in. On a pad it is always the bottom face button.
 export function skipKey() {
   if (connected) return { sony: 'X', nintendo: 'B', xbox: 'A' }[padKind(connected)]
-  return document.documentElement.classList.contains('is-touch') ? 'GAS' : 'SPACEBAR'
+  if (!document.documentElement.classList.contains('is-touch')) return 'SPACEBAR'
+  // Upright there are no buttons: a tap anywhere does it.
+  return upright.matches ? 'TAP' : 'GAS'
 }
 function padTouched(pad) {
   return pad.buttons.some((b) => b.pressed || b.value > 0.1)
@@ -380,7 +384,9 @@ export function readInput() {
     if (pad.buttons[0]?.pressed || pad.buttons[5]?.pressed) nitro = true
   }
 
-  // Touch controls (touchControls.js). NITRO also drives, since one thumb can't hold both.
+  // Touch controls (touchControls.js). NITRO also drives, since one thumb can't hold both. An upright phone's
+  // one-thumb controller goes by the clock too, so it is brought up to now first.
+  game.hud?.touch?.step()
   const touch = game.hud?.touch?.state
   if (touch) {
     if (touch.steer) steer = touch.steer
