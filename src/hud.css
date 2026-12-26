@@ -1440,7 +1440,7 @@ html.is-touch .watch-legend { display: none; }
 
 /* ---------- Touch ----------
    Touch controls (touchControls.js), shown while racing when html has .is-touch (Touch controls in the
-   settings: On, or Auto on a touch screen). Steering stick under the left thumb, GAS, BRAKE, NITRO and DRIFT
+   settings: On, or Auto on a touch screen). Upright phones have their own, see Thumb. Steering stick under the left thumb, GAS, BRAKE, NITRO and DRIFT
    under the right, PAUSE and CAMERA at the top centre. The HUD moves out of their way: the minimap to the top
    left under the place, speed and nitro to the bottom centre. */
 /* Thumbs don't shrink with the screen: the controls never go below their real size (the HUD's zoom of 0.8 on
@@ -1533,6 +1533,7 @@ html.is-touch .countdown { padding-top: 140px; }
 html.is-touch .pause-hint, html.is-touch .settings-hint, html.is-touch .nitro-key, html.is-touch .tag-keys { display: none; }
 .tag-touch { display: none; }
 html.is-touch .tag-touch { display: inline; }
+.tag-thumb { display: none; }
 html.is-touch .wire-hud { top: 76px; }
 @media (max-height: 500px) {
   /* The map stands beside the race order. */
@@ -1559,6 +1560,81 @@ html.is-touch .wire-hud { top: 76px; }
 
 /* Only watching (auto-race): nothing to steer. */
 .hud.is-watching .stick-zone, .hud.is-watching .tbtn { display: none; }
+
+/* ---------- Thumb ----------
+   The one-thumb controller of upright phones (thumbView.js): a rail and a yellow puck where the thumb lands. Lighter
+   than the buttons, as it lies over the road: no plates or hard shadows, only an ink edge round words and arrows.
+   The zoom is undone, so lengths here are points on the screen, the same as the finger's (thumbDrive.js). */
+.thumb { position: absolute; inset: 0; display: none; zoom: calc(1 / max(1, var(--ui, 1))); }
+.thumb .thumb-zone { position: absolute; left: 0; right: 0; bottom: 0; height: var(--area); pointer-events: auto; touch-action: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.thumb .thumb-zone.is-intro { height: 100%; }
+.hud.is-watching .thumb, .thumb.is-blocked { display: none; }
+.thumb-ui { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity 0.26s; }
+.thumb-ui.on { opacity: 0.94; transition-duration: 0.12s; }
+.thumb-ui > * { position: absolute; }
+.thumb-ui svg { display: block; overflow: visible; fill: none; stroke: currentColor; stroke-width: 6; }
+.thumb-ui .edge { stroke: var(--ink); stroke-width: 9; stroke-linecap: square; opacity: 0.8; }
+
+.thumb-rail { top: -27px; height: 54px; box-sizing: border-box; border: 1.5px solid rgba(246, 236, 210, 0.3); border-radius: 27px; background: rgba(28, 24, 20, 0.5); }
+.thumb-side { position: absolute; top: 50%; color: #fff; transition: opacity 0.4s; }
+.thumb-side svg { width: 28px; height: auto; }
+.thumb-side.is-left { left: 10px; transform: translateY(-50%) rotate(-90deg); }
+.thumb-side.is-right { right: 10px; transform: translateY(-50%) rotate(90deg); }
+.thumb-rail.no-left .is-left, .thumb-rail.no-right .is-right { opacity: 0; }
+
+.thumb-label, .thumb-caption { font: var(--bubble); line-height: 1; white-space: nowrap; -webkit-text-stroke: var(--line-sm) var(--ink); paint-order: stroke fill; text-shadow: var(--drop); }
+.thumb-label { font-size: 18px; letter-spacing: 0.04em; }
+.thumb-boost, .thumb-back { left: var(--label-x, 0); display: flex; flex-direction: column; align-items: center; gap: 5px; transform: translateX(-50%); transition: opacity 0.4s; }
+.thumb-boost { bottom: 47px; color: var(--cyan); }
+.thumb-back { top: 45px; gap: 3px; color: #fff; }
+.thumb-back .thumb-arrow { transform: rotate(180deg); }
+.thumb-caption { left: var(--caption-x, 0); top: 102px; color: #fff; font-size: 23px; letter-spacing: 0.03em; transform: translateX(-50%); transition: opacity 0.4s; }
+.thumb-label, .thumb-arrow { transition: opacity 0.4s; }
+/* A thumb low on the screen leaves no room under it. The words were all there before the touch. */
+.thumb-ui.no-back .thumb-back, .thumb-ui.no-caption .thumb-caption { opacity: 0; }
+
+.thumb-puck { left: -32px; top: -32px; width: 64px; height: 64px; transition: transform 0.16s var(--ease-out); }
+.thumb-ui.is-held .thumb-puck { transition: none; }
+.thumb-face { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; background: radial-gradient(circle at 50% 35%, #ffe75c, var(--gold) 60%); box-shadow: 0 0 14px rgba(255, 210, 31, 0.45); color: var(--ink); }
+.thumb-face > * { grid-area: 1 / 1; transition: opacity 0.2s; }
+.thumb-hold { font: var(--bubble); font-size: 23px; letter-spacing: 0.02em; }
+.thumb-down { opacity: 0; }
+.thumb-down svg { transform: rotate(180deg); }
+.thumb-down .edge { display: none; }
+
+/* The nitro charge round the puck, with the powerslide's part in gold (docs/ui-guide.md, 6d). */
+.thumb-ring {
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+  --slide-ink: #fff27a;
+  --bare: rgba(20, 18, 16, 0.6);
+  background: conic-gradient(var(--cyan) var(--slide-from, 0deg), var(--slide-ink) 0 var(--slide-to, 0deg), var(--cyan) 0 var(--charge, 360deg), var(--bare) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+}
+.thumb-ui.is-low .thumb-ring { background: conic-gradient(#ff4a36 var(--charge, 360deg), var(--bare) 0); }
+.thumb-ui.is-won .thumb-ring { --slide-ink: var(--cyan); }
+.thumb-ui.is-lost .thumb-ring { --slide-ink: #ff3b2b; animation: ring-lost 0.75s linear both; }
+@keyframes ring-lost { 0%, 48%, 96% { --slide-ink: #ff3b2b; } 24%, 72%, 100% { --slide-ink: rgba(20, 18, 16, 0.7); } }
+.hud.no-nitro .thumb-ring { display: none; }
+/* Boost: the arrows are lit while a flick would work, hollow while the tank is too low, and glow while it burns. */
+.thumb-ui.is-empty .thumb-boost { opacity: 0.35; filter: grayscale(1); }
+.thumb-ui.is-on .thumb-face { box-shadow: 0 0 0 2px var(--cyan), 0 0 22px var(--cyan); }
+.thumb-ui.is-on .thumb-boost .thumb-arrow { animation: thumb-burn 0.35s ease-in-out infinite alternate; }
+@keyframes thumb-burn { from { transform: none; } to { transform: translateY(-6px); } }
+.thumb-ui.is-denied .thumb-ring { animation: thumb-no 0.3s ease-in-out; }
+@keyframes thumb-no { 25%, 75% { transform: translateX(-4px); } 50% { transform: translateX(4px); } }
+/* Reversing: the puck turns pale and shows which way. */
+.thumb-ui.is-back .thumb-face { background: var(--gloss-cream); box-shadow: none; }
+.thumb-ui.is-back .thumb-hold, .thumb-ui.is-back .thumb-boost { opacity: 0; }
+.thumb-ui.is-back .thumb-down { opacity: 1; }
+
+/* Known gestures lose their words, and with them all the rail is only a hint. */
+.thumb-ui.knows-steer :is(.thumb-side, .thumb-caption, .thumb-hold) { opacity: 0; }
+.thumb-ui.knows-boost .thumb-boost .thumb-label { opacity: 0; }
+.thumb-ui.knows-reverse .thumb-back { opacity: 0; }
+.thumb-ui.knows-steer .thumb-rail { top: -20px; height: 40px; border-radius: 20px; border-color: rgba(246, 236, 210, 0.2); background: rgba(28, 24, 20, 0.32); }
 
 /* ---------- Phones held upright (9:16) ----------
    Sizes here are for a screen 390 px wide; hud.js (fitUi) scales them to the phone. While racing only what the
@@ -1589,44 +1665,18 @@ html.is-touch .wire-hud { top: 76px; }
   .health { flex-direction: row; margin-bottom: 0; }
   .health-pit { font-size: 10px; -webkit-text-stroke-width: var(--line-sm); }
   .nitro-track { width: 84px; height: 9px; border-width: 3px; }
-  /* The ring round NITRO shows it instead. */
+  /* The ring round the puck shows it instead. */
   html.is-touch .nitro { display: none; }
 
   .touch { --tey: 18px; }
-  .touch .stick-zone { top: 45%; width: 50%; }
-  .stick { width: 88px; height: 88px; margin: -44px 0 0 -44px; left: calc(var(--tex) + 44px); top: calc(100% - var(--tey) - 44px); border-width: 3px; opacity: 0.5; }
-  .stick::before, .stick::after { margin-top: -6px; border-width: 6px; }
-  .stick::before { border-right-width: 8px; border-left-width: 0; }
-  .stick::after { border-left-width: 8px; border-right-width: 0; }
-  .stick-knob { width: 38px; height: 38px; margin: -19px 0 0 -19px; border-width: 3px; }
-  .tbtn { border-width: 3px; box-shadow: var(--drop), 0 5px 10px rgba(0, 0, 0, 0.25); }
-  /* The four sit about 10 px apart. */
-  .t-gas { width: 72px; height: 72px; font-size: 15px; }
-  .t-brake { right: calc(var(--tex) + 82px); width: 50px; height: 50px; font-size: 9px; }
-  .t-nitro { right: calc(var(--tex) + 10px); bottom: calc(var(--tey) + 90px); width: 52px; height: 52px; font-size: 9px; }
-  .t-drift { right: calc(var(--tex) + 74px); bottom: calc(var(--tey) + 64px); width: 46px; height: 46px; font-size: 9px; }
-  .t-nitro::before {
-    content: '';
-    position: absolute;
-    inset: -8px;
-    border-radius: 50%;
-    --slide-ink: var(--gold);
-    background: conic-gradient(var(--cyan) var(--slide-from, 0deg), var(--slide-ink) 0 var(--slide-to, 0deg), var(--cyan) 0 var(--charge, 360deg), rgba(20, 18, 16, 0.7) 0);
-    -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
-    mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
-  }
-  .hud.no-nitro .t-nitro::before { display: none; }
-  .t-nitro.is-on::before { filter: brightness(1.2) drop-shadow(0 0 5px var(--cyan)); }
-  .t-nitro.is-won::before { --slide-ink: var(--cyan); }
-  .t-nitro.is-lost::before { --slide-ink: #ff3b2b; animation: ring-lost 0.75s linear both; }
-  @keyframes ring-lost { 0%, 48%, 96% { --slide-ink: #ff3b2b; } 24%, 72%, 100% { --slide-ink: rgba(20, 18, 16, 0.7); } }
-  .t-nitro.is-low::before { background: conic-gradient(#ff4a36 var(--charge, 360deg), rgba(20, 18, 16, 0.7) 0); }
+  /* One thumb anywhere low on the screen instead of the stick and the buttons. */
+  .touch .stick-zone, .touch .tbtn { display: none; }
+  .thumb { display: block; }
   /* Level with the race order and the clock. */
   .touch-top { top: calc(var(--edge-y) + 13px); }
   .tbtn-sm { position: relative; width: 32px; height: 32px; border-width: 3px; font-size: 9px; box-shadow: var(--drop); }
   /* Small to look at, still a full thumb to hit. */
-  .tbtn-sm::after, .tbtn::after { content: ''; position: absolute; inset: -7px; border-radius: 50%; }
-  .tbtn-sm::after { inset: -11px; }
+  .tbtn-sm::after { content: ''; position: absolute; inset: -11px; border-radius: 50%; }
   .t-pause { font-size: 11px; }
   .t-cam { display: none; }
   .hud.is-watching .t-cam { display: block; }
@@ -1635,13 +1685,17 @@ html.is-touch .wire-hud { top: 76px; }
   .countdown, html.is-touch .countdown { padding-top: 170px; }
   .lamp { width: 34px; }
   .hud .callout, html.is-touch .hud .callout { zoom: calc(var(--hud-size, 1) * 0.44); left: calc(var(--edge-x) / 0.44); right: calc(var(--edge-x) / 0.44); bottom: calc((var(--edge-y) + 176px) / 0.44); }
-  html.is-touch .status { bottom: 210px; }
-  html.is-touch .cam-note { bottom: 250px; }
+  /* Over the truck's roof: the thumb has the lower part of the screen. */
+  html.is-touch .hud .callout { bottom: 50%; }
+  html.is-touch .status { bottom: 61%; }
+  html.is-touch .cam-note { bottom: 61%; }
   .skip-note { font-size: 16px; }
   html.is-touch .skip-note { bottom: 210px; }
   html.is-touch .wire-hud { top: 180px; }
   .chat, html.is-touch .chat { left: 14px; right: auto; top: 250px; bottom: auto; width: 230px; font-size: 13px; }
 
+  html.is-touch .tag-touch { display: none; }
+  html.is-touch .tag-thumb { display: inline; }
   .menu { padding: 28px 26px; }
   .menu h1 img { max-height: 150px; }
   .menu .btn { padding: 10px 20px 9px; font-size: 23px; }

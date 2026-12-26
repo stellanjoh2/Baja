@@ -60,7 +60,7 @@ These come straight from the studio mantras, turned into promises to the player.
 - **[Proposed] Audience:** people who like arcade racers and driving toys, who will play a few races in a break and
   come back for a better time. No racing-game experience needed to finish; plenty of depth to go faster.
 - **[Proposed] Session:** 3 to 10 minutes. One race, maybe a restart, maybe a photo.
-- **[Open]** Should phones and tablets be a target? Today there are no touch controls, and the 60 fps goal assumes a
+- **[Open]** Should phones and tablets be a target? They have touch controls (§6), but the 60 fps goal assumes a
   desktop GPU.
 
 ---
@@ -147,25 +147,26 @@ Today all four trucks are the same model with the same handling. Do you want:
 
 ## 6. Controls [Built]
 
-| Action | Keyboard | Gamepad | Touch |
-|---|---|---|---|
-| Throttle | W | Right trigger | GAS |
-| Brake / reverse | S | Left trigger | BRAKE |
-| Steer | A / D, ← / → | Left stick | Stick under the left thumb |
-| Handbrake (drift) | Space | X / Square | DRIFT |
-| Nitro | Shift | A / Cross, or right bumper | NITRO (drives too) |
-| Pitch in the air | W / S | Left stick up / down | GAS / BRAKE |
-| Reset truck | R | View / Create | Pause, RESET CAR |
-| Change camera | C | Y / Triangle | CAM |
-| Next song on the radio | Q | D-pad left | Settings, Sound |
-| Look around | Mouse (click to capture) | (none yet) | Drag the picture |
-| Pause | Esc | Start | II |
-| Hide HUD | H | (none yet) | Settings, HUD |
-| Photo mode | P | (none yet) | (none) |
-| Menus | Mouse, Tab | D-pad or stick, A press, B back, bumpers change tab | Tap |
+| Action | Keyboard | Gamepad | Touch, sideways | Touch, upright |
+|---|---|---|---|---|
+| Throttle | W | Right trigger | GAS | Hold a thumb down |
+| Brake / reverse | S | Left trigger | BRAKE | Pull down |
+| Steer | A / D, ← / → | Left stick | Stick under the left thumb | Slide |
+| Handbrake (drift) | Space | X / Square | DRIFT | (none) |
+| Nitro | Shift | A / Cross, or right bumper | NITRO (drives too) | Flick up: 1 s |
+| Pitch in the air | W / S | Left stick up / down | GAS / BRAKE | Hold / pull down |
+| Reset truck | R | View / Create | Pause, RESET CAR | The same |
+| Change camera | C | Y / Triangle | CAM | Settings, Camera |
+| Next song on the radio | Q | D-pad left | Settings, Sound | The same |
+| Look around | Mouse (click to capture) | (none yet) | Drag the picture | The same, above the thumb |
+| Pause | Esc | Start | II | II |
+| Hide HUD | H | (none yet) | Settings, HUD | The same |
+| Photo mode | P | (none yet) | (none) | (none) |
+| Menus | Mouse, Tab | D-pad or stick, A press, B back, bumpers change tab | Tap | Tap |
 
-Any driving key on the menu starts a race. Space or W, A / Cross on a gamepad, or tapping GAS, skips the intro flight. Touch controls show on touch
-screens (or always or never, in the settings), with the HUD moved around them: see docs/ui-guide.md.
+Any driving key on the menu starts a race. Space or W, A / Cross on a gamepad, or tapping GAS, skips the intro flight; on an upright phone a tap
+anywhere does. Touch controls show on touch screens (or always or never, in the settings), with the HUD moved around them. Held
+upright, one thumb anywhere low on the screen does it all: see docs/ui-guide.md.
 
 **[Built] Settings** (main menu and pause): video (resolution, shadows, brightness, colour), every screen effect
 on or off, sound and five volume levels, the HUD (on or off, size, km/h or mph, each part on its own) and the
