@@ -238,7 +238,8 @@ trucks (`DIFFICULTY` in `ai.js`, as `easy` and `hard`). Neither has rubber-bandi
 make no mistakes on purpose and only stop at the pits when they are really hurt. They go after people, not each other:
 they lean on you often and for longer, push you from behind when there is no way past, and move over to block you. One
 that falls behind you hunts you down with extra engine, grip and nitro, full from 60 m. It never waits for you when it is
-ahead. The knobs are `RUTHLESS` in `ai.js`. In a friend race they hunt everyone who isn't AI.
+ahead. Through the S-bends and the big bend at s 400–520 they drive the way the user does, out on the sand, on a line made
+from the user's own recorded races (`ultraLine.js`). All three lap in about 72 s, 70 s at best. The knobs are `RUTHLESS` in `ai.js`. In a friend race they hunt everyone who isn't AI.
 
 ---
 

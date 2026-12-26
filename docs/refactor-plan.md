@@ -50,6 +50,8 @@ dependency order: each may import only from files above it.
 | File | Holds | Lines |
 |---|---|---|
 | `main.js` | startup order and `frame()` | 264 |
+| `driveLog.js` | dev server only, off unless `RECORD_RACES` is true: records solo races into `recordings/` (saved by `scripts/vite-drive-log.js`, read by `scripts/drive_log.mjs`) | 170 |
+| `ultraLine.js` | the line ULTRA-PRO's rivals drive, made by `scripts/ultra_line.mjs` from `recordings/` | 8 |
 | `game/state.js` | what several parts both read and change: paused, cameras, auto-race, `hud`, `photo` | 30 |
 | `game/input.js` | keys, gamepad, pointer lock, and `actions` (what keys call once the game is built) | 141 |
 | `game/loading.js` | the loading text | 24 |

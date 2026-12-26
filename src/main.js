@@ -39,6 +39,7 @@ import { createFire } from './fire/index.js'
 import { createHudMotion } from './game/hudMotion.js'
 import { hideLoading, showCompiled, showLoadError, showLoading, showProgress } from './game/loading.js'
 import { buildProps } from './game/props.js'
+import { createDriveLog, RECORD_RACES } from './driveLog.js'
 import { createRaceFlow } from './game/raceFlow.js'
 import { createRivalTalk } from './game/rivalTalk.js'
 import { createRenderer, fallBackToWebGL } from './game/renderer.js'
@@ -156,6 +157,8 @@ async function main() {
   if (import.meta.env.DEV) globalThis.__baja.talk = talk
   const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam, victoryCam, spectate })
 
+  const driveLog = import.meta.env.DEV && RECORD_RACES ? createDriveLog({ race, car, rivals, life, game }) : null
+
   const placer = import.meta.env.DEV
     ? createPlacer(scene, camera, renderer.domElement, (on) => {
       game.placeMode = on
@@ -251,6 +254,7 @@ async function main() {
         game.online?.beginStep(now - (accumulator - 1 / 60) * 1000)
         try {
           car.input = sim.simulate(1 / 60)
+          driveLog?.step()
         } catch (error) {
           game.hud.setStatus(error.message || String(error))
           crashCam.endCrash()

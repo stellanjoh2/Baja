@@ -4,6 +4,7 @@ import { createPowerslide } from './game/powerslide.js'
 import { AIR, airControl, applyDrag, createNitro, fillNitro, FLOW_ARC, inPowerDrift, NITRO, placeBody, steerLock, stepNitro } from './vehicle.js'
 import { BLUE, GREEN, RED } from './palette.js'
 import { RUNS as BARRIERS } from './roadBarriers.js'
+import { ULTRA_HIGH, ULTRA_LINE, ULTRA_LOW, ULTRA_SPEED } from './ultraLine.js'
 
 const L = TRACK_LENGTH
 const N = Math.round(L / 2)
@@ -14,7 +15,7 @@ const WHEELBASE = 3
 const PASS_RIVAL = 3.3
 const PASS_PLAYER = 3.9
 const CAR_LENGTH = 5.3
-const LAP_COUNT = 3
+export const LAP_COUNT = 3
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
@@ -49,9 +50,9 @@ const cz = new Float64Array(N)
 const tx = new Float64Array(N)
 const tz = new Float64Array(N)
 const limit = new Float64Array(N)
-const line = new Float64Array(N)
-const vmax = new Float64Array(N)
-const crestCap = new Float64Array(N)
+let line = new Float64Array(N)
+let vmax = new Float64Array(N)
+let crestCap = new Float64Array(N)
 // 0 where running wide ends in the sea or the gorge, 1 elsewhere.
 const forgiving = new Float64Array(N)
 
@@ -154,7 +155,9 @@ const DETOUR = {
   past: 13, // drives by no faster than this, m/s
   give: 14, // and is put back on the road if nothing has worked for this long, s
 }
-const slideZones = []
+let slideZones = []
+// The road ULTRA-PRO uses beside the middle, m, to each side: null on the other levels, which keep within `limit`.
+let wide = null
 
 function findSlideZones() {
   const bend = new Float64Array(N)
@@ -204,6 +207,12 @@ function buildPlan() {
     limit[i] = room
   }
 
+  smoothLine(limit.map((room) => -room), limit)
+  planSpeeds()
+}
+
+// The smoothest line between two bounds, in place.
+function smoothLine(low, high) {
   // Elastic band, coarse to fine: pulling each point toward the midpoint of its
   // neighbors k samples away straightens the line at that scale within the road.
   const px = (i) => cx[i] + tz[i] * line[i]
@@ -216,7 +225,7 @@ function buildPlan() {
         const mx = (px(a) + px(b)) / 2
         const mz = (pz(a) + pz(b)) / 2
         const push = (mx - px(i)) * tz[i] - (mz - pz(i)) * tx[i]
-        line[i] = clamp(line[i] + push * 0.5, -limit[i], limit[i])
+        line[i] = clamp(line[i] + push * 0.5, low[i], high[i])
       }
     }
   }
@@ -231,9 +240,16 @@ function buildPlan() {
       const gx = px(m2) - 4 * px(m1) + 6 * px(i) - 4 * px(p1) + px(p2)
       const gz = pz(m2) - 4 * pz(m1) + 6 * pz(i) - 4 * pz(p1) + pz(p2)
       const push = gx * tz[i] - gz * tx[i]
-      line[i] = clamp(line[i] - push * 0.05, -limit[i], limit[i])
+      line[i] = clamp(line[i] - push * 0.05, low[i], high[i])
     }
   }
+}
+
+// The fastest safe speed along the line.
+// speeds: what the player drove there, m/s: a crest or the jump they fly over is no reason to go slower.
+function planSpeeds(speeds = null) {
+  const px = (i) => cx[i] + tz[i] * line[i]
+  const pz = (i) => cz[i] - tx[i] * line[i]
 
   const mu = TUNE.lateral / G
   const height = new Float64Array(N)
@@ -270,6 +286,7 @@ function buildPlan() {
     let crest = TUNE.top
     if (bend < -0.004) crest = Math.sqrt((G * TUNE.crest) / -bend)
     if (Math.abs(gapS(JUMP_S, i * STEP)) < 26) crest = TUNE.jump
+    if (speeds) crest = Math.max(crest, speeds[i])
     crestCap[i] = crest
     vmax[i] = Math.min(v, crest, TUNE.top)
   }
@@ -299,6 +316,26 @@ function findDrops() {
 buildPlan()
 findSlideZones()
 findDrops()
+
+// Two plans: the one above, and ULTRA-PRO's, which runs through the room the player uses (ultraLine.js). Everything here
+// reads whichever is in use; usePlan() picks it each time a driver is up.
+const PLAIN = { line, vmax, crestCap, slideZones, wide }
+function usePlan(plan) {
+  ({ line, vmax, crestCap, slideZones, wide } = plan)
+}
+function widePlan(low, high, given, speeds) {
+  usePlan({ line: Float64Array.from(given), vmax: new Float64Array(N), crestCap: new Float64Array(N), slideZones: [], wide: { low, high } })
+  planSpeeds(speeds)
+  findSlideZones()
+  const made = { line, vmax, crestCap, slideZones, wide }
+  usePlan(PLAIN)
+  return made
+}
+// For scripts/ultra_line.mjs.
+export const PLAN = { samples: N, step: STEP, limit, line, cx, cz, tx, tz }
+// Made for a lap of this many samples: after a change to the track's length the plain line is safer than a wrong one.
+const WIDE = ULTRA_LINE.length === N ? widePlan(ULTRA_LOW, ULTRA_HIGH, ULTRA_LINE, ULTRA_SPEED) : PLAIN
+const planOf = (racer) => (racer.level.wide ? WIDE : PLAIN)
 
 function sample(arr, s) {
   const f = wrapS(s) / STEP
@@ -440,11 +477,14 @@ export const DIFFICULTY = {
     eager: 1,
     engine: 1, // share of a person's extra engine (DRIVER_POWER in vehicle.js)
     keen: 1, // share of a person's extra bite in bends
-    lateral: 1.2, // plans on this much more side grip
+    lateral: 1.35, // plans on this much more side grip
+    even: 0.7, // how far the slower drivers come up to the fastest one's pace
+    hold: 0.12, // extra side grip they always have, and the speed through the bends that goes with it
     clean: true, // never runs into a barrier on purpose (SLIP), so it only stops at the pits when it is really hurt
     refill: 1.6, // its nitro comes back this much faster
-    claw: 0.25, // extra side grip while it hunts flat out, and the speed through the bends that goes with it
+    claw: 0.25, // and this much, when that is more, while it hunts flat out
     ruthless: true, // see RUTHLESS
+    wide: true, // takes the player's own line, out on the sand in the bends (ultraLine.js)
   },
 }
 
@@ -862,6 +902,12 @@ function stepDetour(racer, dt, others, v, yaw) {
   return d
 }
 
+// How far a truck is outside the part of the road it plans with, m.
+function outside(me) {
+  if (!wide) return me.dist - sample(limit, me.s)
+  return me.lat > 0 ? me.lat - Math.max(sample(wide.high, me.s), sample(limit, me.s)) : Math.min(sample(wide.low, me.s), -sample(limit, me.s)) - me.lat
+}
+
 // Starts a slide at a bend worth one, keeps it on the racing line, and ends it. True while sliding.
 function stepSlide(racer, dt, others, v) {
   const me = racer.me
@@ -882,7 +928,7 @@ function stepSlide(racer, dt, others, v) {
     racer.slideOut = false
   }
   racer.slideTap -= dt
-  const lost = me.dist > sample(limit, me.s) + 1.5 + SLIDE.wide || me.up.y < 0.85 || v < 5 || (me.grounded === 0 && racer.airTime > 0.2)
+  const lost = outside(me) > 1.5 + SLIDE.wide || me.up.y < 0.85 || v < 5 || (me.grounded === 0 && racer.airTime > 0.2)
   const closing = others.some((o) => {
     const gap = gapS(me.s, o.s) - CAR_LENGTH
     return gap > -CAR_LENGTH && gap < 4 + Math.max(me.vAlong - o.vAlong, 0) * SLIDE.reach && Math.abs(o.lat - me.lat) < PASS_PLAYER
@@ -921,6 +967,7 @@ function nearestFree(others, s) {
 
 // On the racing line at s, or further back if another truck is there.
 export function freePose(others, s) {
+  usePlan(PLAIN)
   const at = nearestFree(others, s)
   const p = trackPoint(at, sample(line, at))
   return { x: p.x, y: terrainHeight(p.x, p.z) + 0.05, z: p.z, yaw: p.yaw, s: at }
@@ -948,6 +995,7 @@ export function levelInAir(body, me, dt) {
 
 // One physics step of thinking and driving. Call before world.step().
 export function driveRacer(racer, dt, others, phase) {
+  usePlan(planOf(racer))
   const me = observe(racer.body, racer.vehicle, racer.me)
   const input = racer.input
   input.handbrake = false
@@ -987,7 +1035,7 @@ export function driveRacer(racer, dt, others, phase) {
   const hunt = huntOf(racer, others)
   input.engine = (level.engine ?? 0) + RUTHLESS.engine * hunt
   input.keen = level.keen ?? 0
-  input.claw = (level.claw ?? 0) * hunt
+  input.claw = Math.max(level.hold ?? 0, (level.claw ?? 0) * hunt)
   const mood = stepMood(racer, dt, detour ? others.filter((o) => o !== detour.who) : others)
   const blocked = detour ? null : toBlock(racer, others)
   mood.block += ((blocked ? RUTHLESS.share : 0) - mood.block) * Math.min(1, 2 * dt)
@@ -1001,7 +1049,9 @@ export function driveRacer(racer, dt, others, phase) {
   const latRate = 7.7 * dt
   racer.avoidLat += clamp(traffic.lat - racer.avoidLat, -latRate, latRate)
   const room = sample(limit, me.s + look)
-  let aimLat = clamp(lineLat + (racer.avoidLat - lineLat) * racer.avoidW, -room - 0.8, room + 0.8)
+  const right = wide ? Math.max(sample(wide.high, me.s + look), room) : room
+  const leftmost = wide ? Math.min(sample(wide.low, me.s + look), -room) : -room
+  let aimLat = clamp(lineLat + (racer.avoidLat - lineLat) * racer.avoidW, leftmost - 0.8, right + 0.8)
   aimLat = clamp(aimLat, Math.max(traffic.lo, -TRACK_HALF - 4), Math.min(traffic.hi, TRACK_HALF + 4))
   // Leaning on a truck alongside. Others still count as walls, and so does the edge of the road.
   if (victim) {
@@ -1065,7 +1115,7 @@ export function driveRacer(racer, dt, others, phase) {
 
   // Target speed from the plan, read far enough ahead to cover reaction and pedal lag.
   const seg = Math.floor(wrapS(me.s) / 10) % racer.pace.length
-  const share = racer.pace[seg] * spec.pace * level.pace * Math.sqrt(1 + input.claw) * (slip ? SLIP.push : mood.push)
+  const share = racer.pace[seg] * (spec.pace + (DRIVERS[0].pace - spec.pace) * (level.even ?? 0)) * level.pace * Math.sqrt(1 + input.claw) * (slip ? SLIP.push : mood.push)
   const pace = level.brink && fallAhead(me.s) > STEEP.fall ? Math.min(share, level.brink) : share
   // Short look-ahead: brake later and carry more speed into the corner.
   const reaction = 1.3 + v * 0.3
@@ -1079,9 +1129,10 @@ export function driveRacer(racer, dt, others, phase) {
   if (needed > 1e-3) target = Math.min(target, Math.max(Math.sqrt((sliding ? SLIDE.lateral : lateral * 1.28) / needed), 5))
   // Knocked off line or pointed across the track: slow enough to turn back before driving on.
   const headingErr = Math.acos(clamp((me.fwd.x * me.tfx + me.fwd.z * me.tfz) / (Math.hypot(me.fwd.x, me.fwd.z) || 1), -1, 1))
-  const wide = me.dist - sample(limit, me.s) - 1.5
-  if (!sliding && (headingErr > 0.55 || wide > 0)) {
-    target = Math.min(target, 7 + 10 * clamp(1 - (headingErr - 0.55) / 0.8, 0, 1) - clamp(wide, 0, 6))
+  const astray = outside(me) - 1.5
+  const wanted = target // off the wide line it creeps back, and must still count as stuck if it gets nowhere
+  if (!sliding && (headingErr > 0.55 || astray > 0)) {
+    target = Math.min(target, 7 + 10 * clamp(1 - (headingErr - 0.55) / 0.8, 0, 1) - clamp(astray, 0, 6))
   }
 
   // Rollover watch. Lean relative to the ground, sideways load, and which wheels are down.
@@ -1200,7 +1251,7 @@ export function driveRacer(racer, dt, others, phase) {
     brake = 1
     steer = -steer
     input.nitro = 0
-  } else if (v < 1.2 && target > 4 && me.grounded > 0) {
+  } else if (v < 1.2 && (target > 4 || (wide && wanted > 4)) && me.grounded > 0) {
     racer.stuckTime += dt
     if (racer.stuckTime > 1.25 && racer.stuckTime < 5) racer.reverseTime = 1.1
   } else {
