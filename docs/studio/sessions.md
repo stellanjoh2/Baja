@@ -10,11 +10,14 @@ Do this before the first edit. Skip it for a plain question that doesn't depend 
 1. See what is new:
 
    ```sh
+   [ "$(git rev-parse --is-shallow-repository)" = true ] && git fetch --unshallow origin
    git fetch origin
    git status -sb
    git log --oneline HEAD..origin/main             # on main, not here
    git branch -r --no-merged origin/main           # ignore gh-pages
    ```
+
+   Cloud copies start with recent history only. Without the first line, finished branches look unmerged.
 
 2. Read [handoff.md](handoff.md) on `main` and what other branches add to it:
 
