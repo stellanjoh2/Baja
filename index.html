@@ -38,7 +38,8 @@
         color: #f6f1e6;
         font-family: ui-sans-serif, system-ui;
       }
-      body > canvas { display: block; }
+      /* touch-action: or the browser takes a finger's drag for scrolling, and the view stops turning. */
+      body > canvas { display: block; touch-action: none; }
       #loading {
         position: fixed;
         inset: 0;

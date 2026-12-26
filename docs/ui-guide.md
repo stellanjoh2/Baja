@@ -265,6 +265,7 @@ the screen. `src/thumbDrive.js` holds the rules and, in `THUMB`, every number (`
   lies over the road and the user wants it airy. Words and arrows still have their ink edge.
 - **Learning:** a new player sees the whole picture low on the screen before the first touch: HOLD, BOOST, REVERSE, SLIDE TO STEER.
   Each word goes once its gesture was used, and all of them after a finished race (`bounce-club-thumb-v1` in `localStorage`).
+  The picture before a touch goes as soon as steering and boost are known.
   Then nothing shows until a finger is down: a faint rail, the puck and the cyan arrows.
 - **States:** arrows lit when a flick works, grey when the tank is too low; the puck glows cyan while the nitro burns, and turns
   pale with an arrow down in reverse. The ring round it is the nitro bar (section 6d).

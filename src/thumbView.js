@@ -5,10 +5,10 @@ const PUCK = 32 // radius, without the ring round it
 const CHEVRONS = 40 // the rail's room for the arrows at each end
 const MARGIN = 8 // nothing is drawn closer to a screen edge
 // Where the picture rests before the first touch, up from the bottom: room for all of it and the home indicator.
-const REST = 166
+const REST = 170
 // From the puck's middle down: what REVERSE and SLIDE TO STEER need. With less, they stay away.
 const BACK_ROOM = 100
-const CAPTION_ROOM = 142
+const CAPTION_ROOM = 150
 const LABEL_HALF = 38
 const CAPTION_HALF = 88
 const FADE = 260 // ms, as in hud.css

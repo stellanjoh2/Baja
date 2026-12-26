@@ -1588,7 +1588,7 @@ html.is-touch .wire-hud { top: 76px; }
 .thumb-boost { bottom: 47px; color: var(--cyan); }
 .thumb-back { top: 45px; gap: 3px; color: #fff; }
 .thumb-back .thumb-arrow { transform: rotate(180deg); }
-.thumb-caption { left: var(--caption-x, 0); top: 102px; color: #fff; font-size: 23px; letter-spacing: 0.03em; transform: translateX(-50%); transition: opacity 0.4s; }
+.thumb-caption { left: var(--caption-x, 0); top: 111px; color: #fff; font-size: 23px; letter-spacing: 0.03em; transform: translateX(-50%); transition: opacity 0.4s; }
 .thumb-label, .thumb-arrow { transition: opacity 0.4s; }
 /* A thumb low on the screen leaves no room under it. The words were all there before the touch. */
 .thumb-ui.no-back .thumb-back, .thumb-ui.no-caption .thumb-caption { opacity: 0; }
@@ -1618,8 +1618,8 @@ html.is-touch .wire-hud { top: 76px; }
 .thumb-ui.is-lost .thumb-ring { --slide-ink: #ff3b2b; animation: ring-lost 0.75s linear both; }
 @keyframes ring-lost { 0%, 48%, 96% { --slide-ink: #ff3b2b; } 24%, 72%, 100% { --slide-ink: rgba(20, 18, 16, 0.7); } }
 .hud.no-nitro .thumb-ring { display: none; }
-/* Boost: the arrows are lit while a flick would work, hollow while the tank is too low, and glow while it burns. */
-.thumb-ui.is-empty .thumb-boost { opacity: 0.35; filter: grayscale(1); }
+/* Boost: the arrows are lit while a flick would work, grey while the tank is too low, and glow while it burns. */
+.thumb-ui.is-empty .thumb-boost { opacity: 0.6; filter: grayscale(1); }
 .thumb-ui.is-on .thumb-face { box-shadow: 0 0 0 2px var(--cyan), 0 0 22px var(--cyan); }
 .thumb-ui.is-on .thumb-boost .thumb-arrow { animation: thumb-burn 0.35s ease-in-out infinite alternate; }
 @keyframes thumb-burn { from { transform: none; } to { transform: translateY(-6px); } }
@@ -1655,6 +1655,10 @@ html.is-touch .wire-hud { top: 76px; }
   .dock, html.is-touch .dock { top: var(--edge-y); }
   .dock-left, html.is-touch .dock-left { position: absolute; left: -4px; top: 140px; }
   .minimap { width: 76px; height: 76px; }
+  /* Beside the map, clear of the road ahead. */
+  .driver-card { width: 110px; height: 110px; }
+  .driver-frame { border-width: 4px; border-radius: 18px; }
+  .driver-name { left: 10px; bottom: 8px; font-size: 20px; -webkit-text-stroke-width: var(--line-sm); }
   .gauges, html.is-touch .gauges { position: absolute; left: auto; right: 0; top: 38px; bottom: auto; gap: 8px; align-items: flex-end; transform: none; }
   html.is-touch .dock:not(.is-hidden) .gauges { animation-name: from-right; }
   .hud.is-watching .gauges { top: 66px; }
@@ -1669,6 +1673,8 @@ html.is-touch .wire-hud { top: 76px; }
   html.is-touch .nitro { display: none; }
 
   .touch { --tey: 18px; }
+  /* The newest three, or it reaches down to BOOST. */
+  .chat-line:nth-last-child(n + 4) { display: none; }
   /* One thumb anywhere low on the screen instead of the stick and the buttons. */
   .touch .stick-zone, .touch .tbtn { display: none; }
   .thumb { display: block; }

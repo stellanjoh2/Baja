@@ -25,7 +25,7 @@ export const THUMB = {
   flickMs: 180, // ...within this long
   // The finger must also rise at least this many times as far as it moves sideways meanwhile, or a quick
   // left-right sweep of the thumb would boost.
-  flickSteep: 1,
+  flickSteep: 1.2,
   burstMs: 1000, // nitro per flick: a third of a tank
   tankNeeded: 0.2, // the same as NITRO.minStart in vehicle.js: below it the nitro doesn't start
   // After a flick or a reverse, the next flick counts once the finger has moved less than settle for settleMs.

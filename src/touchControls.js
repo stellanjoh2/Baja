@@ -145,7 +145,8 @@ export function createTouchControls(parent) {
     if (gestures.every((key) => learned[key])) return
     setLearned({ ...learned, ...Object.fromEntries(gestures.map((key) => [key, true])) }, true)
   }
-  const showRest = () => view.setResting(stage === 'open' && !blocked && !(learned.steer && learned.boost && learned.reverse))
+  // REVERSE alone is not worth the space: it still shows under a finger until it was used.
+  const showRest = () => view.setResting(stage === 'open' && !blocked && !(learned.steer && learned.boost))
 
   // The time the finger moved, which after a hitch is a while ago.
   const timeOf = (event) => {
@@ -211,6 +212,12 @@ export function createTouchControls(parent) {
     const btn = add('button', `tbtn-sm ${className}`, top, label)
     btn.type = 'button'
     btn.setAttribute('aria-label', aria)
+    // A second finger gets no click while a thumb drives, so a touch acts as it lifts. Its own click is stopped,
+    // or it could land on the card that just opened.
+    btn.addEventListener('pointerup', (event) => {
+      if (event.pointerType !== 'mouse' && btn.contains(document.elementFromPoint(event.clientX, event.clientY))) handlers[name]()
+    })
+    btn.addEventListener('touchend', (event) => event.preventDefault(), { passive: false })
     btn.addEventListener('click', () => handlers[name]())
     return btn
   }
