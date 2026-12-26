@@ -78,6 +78,7 @@ An agent that needs a change in a file it doesn't own makes no edit there. It re
 
 - Check `git status` before editing. Uncommitted changes are the user's work: never revert, stash or discard them.
 - Commit, push or delete source art only when the user asks.
+  One exception: the main session pushes its work to a branch, never `main`, when it ends (`docs/studio/sessions.md`).
 - Ask before downloading anything. Record the source and license of any new asset.
 - Lessons from earlier work are in `~/.claude/projects/-Users-stellanjohansson-Cursor-Baja/memory/`.
   They were true when written, so check names and numbers against the code.
