@@ -1,0 +1,10 @@
+/* The interface's type (docs/ui-guide.md, section 3). Linked by index.html and ui.html, so the loading screen
+   has it before any script runs.
+   League Gothic is narrow with one weight: the weight range stops browsers from faking a bold, and size-adjust
+   enlarges it so sizes in the CSS look as big as they did in the wide system font. ascent-override centres
+   the capitals in their line. */
+@font-face { font-family: 'League Gothic'; src: url('LeagueGothic-CondensedItalic.woff2') format('woff2'); font-style: italic; font-weight: 100 900; font-stretch: 75%; font-display: swap; size-adjust: 135%; ascent-override: 100%; descent-override: 26.5%; }
+@font-face { font-family: 'League Gothic'; src: url('LeagueGothic-Italic.woff2') format('woff2'); font-style: italic; font-weight: 100 900; font-stretch: 100%; font-display: swap; size-adjust: 125%; ascent-override: 100%; descent-override: 26.5%; }
+/* Digits of equal width, for numbers that run (scripts/tabular_digits.py). */
+@font-face { font-family: 'Bounce Digits'; src: url('BounceDigits-CondensedItalic.woff') format('woff'); font-style: italic; font-weight: 100 900; font-stretch: 75%; font-display: swap; size-adjust: 135%; ascent-override: 100%; descent-override: 26.5%; unicode-range: U+30-39; }
+@font-face { font-family: 'Bounce Digits'; src: url('BounceDigits-Italic.woff') format('woff'); font-style: italic; font-weight: 100 900; font-stretch: 100%; font-display: swap; size-adjust: 125%; ascent-override: 100%; descent-override: 26.5%; unicode-range: U+30-39; }

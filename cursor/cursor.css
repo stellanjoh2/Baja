@@ -1,0 +1,31 @@
+/* The mouse cursor: a chunky arrow, drawn by scripts/cursor_art.mjs. 6 6 is its tip.
+   Linked from index.html, so the loading screen has it too. src/game/input.js sets no-cursor while driving.
+   A native cursor costs nothing per frame. Browsers swap in their own arrow where a big one would stick out of the
+   window, so keep the pictures tightly cropped. The plain url() is for browsers without image-set. */
+html {
+  cursor: url('point.png') 6 6, auto;
+  cursor: image-set(url('point.png') 1x, url('point@2x.png') 2x) 6 6, auto;
+}
+/* Important, to win over the cursor: pointer of the parts themselves. */
+button, a[href], summary, select, input:is([type='range'], [type='checkbox'], [type='color']) {
+  cursor: url('hover.png') 6 6, pointer !important;
+  cursor: image-set(url('hover.png') 1x, url('hover@2x.png') 2x) 6 6, pointer !important;
+}
+button:disabled {
+  cursor: url('point.png') 6 6, default !important;
+  cursor: image-set(url('point.png') 1x, url('point@2x.png') 2x) 6 6, default !important;
+}
+html:active, :is(button, a[href], summary, select, input:is([type='range'], [type='checkbox'], [type='color'])):active {
+  cursor: url('press.png') 6 6, pointer !important;
+  cursor: image-set(url('press.png') 1x, url('press@2x.png') 2x) 6 6, pointer !important;
+}
+html.no-cursor, html.no-cursor * { cursor: none !important; }
+/* Loads the other two poses up front, so the first button doesn't flash the system's hand. */
+html::after {
+  content: image-set(url('hover.png') 1x, url('hover@2x.png') 2x) image-set(url('press.png') 1x, url('press@2x.png') 2x);
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
