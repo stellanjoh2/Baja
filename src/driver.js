@@ -249,17 +249,60 @@ function poseDriver(driver) {
   for (const [name, pitch, swing] of POSE) bend(driver, name, pitch, swing)
 }
 
+// A character whose pose never changes needs no bones: this moves its skin to where they hold it, once. It leaves two
+// plain meshes, where three.js would work out some 45 bones per character every frame.
+function bakePose(character) {
+  character.updateMatrixWorld(true)
+  const still = new THREE.Group()
+  const full = new THREE.Matrix4()
+  const part = new THREE.Matrix4()
+  const turn = new THREE.Matrix3()
+  const v = new THREE.Vector3()
+  const skins = []
+  character.traverse((o) => { if (o.isSkinnedMesh) skins.push(o) })
+  for (const skin of skins) {
+    const { skeleton, bindMatrix } = skin
+    const { position, normal, skinIndex, skinWeight, ...rest } = skin.geometry.attributes
+    const held = skeleton.bones.map((bone, i) => new THREE.Matrix4().multiplyMatrices(bone.matrixWorld, skeleton.boneInverses[i]))
+    const places = new Float32Array(position.count * 3)
+    const normals = new Float32Array(position.count * 3)
+    for (let i = 0; i < position.count; i++) {
+      const e = full.elements.fill(0)
+      for (let k = 0; k < 4; k++) {
+        const weight = skinWeight.getComponent(i, k)
+        if (!weight) continue
+        const from = held[skinIndex.getComponent(i, k)].elements
+        for (let j = 0; j < 16; j++) e[j] += from[j] * weight
+      }
+      part.multiplyMatrices(full, bindMatrix)
+      v.fromBufferAttribute(position, i).applyMatrix4(part).toArray(places, i * 3)
+      v.fromBufferAttribute(normal, i).applyMatrix3(turn.setFromMatrix4(part)).normalize().toArray(normals, i * 3)
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setIndex(skin.geometry.index)
+    geometry.setAttribute('position', new THREE.BufferAttribute(places, 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+    for (const [name, values] of Object.entries(rest)) geometry.setAttribute(name, values)
+    const mesh = new THREE.Mesh(geometry, skin.material)
+    mesh.name = skin.name
+    mesh.castShadow = skin.castShadow
+    mesh.receiveShadow = skin.receiveShadow
+    still.add(mesh)
+  }
+  return still
+}
+
 // A posed character parented to something that moves. pose is [bone, pitchDeg, swingDeg].
 export async function addRider(parent, { color, lift = 1, skinSlot = 29, pose, x = 0, y = 0, z = 0, yaw = 0, scale = 1 }) {
   const template = await loadTemplate()
-  const rider = cloneCharacter(template)
+  const posed = cloneCharacter(template)
+  for (const [name, pitch, swing] of pose) bend(posed, name, pitch, swing)
+  paintDriver(posed, color, lift, skinSlot)
+  const rider = bakePose(posed)
   rider.name = 'Rider'
-  for (const [name, pitch, swing] of pose) bend(rider, name, pitch, swing)
-  paintDriver(rider, color, lift, skinSlot)
   rider.position.set(x, y, z)
   rider.rotation.y = yaw
   rider.scale.setScalar(scale)
-  // The pose never changes, so the bounds three measures from it stay right.
   parent.add(rider)
   return rider
 }

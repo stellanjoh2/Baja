@@ -17,6 +17,9 @@ import { motionShare, smooth01 } from './spring.js'
 // Everything here is in real seconds. How long the scene costs, and when it starts going dark.
 const LENGTH = 4.8
 const DARK = 0.75
+// Back on the road the glass stays covered this long, which hides the cut, and then the waterline runs down it.
+const COVERED = 0.05
+const CLEARS = 0.55
 // Under water time hangs at this scale, then the world runs on: the truck sinks slowly by itself, and the
 // rivals drive away meanwhile. That is the price. In a race against a friend time never slows.
 const SLOW = 0.2
@@ -90,6 +93,11 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
   const shot = { on: false, placed: false, deep: false, slow: 0, t: 0, dive: 0, turning: 0, aimAt: 0, angle: 0, goal: 0, ahead: 0, side: 1, next: 1, rise: 0, radius: RADIUS, x: 0, y: 0, z: 0, pan: 0, tilt: 0 }
   // Water on the glass, 1 as it hits. Runs off by itself.
   let wash = 0
+  // How much of the glass is under water between the scene or a splash and the road, from how much it falls, and since when.
+  let level = 0
+  let levelFrom = 0
+  let clearing = 0
+  let dark = 0
   let under = false
   let nextGurgle = 0
   let bubbles = 0
@@ -151,8 +159,26 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     car.sunkDrive = 0
     // The road again, with the sea still running off the glass.
     if (under) wash = 1
+    // Gone dark: the glass is as good as covered, and clears from there.
+    if (dark > 0.5) cover(1)
     under = false
     setSlowmo(0)
+  }
+
+  function cover(amount) {
+    level = levelFrom = amount
+    clearing = 0
+  }
+
+  // The waterline on the glass: up as a splash ends, down again once the truck is on the road. dt: real seconds.
+  // It meets the top at speed and leaves it at speed, so the picture is never plain water for long.
+  function moveLevel(dt, covering) {
+    if (covering) return cover(1 - Math.cos(covering * Math.PI / 2))
+    if (!level) return
+    // The sea running off the glass, after a splash too.
+    if (!clearing) wash = Math.max(wash, 0.8 * levelFrom)
+    clearing += dt
+    level = levelFrom * (1 - Math.sin(clamp((clearing - COVERED) / CLEARS, 0, 1) * Math.PI / 2))
   }
 
   function scale() {
@@ -323,7 +349,7 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     // A tire pushed up into its arch on the seabed has less room to turn.
     if (angle) {
       const { restLength, tireRoom } = SUSPENSION
-      const rise = restLength - Math.min(car.vehicle.wheelSuspensionLength(0), car.vehicle.wheelSuspensionLength(1))
+      const rise = restLength - Math.min(car.vehicle.drawnLength(0), car.vehicle.drawnLength(1))
       while (Math.abs(angle) > 0.02 && tireRoom(angle) < rise) angle -= Math.sign(angle) * 0.02
     }
     car.sunkSteer = angle
@@ -405,13 +431,16 @@ export function createSinkCam({ scene, car, camera, sky, grade, juice, heli, fis
     for (const one of rivalSplashes) one.update(simDt)
     impact.show(!under)
     sky.setUnderwater(under)
+    moveLevel(live, sinking.covering)
+    dark = view ? 1 - Math.cos(clamp((shot.t - (LENGTH - DARK)) / (DARK * 0.95), 0, 1) * Math.PI / 2) : 0
     wash = wash < 0.02 ? 0 : wash * Math.exp(-2.6 * live)
     const wet = view || (!hudFree && !game.placeMode)
     grade.water.set(live, wet ? {
       bend: ((under ? 1 : 0) + wash * 3.4) * motionShare(),
       run: Math.min(1, wash * 1.6),
       under: under ? 1 : 0,
-      dark: view ? smooth01((shot.t - (LENGTH - DARK)) / (DARK * 0.9)) : 0,
+      dark,
+      level,
     } : {})
     return view
   }

@@ -163,7 +163,7 @@ function addBodies(world, RAPIER, spots) {
       body,
     )
     markSoft(collider)
-    bodies.push({ body, collider, ignore: null, home: { p: center.clone(), q: q.clone() } })
+    bodies.push({ body, collider, ignore: null, at: new THREE.Vector3(), asleep: false, home: { p: center.clone(), q: q.clone() } })
   }
   return bodies
 }
@@ -197,12 +197,36 @@ export function addCones(world, scene, RAPIER) {
   const blend = makeStepBlend()
   const pickBody = (cone) => cone.body
 
-  function overlaps(body, truck) {
+  // Where every truck is this step, read once: each read is a call into the physics.
+  const poses = []
+  function readPose(pose, truck) {
     const t = truck.translation()
     const r = truck.rotation()
-    inv.set(r.x, r.y, r.z, r.w).invert()
-    const p = body.translation()
-    local.set(p.x - t.x, p.y - t.y, p.z - t.z).applyQuaternion(inv).sub(TRUCK_CENTER)
+    pose.at.set(t.x, t.y, t.z)
+    pose.inv.set(r.x, r.y, r.z, r.w).invert()
+    return pose
+  }
+  const newPose = () => ({ at: new THREE.Vector3(), inv: new THREE.Quaternion() })
+  const ignored = newPose()
+  // Farther from a truck's origin than this and its box can't reach the cone, however the truck is turned.
+  const REACH = TRUCK_CENTER.length()
+    + Math.hypot(TRUCK_HALF.x + RADIUS, TRUCK_HALF.y + HEIGHT * 0.5, TRUCK_HALF.z + RADIUS)
+
+  // A sleeping cone has not moved, so its place is only read again once something wakes it.
+  function placeOf(cone) {
+    const asleep = cone.body.isSleeping()
+    if (!asleep || !cone.asleep) {
+      const p = cone.body.translation()
+      cone.at.set(p.x, p.y, p.z)
+    }
+    cone.asleep = asleep
+    return cone.at
+  }
+
+  function overlaps(at, pose) {
+    local.subVectors(at, pose.at)
+    if (local.lengthSq() > REACH * REACH) return false
+    local.applyQuaternion(pose.inv).sub(TRUCK_CENTER)
     return Math.abs(local.x) <= TRUCK_HALF.x + RADIUS
       && Math.abs(local.y) <= TRUCK_HALF.y + HEIGHT * 0.5
       && Math.abs(local.z) <= TRUCK_HALF.z + RADIUS
@@ -239,16 +263,19 @@ export function addCones(world, scene, RAPIER) {
   }
 
   function hit(trucks) {
+    while (poses.length < trucks.length) poses.push(newPose())
+    for (let who = 0; who < trucks.length; who++) readPose(poses[who], trucks[who])
     for (let i = 0; i < bodies.length; i++) {
       const cone = bodies[i]
+      const at = placeOf(cone)
       if (cone.ignore) {
-        if (overlaps(cone.body, cone.ignore)) continue
+        if (overlaps(at, readPose(ignored, cone.ignore))) continue
         cone.ignore = null
         cone.collider.setCollisionGroups(WORLD_GROUPS)
       }
       for (let who = 0; who < trucks.length; who++) {
         const truck = trucks[who]
-        if (!overlaps(cone.body, truck)) continue
+        if (!overlaps(at, poses[who])) continue
         launch(cone, truck)
         if (!echoing && who === 0) knocks.push(i)
         break

@@ -1160,10 +1160,10 @@ export async function createHelicopter(scene, skyAt) {
         pz = a.z
         root.position.set(px, py, pz)
         if (a.watch) {
-          // Close on his camera, any lean would swing it out of the picture.
+          // Close on his camera, any lean but the shot's own would swing it out of the picture.
           heading.a = a.yaw
           roll.a = a.bank
-          pitch.a = 0
+          pitch.a = a.nose
           applyAttitude()
         } else flyAttitude(a.yaw, step, a.lean)
         s = sample.s ?? s

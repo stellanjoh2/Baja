@@ -5,7 +5,7 @@ import { noteEarned, REWARD } from './nitroEarned.js'
 import { rewardNitro } from './game/nitroReward.js'
 import { game } from './game/state.js'
 
-export function createVfxPage({ car, life, grade, juice, sinkCam, chase }) {
+export function createVfxPage({ car, life, grade, juice, sinkCam, chase, hens, beachBalls }) {
   const page = document.createElement('div')
   page.className = 'tuner-page'
   const body = document.createElement('div')
@@ -84,6 +84,22 @@ export function createVfxPage({ car, life, grade, juice, sinkCam, chase }) {
   const SCRAPE_SPEED = 26
   button(world, 'WALL SPARKS', each((truck) => scrape(truck, false)))
   button(world, 'WOOD SPLINTERS', each((truck) => scrape(truck, true)))
+  // Sounds only: each press is a harder hit, from a tap to a smash.
+  const hits = (options) => {
+    let n = 0
+    return () => {
+      const { x, z } = car.model.position
+      juice.crash([2, 6, 15][n++ % 3], x, z, true, options)
+    }
+  }
+  button(world, 'TRUCK HIT SOUND', hits({ slide: 8 }))
+  button(world, 'WALL HIT SOUND', hits({ wall: true }))
+  let ballHits = 0
+  button(world, 'BALL HIT SOUND', () => juice.ballHit([4, 10, 20][ballHits++ % 3], car.model.position.x, car.model.position.z))
+  let horns = 0
+  button(world, 'YACHT HORN', () => juice.horn(horns++ % 2, car.model.position.x + 60, car.model.position.z))
+  button(world, 'HEN FEATHERS', each((truck) => hens.feathers(truck.model.position)))
+  button(world, 'DROP BEACH BALL', () => beachBalls.dropAt(chosen()[0]?.model.position ?? car.model.position))
   button(world, 'WATER SPLASH', each((truck) => {
     const { x, y, z } = truck.model.position
     const v = truck.body.linvel()

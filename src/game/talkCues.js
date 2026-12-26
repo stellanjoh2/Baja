@@ -10,9 +10,9 @@ const PASS_TALK = 0.7
 const START_AT = 0.6
 // What Buzz says over the opening (s into it): from here, or a little later if it is still loading. His welcome takes 7 s,
 // and the picture cuts away from the flight at 9.5 s. He speaks again just before the view through his camera, which
-// zooms in on the grid from 13.8 to 15.4 s (cameras/introLens.js). The rivals answer him, this long after one another
-// (s). The first two are done before the first red light beeps at 20.9 s, and the last one before GO at 23.9 s.
-const OPENING = [{ cue: 'welcome', from: 1.2, by: 2.4 }, { cue: 'ready', from: 12.9, by: 13.9, answers: 'readyToo' }]
+// zooms in on the grid from 15 to 16.6 s (cameras/introLens.js). The rivals answer him, this long after one another
+// (s). The first two are done before the first red light beeps at 22.1 s, and the last one before GO at 25.1 s.
+const OPENING = [{ cue: 'welcome', from: 1.2, by: 2.4 }, { cue: 'ready', from: 14.1, by: 15.1, answers: 'readyToo' }]
 const ANSWER = 0.25
 // Two rivals passed within this long (s) is a streak: praise, in place of what those two would have said.
 const STREAK = 8
@@ -21,6 +21,12 @@ const STREAK = 8
 const BIG_GAP = 8
 const GAP_HOLD = 4
 const GAP_REST = 45
+// Vega asks Nico what he does after the race: when he leads by this much (s at race pace), or nails a powerslide this
+// long (s) where she can see it. In this share of the races where he earns it, and once a race at most. Of the
+// user's own powerslides, a third are longer than this.
+const HUGE_LEAD = 12
+const LONG_SLIDE = 10
+const VEGA_ASKS = 1 / 3
 // Some good powerslides get no praise either.
 const DRIFT_TALK = 0.7
 // Buzz calls laps two and three as they start, and the last stretch this far round the final one. These go before all other talk, and wait
@@ -44,6 +50,16 @@ const BANTER_REST = [22, 40]
 // This many spectators run into at once is more than a small bump. They are forgotten at so many a second.
 const CROWD = 3
 const CROWD_FORGET = 1.5
+// A close pass by the hens is spoken of once a lap, this long after it (s): their squawks first. It goes before other calls
+// and may wait this long for whoever is speaking. If it still goes unheard, the next flock gets a call.
+const HENS_AT = 0.5
+const HENS_WAIT = 6
+// The same for a hit on a beach ball: after its bloop.
+const BALL_AT = 0.5
+const BALL_WAIT = 6
+// These cues, named as what counts them. The first one that fits is said: her own ball before how hard the player hit it.
+const BALLS = ['ballHers', 'ballHard', 'ballSoft']
+const ballsNow = (now) => Object.fromEntries(BALLS.map((k) => [k, now[k] ?? 0]))
 // Whoever is this near (m along the lap) can see what the player is up to. Buzz always can.
 const SEES = 160
 // From the splash to the first word: the lens is going under by then.
@@ -86,8 +102,18 @@ export function createTalkCues(cues, say, random = Math.random) {
   let far = null
   let farSince = 0
   let farAt = 0
+  // Whether Vega may still ask what he does after the race. Null until he first earns it.
+  let vegaMay = null
   // Rival -> when the player passed them, for a streak.
   let passedAt = new Map()
+  let hensWas = 0
+  // What the player and Vega have said of the beach balls this race, and the lap it was last spoken of.
+  let ballsWas = {}
+  let ballSaid = new Set()
+  let ballLap = null
+  // Laps left now, and when the hens were last spoken of.
+  let lapNow = null
+  let henLap = null
   let crowd = 0
   let wetWas = false
   let burningWas = false
@@ -107,6 +133,9 @@ export function createTalkCues(cues, say, random = Math.random) {
   const last = new Map()
   const kindOf = (key) => key.split(' ')[0]
   const isNew = (take) => !take.some((l) => latest.includes(l.says))
+  // Every recording heard this race. None is played twice in one race: once a kind has run out, it stays silent.
+  const used = new Set()
+  const isUnused = (take) => !take.some((l) => used.has(l.file))
 
   // Rather not what this kind said last time either, if there is anything else. Nothing at all if there are no takes.
   function pick(key, takes) {
@@ -122,13 +151,19 @@ export function createTalkCues(cues, say, random = Math.random) {
   function tell(l, key) {
     if (!say(l)) return false
     if (key) heard.set(kindOf(key), latest = [])
+    if (key === 'chickens') henLap = lapNow
+    if (BALLS.includes(key)) {
+      ballSaid.add(key)
+      ballLap = lapNow
+    }
     latest.push(l.says)
+    used.add(l.file)
     return true
   }
 
   // wait: how long the call may wait for its turn before it is old news (s). from: not before then.
   function ask(key, takes, now, wait, from = now) {
-    if (!takes?.length || now - (askedAt.get(key) ?? -Infinity) < AGAIN) return
+    if (!takes?.some(isUnused) || now - (askedAt.get(key) ?? -Infinity) < AGAIN) return
     askedAt.set(key, now)
     queue.push({ key, takes, from, until: from + wait })
   }
@@ -155,12 +190,19 @@ export function createTalkCues(cues, say, random = Math.random) {
     }
   }
 
-  function start(time, { bumped = 0, slides = 0 }) {
+  function start(time, now) {
+    const { bumped = 0, slides = 0, hens = 0 } = now
+    hensWas = hens
+    henLap = null
+    ballsWas = ballsNow(now)
+    ballSaid = new Set()
+    ballLap = null
     bumpedWas = bumped
     slidesWas = slides
     passedAt = new Map()
     far = null
     farAt = time
+    vegaMay = null
     crowd = 0
     wetWas = false
     burningWas = false
@@ -183,12 +225,23 @@ export function createTalkCues(cues, say, random = Math.random) {
     script = []
     speaking = false
     askedAt.clear()
+    used.clear()
   }
 
   // The lines of everyone who can see the player.
   function seen(kind, progress, rivals) {
     return ['Buzz', ...rivals.filter((r) => Math.abs(r.progress - progress) < SEES).map((r) => r.name)]
       .flatMap((name) => cues[kind][name] ?? [])
+  }
+
+  // Whether she asks.
+  function vegaAsks(key, time, rivals) {
+    if (!rivals.some((r) => r.name === 'Vega' && !r.finished)) return false
+    vegaMay ??= random() < VEGA_ASKS
+    if (!vegaMay) return false
+    vegaMay = false
+    ask(key, cues[key], time, 5)
+    return true
   }
 
   // Whether passing this one makes it two in a row. A truck in the pits is no feat, nor is the same one twice.
@@ -228,9 +281,25 @@ export function createTalkCues(cues, say, random = Math.random) {
     led = leads
   }
 
+  // The player hits a beach ball, and Vega is near enough to see it. The three exchanges are heard once a race each.
+  function watchBalls(time, now) {
+    const was = ballsWas
+    ballsWas = ballsNow(now)
+    if (now.lapsLeft === ballLap) return
+    const near = now.rivals.some((r) => r.name === 'Vega' && !r.finished && Math.abs(r.progress - now.progress) < SEES)
+    const key = near && BALLS.find((k) => ballsWas[k] > was[k] && !ballSaid.has(k))
+    if (!key) return
+    queue = queue.filter((q) => !BALLS.includes(q.key))
+    queue.unshift({ key, takes: cues[key], from: time + BALL_AT, until: time + BALL_AT + BALL_WAIT })
+  }
+
   // What the player gets into. One of those who see it says something.
-  function watchPlayer(time, dt, { progress, rivals, bumped = 0, slides = 0, wet = false, burning = false }) {
-    if (slides > slidesWas && random() < DRIFT_TALK) ask('drift', seen('drift', progress, rivals), time, 3)
+  function watchPlayer(time, dt, { progress, rivals, bumped = 0, slides = 0, slideTime = 0, hens = 0, lapsLeft, wet = false, burning = false }) {
+    if (slides > slidesWas) {
+      const near = rivals.filter((r) => Math.abs(r.progress - progress) < SEES)
+      const asks = slideTime >= LONG_SLIDE && vegaAsks('afterDrift', time, near)
+      if (!asks && random() < DRIFT_TALK) ask('drift', seen('drift', progress, rivals), time, 3)
+    }
     slidesWas = slides
     crowd = Math.max(0, crowd - CROWD_FORGET * dt) + Math.max(0, bumped - bumpedWas)
     bumpedWas = bumped
@@ -238,6 +307,15 @@ export function createTalkCues(cues, say, random = Math.random) {
       crowd = 0
       ask('crowd', seen('crowd', progress, rivals), time, 3)
     }
+    lapNow = lapsLeft
+    if (hens > hensWas && lapsLeft !== henLap) {
+      // Whoever is asked something has to be there too.
+      const there = ['Buzz', 'Nico', ...rivals.filter((r) => Math.abs(r.progress - progress) < SEES).map((r) => r.name)]
+      const takes = seen('chickens', progress, rivals).filter((take) => take.every((l) => there.includes(l.who)) && isUnused(take))
+      queue = queue.filter((q) => q.key !== 'chickens')
+      if (takes.length) queue.unshift({ key: 'chickens', takes, from: time + HENS_AT, until: time + HENS_AT + HENS_WAIT })
+    }
+    hensWas = hens
     if (wet && !wetWas) {
       // Nothing else is worth saying now.
       queue = queue.filter((q) => q.urgent)
@@ -258,16 +336,25 @@ export function createTalkCues(cues, say, random = Math.random) {
     const now = !alone ? null : gaps.every((g) => g > 0) ? 'behind' : gaps.every((g) => g < 0) ? 'ahead' : null
     if (now !== far) farSince = time
     far = now
-    if (!far || time - farSince < GAP_HOLD || time < farAt) return
+    if (!far || time - farSince < GAP_HOLD) return
+    const huge = far === 'ahead' && near > HUGE_LEAD * pace && vegaMay !== false
+    if (time < farAt && !huge) return
     // It can wait until the radio is free.
     if (talking || speaking || time < freeAt || queue.length || script.length) return
+    if (huge && vegaAsks('afterLead', time, rivals)) {
+      farAt = time + GAP_REST
+      return
+    }
+    if (time < farAt) return
     ask(far, ['Buzz', ...rivals.map((r) => r.name)].flatMap((name) => cues[far][name] ?? []), time, 3)
     farAt = time + GAP_REST
   }
 
   function watchPits(time, rivals) {
     for (const r of rivals) {
-      if (r.pitting && !pitting.has(r.name)) ask(`pit ${r.name}`, cues.pit[random() < PIT_BUZZ ? 'Buzz' : r.name], time, 5)
+      if (!r.pitting || pitting.has(r.name)) continue
+      const buzz = random() < PIT_BUZZ && cues.pit.Buzz.some(isUnused)
+      ask(`pit ${r.name}`, cues.pit[buzz ? 'Buzz' : r.name], time, 5)
     }
     pitting = new Set(rivals.filter((r) => r.pitting).map((r) => r.name))
   }
@@ -280,7 +367,8 @@ export function createTalkCues(cues, say, random = Math.random) {
     let before = heard.get('reactions')?.at(-1)
     while (left.length && lines.length < 2 && (!lines.length || random() < SECOND)) {
       const [who] = left.splice(Math.floor(random() * left.length), 1)
-      const fits = cues.shock[who].filter(([l]) => (!l.about || l.about.includes(name)) && l.says !== before)
+      const fits = cues.shock[who].filter(([l]) => (!l.about || l.about.includes(name)) && l.says !== before && !used.has(l.file))
+      if (!fits.length) continue
       lines.push(...pick(`shock ${who}`, fits))
       before = lines.at(-1).says
     }
@@ -296,14 +384,15 @@ export function createTalkCues(cues, say, random = Math.random) {
       script = []
       ask(`exploded ${name}`, cues.exploded[name], time, 4, time + LAST_WORDS_AT)
       const lines = shock(name, [player, ...rivals.map((r) => r.name), 'Buzz'].filter((w) => !outs.includes(w)))
-      ask(`reactions ${name}`, [lines], time, 8, time + LAST_WORDS_AT + 0.1)
+      if (lines.length) ask(`reactions ${name}`, [lines], time, 8, time + LAST_WORDS_AT + 0.1)
     }
   }
 
   function watchBanter(time, progress, rivals) {
     if (time < banterAt || queue.length || script.length) return
     const find = (name) => rivals.find((r) => r.name === name && Math.abs(r.progress - progress) < NEAR)
-    const fits = cues.banter.filter(({ pair, touched }) => {
+    const fits = cues.banter.filter(({ pair, touched, lines }) => {
+      if (!isUnused(lines)) return false
       const [a, b] = pair.map(find)
       if (!a || !b || Math.abs(a.progress - b.progress) > CLOSE) return false
       return !touched || (a.hitTruck && b.hitTruck)
@@ -331,7 +420,7 @@ export function createTalkCues(cues, say, random = Math.random) {
     if (i < 0) return false
     const [next] = queue.splice(i, 1)
     script = []
-    const take = pick(next.key, next.takes.filter(isNew))
+    const take = pick(next.key, next.takes.filter(isNew).filter(isUnused))
     speaking = dying = !!take && tell(take[0], next.key)
     return speaking
   }
@@ -351,7 +440,7 @@ export function createTalkCues(cues, say, random = Math.random) {
       if (i < 0) return
       const [next] = queue.splice(i, 1)
       // Better silent than the same again.
-      const take = pick(next.key, next.takes.filter(isNew))
+      const take = pick(next.key, next.takes.filter(isNew).filter(isUnused))
       if (!take) return
       key = next.key
       script = [...take]
@@ -383,7 +472,9 @@ export function createTalkCues(cues, say, random = Math.random) {
   // rivals: [{ name, progress, health, finished, hitWall, hitTruck }] still in the race, the last two true for a
   // moment after such a hit, and pitting: on its way through the pit lane. outs: the names of everyone who has
   // blown up, the player's too. player: the name of the player's character. The player: bumped, how many spectators they have run into this race; slides,
-  // how many powerslides they have nailed; wet, in deep water; burning;
+  // how many powerslides they have nailed, and slideTime, how long the last one was (s); hens,
+  // how many times they have driven very close past the hens; ballHard, ballSoft and ballHers, how many beach balls they have hit
+  // hard, nudged, and been hit by after Vega sent them; wet, in deep water; burning;
   // stopped, being mended in the pits; lapsLeft and lapShare, see watchLap.
   return function update(now) {
     const { phase, time, raceTime, progress, rivals, outs = [], talking } = now
@@ -406,6 +497,7 @@ export function createTalkCues(cues, say, random = Math.random) {
         ask('start', cues.start, time, 2)
       }
       watchLap(time, now)
+      watchBalls(time, now)
       watchPlayer(time, dt, now)
       watchPits(time, rivals)
       watchRivals(time, dt, raceTime, progress, rivals)

@@ -1,5 +1,6 @@
 // The lens under water: the picture bends like liquid, its colors split, daylight falls in from above, and it
-// goes dark at the end. Part of the last full-screen pass in grade.js, like nitroPortal.js, and skipped while dry.
+// goes dark at the end, until a falling waterline clears the glass on the road again. Part of the last full-screen
+// pass in grade.js, like nitroPortal.js, and skipped while dry.
 import { atan, cos, float, Fn, If, mix, screenSize, screenUV, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
 
 // How far the picture bends (share of the screen), and how much further red and blue go.
@@ -9,6 +10,11 @@ const SPLIT = 0.45
 const FILTER = [0.66, 0.9, 1]
 const GLOW = [0, 0.035, 0.05]
 const RAYS = [0.2, 0.62, 0.62]
+// What the picture sinks into at the end, and the water that covers the glass while the truck is put back: one color,
+// so the one hands over to the other unseen. Clearly water and never near black, or the cut reads as a blink.
+// And the waterline's soft half width (share of the screen's height).
+const MURK = [0.015, 0.29, 0.34]
+const EDGE = 0.2
 // The bent and split picture reads one time instead of the eleven of the nitro streaks, whose sum lifts it by this.
 const LIFT = 1.1
 
@@ -21,6 +27,8 @@ export function createUnderwaterLens() {
     // Color and rays: 1 under the surface.
     under: uniform(0),
     dark: uniform(0),
+    // How much of the glass is under the waterline, from the bottom up: 0 none, 1 all.
+    level: uniform(0),
     time: uniform(0),
   }
 
@@ -62,7 +70,15 @@ export function createUnderwaterLens() {
       const edge = smoothstep(float(0.3), float(0.95), screenUV.sub(0.5).length())
       const wet = c.mul(vec3(...FILTER)).add(vec3(...GLOW)).add(vec3(...RAYS).mul(rays).mul(0.5)).mul(float(1).sub(edge.mul(0.6)))
       c.assign(mix(c, wet, u.under))
-      c.mulAssign(float(1).sub(u.dark))
+    })
+    If(u.dark.add(u.level).greaterThan(0), () => {
+      const t = u.time
+      const x = screenUV.x.mul(screenSize.x.div(screenSize.y)).toVar()
+      const waves = sin(x.mul(4.5).add(t.mul(3))).mul(0.045).add(sin(x.mul(11).sub(t.mul(4.3))).mul(0.02))
+      // Past both ends by the edge and the waves, so 0 and 1 are clean.
+      const line = mix(float(1 + EDGE + 0.07), float(-EDGE - 0.07), u.level)
+      const sunk = smoothstep(line.sub(EDGE), line.add(EDGE), screenUV.y.add(waves))
+      c.assign(mix(c, vec3(...MURK), sunk.max(u.dark)))
     })
     return c.clamp(0, 1)
   })
@@ -72,12 +88,13 @@ export function createUnderwaterLens() {
     read,
     paint,
     // Every frame. dt: real seconds.
-    set(dt, { bend = 0, run = 0, under = 0, dark = 0 }) {
-      u.time.value = bend > 0 ? u.time.value + dt : 0
+    set(dt, { bend = 0, run = 0, under = 0, dark = 0, level = 0 }) {
+      u.time.value = bend > 0 || level > 0 ? u.time.value + dt : 0
       u.bend.value = bend
       u.run.value = run
       u.under.value = under
       u.dark.value = dark
+      u.level.value = level
     },
   }
 }

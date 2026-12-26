@@ -351,11 +351,13 @@ const STATES = {
     ])
   },
   // Who is talking, over the minimap. Going from one to another shows the swap.
-  ...Object.fromEntries([['Vega', BLUE], ['Rook', GREEN], ['Moss', RED], ['Buzz', CREAM]].map(([name, paint]) => [`Driver: ${name}`, () => {
-    racing()
-    hud.loadDrivers()
-    hud.setTalker({ name, paint: css(paint) })
-  }])),
+  ...Object.fromEntries([['Vega', BLUE], ['Rook', GREEN], ['Moss', RED], ['Nico', YELLOW], ['Buzz', CREAM]].flatMap(([name, paint]) => (
+    ['neutral', 'excited', 'mad'].map((mood) => [`Driver: ${name}${mood === 'neutral' ? '' : `, ${mood}`}`, () => {
+      racing()
+      hud.loadDrivers()
+      hud.setTalker({ name, mood, paint: css(paint) })
+    }])
+  ))),
   // Plays the screen wipe that covers race starts, restarts and the way back to the menu.
   Wipe: () => {
     racing()

@@ -31,7 +31,7 @@ const PLAYER = 'Nico'
 // How long a hit counts as just now (s).
 const JUST = 1
 
-export function createRivalTalk({ race, car, rivals, life, heli }) {
+export function createRivalTalk({ race, car, rivals, life, heli, hens, beachBalls }) {
   let ctx = null
   let radio = null
   let strength = RADIO
@@ -82,7 +82,7 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
     const data = raw.get(line.file)
     if (!data || !ctx || ctx.state !== 'running' || !settings.sound || !settings.rivalVoices || !settings.voiceVolume) return false
     stop()
-    const mine = { who: line.who, file: line.file, talking: true, left: LEAVE, source: null, gain: null, key: null }
+    const mine = { who: line.who, mood: line.mood, file: line.file, talking: true, left: LEAVE, source: null, gain: null, key: null }
     playing = mine
     ctx.decodeAudioData(data.slice(0)).then((buffer) => {
       if (playing !== mine) return
@@ -105,6 +105,8 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
   }
 
   const cues = createTalkCues(CUES, say)
+  // Her number among the trucks: the player's is 0.
+  const vegaTruck = rivals.list.findIndex((r) => r.spec.name === 'Vega') + 1
   const truckOf = new Map(life.trucks.map((t) => [t.source, t]))
   const justHit = (health, kind) => !!health.last[kind] && health.clock - health.last[kind].at < JUST
 
@@ -173,6 +175,11 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
           talking: !!playing?.talking,
           bumped: life.player.bumped,
           slides: car.slides,
+          slideTime: car.slideTime,
+          hens: hens.closePasses,
+          ballHard: beachBalls.hits.hard,
+          ballSoft: beachBalls.hits.soft,
+          ballHers: beachBalls.hits.by[vegaTruck] ?? 0,
           wet: !!car.wet,
           stopped: life.player.pit.on,
           burning: life.player.health.burning,
@@ -187,7 +194,7 @@ export function createRivalTalk({ race, car, rivals, life, heli }) {
       const rival = rivals.list.find((r) => r.spec.name === playing.who)
       const mine = playing.who === PLAYER
       const paint = css(rival?.spec.color ?? (mine ? car.paint ?? YELLOW : CREAM))
-      game.hud.setTalker({ name: playing.who, paint })
+      game.hud.setTalker({ name: playing.who, mood: playing.mood, paint })
       const root = rival?.model ?? (mine ? car.model : heli.root)
       // The opening stays a clean picture: his card says enough.
       const seen = root.visible && phase !== 'intro'

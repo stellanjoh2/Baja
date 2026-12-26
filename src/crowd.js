@@ -1521,6 +1521,41 @@ export async function createCrowd(scene, waves = () => false) {
       }
       return struck
     },
+    // The beach ball (beachBall.js) against the bystanders: a fast one bowls them over, a slow one gets batted back.
+    // at: its middle. Returns { fell } or who bats it and which way it bounces off them (nx, nz), or null.
+    strike(at, radius, vel, knockSpeed) {
+      const cx = Math.floor(at.x / HIT_CELL)
+      const cz = Math.floor(at.z / HIT_CELL)
+      let struck = null
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (const person of grid.get(`${cx + dx},${cz + dz}`) ?? []) {
+            if (person.busy || flying.has(person)) continue
+            const ox = at.x - person.x
+            const oz = at.z - person.z
+            const oy = at.y - Math.max(person.y, Math.min(person.y + HIP * 2 * person.scale, at.y))
+            const flat = Math.hypot(ox, oz) || 1
+            if (Math.hypot(flat, oy) > radius + PERSON_HALF) continue
+            const nx = ox / flat
+            const nz = oz / flat
+            const into = -(vel.x * nx + vel.z * nz)
+            // On its way off already, unless it comes down on their head.
+            if (into < 0.3 && !(oy > 0 && vel.y < -1)) continue
+            if (into >= knockSpeed) {
+              launch(person, at, { x: vel.x * 0.55, y: 0, z: vel.z * 0.55 }, null)
+              cheer.ouch(person.x, person.z)
+              cheer.thump(person.x, person.z)
+              struck = { fell: true, nx, nz }
+            } else if (!struck) {
+              // It made their day: they jump from here on. The TV crew keeps working.
+              if (person.cluster.cheer !== null) crewApi.act(person, 'Jump', 1)
+              struck = { fell: false, bats: true, nx, nz }
+            }
+          }
+        }
+      }
+      return struck
+    },
     knock(ids, truck) {
       if (!truck || !ids?.length) return
       echoing = true

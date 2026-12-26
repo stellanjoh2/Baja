@@ -1,5 +1,6 @@
 // A helmet radio, worked out live, so the recordings stay clean: a narrow nasal band, crunch from a small overdriven
-// speaker, static under the words, and a short puff of static when the button is pressed and let go.
+// speaker, a breath of static under the words, and a soft puff when the button is pressed. Letting go is silent: the user
+// found the burst there needless, and the static too loud over the voices.
 // It keeps its pitch in slow motion and under water, so that it can always be understood.
 // Strength runs from clean (0) to barely readable (1). Everything between is in set().
 
@@ -8,14 +9,14 @@ import { keepPitch } from './slowmoAudio.js'
 const mix = (a, b, k) => a + (b - a) * k
 const STEPS = 2048
 
-// Overdrive, then rounding to a few loudness steps, which is the cheap digital grit.
+// Overdrive, then rounding to loudness steps, for a little digital grit. Few steps sound like white noise on the words.
 function crunch(k) {
   const drive = mix(1, 9, k)
-  const steps = mix(400, 14, Math.sqrt(k))
+  const steps = mix(400, 60, k)
   return Float32Array.from({ length: STEPS }, (_, i) => {
     const x = (i / (STEPS - 1)) * 2 - 1
     const y = Math.tanh(x * drive) / Math.tanh(drive)
-    return mix(y, Math.round(y * steps) / steps, 0.6)
+    return mix(y, Math.round(y * steps) / steps, 0.3)
   })
 }
 // What the drive adds in loudness, taken back out, so strength changes the sound and not the volume.
@@ -82,21 +83,19 @@ export function createRadio(ctx, strength) {
     noise.buffer = hiss
     noise.loop = true
     const gain = ctx.createGain()
-    const under = 0.045 * k
+    const under = 0.01 * k
     gain.gain.setValueAtTime(0, at)
-    gain.gain.linearRampToValueAtTime(0.5 * k, at + 0.012)
+    gain.gain.linearRampToValueAtTime(0.12 * k, at + 0.012)
     gain.gain.exponentialRampToValueAtTime(under + 1e-4, at + 0.06)
     noise.connect(gain).connect(air)
     noise.start(at, Math.random())
     return {
-      // Let go: the burst of static before the line goes dead.
+      // Let go: the static fades away unheard, with no burst.
       close(end = ctx.currentTime) {
         gain.gain.cancelScheduledValues(end)
         gain.gain.setValueAtTime(under, end)
-        gain.gain.linearRampToValueAtTime(0.38 * k, end + 0.012)
-        gain.gain.setValueAtTime(0.38 * k, end + 0.07)
-        gain.gain.linearRampToValueAtTime(0, end + 0.085)
-        noise.stop(end + 0.1)
+        gain.gain.linearRampToValueAtTime(0, end + 0.15)
+        noise.stop(end + 0.16)
       },
       // Broken off: a quick fade, as stopping dead makes a pop.
       cut() {

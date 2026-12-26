@@ -23,7 +23,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
   const playerRacer = car.racer
   const playerView = car.view
   const playerProgress = car.progress
-  const { fences, looseCacti, cones, startBarriers, heli, drone } = props
+  const { fences, looseCacti, beachBalls, cones, startBarriers, heli, drone } = props
   const { endCrash } = crashCam
   const { respawn, resetCar } = sim
   let lastStartLabel = ''
@@ -82,6 +82,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     rivals.reset(car.startPoint, online ? level : asAuto ? 'hard' : game.hud.difficulty())
     fences.reset()
     looseCacti.reset()
+    beachBalls.reset()
     cones.reset()
     startBarriers.reset()
     nitro.amount = 1
@@ -159,6 +160,7 @@ export function createRaceFlow({ race, car, rivals, props, juice, intro, crashCa
     rivals.reset()
     fences.reset()
     looseCacti.reset()
+    beachBalls.reset()
     cones.reset()
     startBarriers.reset()
     resetProgress(playerProgress, observe(body, vehicle, playerView).s)

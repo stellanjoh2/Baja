@@ -172,6 +172,36 @@ export function createLooseCacti(world, RAPIER, scene) {
     launch(cactus, truck)
   }
 
+  // The beach ball (beachBall.js) against the cacti: a fast one tears a cactus out, a slow one only touches it. ball: its
+  // body. vel: its speed. Returns { fell } or which way the ball bounces off (nx, nz), or null.
+  function strike(ball, radius, vel, knockSpeed) {
+    const at = ball.translation()
+    for (const cactus of cacti) {
+      if (cactus.loose || cactus.ignore) continue
+      const p = cactus.body.translation()
+      const dx = at.x - p.x
+      const dy = at.y - p.y
+      const dz = at.z - p.z
+      if (dx * dx + dy * dy + dz * dz > (cactus.reach + radius) ** 2) continue
+      const far = Math.hypot(dx, dz) || 1
+      const nx = dx / far
+      const nz = dz / far
+      const into = -(vel.x * nx + vel.z * nz)
+      if (into < 0.5) continue
+      quat.copy(cactus.body.rotation())
+      let touches = false
+      for (let k = 0; k < cactus.points.length && !touches; k += 3) {
+        v.set(cactus.points[k], cactus.points[k + 1], cactus.points[k + 2]).applyQuaternion(quat)
+        touches = (v.x - dx) ** 2 + (v.y - dy) ** 2 + (v.z - dz) ** 2 < radius * radius
+      }
+      if (!touches) continue
+      if (into < knockSpeed) return { fell: false, nx, nz }
+      launch(cactus, ball)
+      return { fell: true, nx, nz }
+    }
+    return null
+  }
+
   // An explosion rips every cactus near it out of the ground. from: the truck that blew up.
   function blast(at, from) {
     for (const cactus of cacti) {
@@ -232,5 +262,5 @@ export function createLooseCacti(world, RAPIER, scene) {
     }
   }
 
-  return { add, hit, knock, blast, takeKnocks, rememberStep, sync, reset, cacti }
+  return { add, hit, strike, knock, blast, takeKnocks, rememberStep, sync, reset, cacti }
 }

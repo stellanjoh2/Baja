@@ -25,6 +25,12 @@ function tireRoom(steer) {
 // at full travel. Accel and brake pitch stay on the ground.
 const AIR_HANG = 0.04
 const AIR_RETURN = 12
+// The physics finds the ground up to DROOP below a tucked wheel and reaches it within one step. The drawn wheel falls
+// there instead: how fast it picks up speed (m/s²), and its top speed (m/s). Only drawn, never felt.
+const DRAWN_FALL = 60
+const DRAWN_FALL_MAX = 4
+// A drawn wheel this far (m) off the ground the physics already stands on carries nothing yet, so its rubber stays round.
+const DRAWN_CLEAR = 0.05
 // How fast (m/s) a front tire gets its full reach back once it lands from a boost lift.
 const DROOP_RETURN = 0.4
 const STATIC = (MASS * GRAVITY) / 4
@@ -483,6 +489,11 @@ export function createVehicle(world, body, corners, paveAt = null) {
   const wheels = spec.map((wheel) => ({
     ...wheel,
     length: REST,
+    // As drawn: the length, how fast it is reaching down, and the length and turn before the last step.
+    drawn: REST,
+    falling: 0,
+    drawnWas: REST,
+    rotationWas: 0,
     droop: DROOP,
     rotation: 0,
     omega: 0,
@@ -500,6 +511,7 @@ export function createVehicle(world, body, corners, paveAt = null) {
     cz: 0,
   }))
   let steerAngle = 0
+  let steerWas = 0
   let grounded = 0
   let drive = 0
   let drift = 0
@@ -567,6 +579,8 @@ export function createVehicle(world, body, corners, paveAt = null) {
     setMassScale(1)
     for (const wheel of wheels) {
       wheel.length = REST
+      wheel.drawn = REST
+      wheel.falling = 0
       wheel.droop = DROOP
       wheel.rotation = 0
       wheel.omega = 0
@@ -576,6 +590,24 @@ export function createVehicle(world, body, corners, paveAt = null) {
       wheel.susp = 0
       wheel.slip = 0
     }
+    rememberStep()
+  }
+
+  // Before every physics step, so the wheels can be drawn part way between two steps like the body.
+  function rememberStep() {
+    steerWas = steerAngle
+    for (const wheel of wheels) {
+      wheel.drawnWas = wheel.drawn
+      wheel.rotationWas = wheel.rotation
+    }
+  }
+
+  // limit: how far the wheel may rise into the body.
+  function drawWheel(wheel, limit, dt) {
+    const fall = Math.min(wheel.falling + DRAWN_FALL * dt, DRAWN_FALL_MAX)
+    const next = Math.min(wheel.length, Math.max(wheel.drawn + fall * dt, REST - limit))
+    wheel.falling = Math.max(0, (next - wheel.drawn) / dt)
+    wheel.drawn = next
   }
 
   // off: the truck has lost its wheels, until this is called again with false.
@@ -584,7 +616,7 @@ export function createVehicle(world, body, corners, paveAt = null) {
     bare = off
     reset()
     // The bare hubs are pushed up by the ground the truck lies on.
-    if (off) for (const wheel of wheels) wheel.length = REST - SQUEEZE * 0.6
+    if (off) for (const wheel of wheels) wheel.length = wheel.drawn = wheel.drawnWas = REST - SQUEEZE * 0.6
   }
 
   // A crash stops the drivetrain and ends any drift, so neither fights the way the truck is thrown.
@@ -735,6 +767,7 @@ export function createVehicle(world, body, corners, paveAt = null) {
         const hang = REST + (reaching ? TRAVEL : AIR_HANG)
         wheel.length += (hang - wheel.length) * (1 - Math.exp(-dt * AIR_RETURN))
         wheel.length = Math.max(wheel.length, REST - limit)
+        drawWheel(wheel, limit, dt)
         wheel.susp = 0
         wheel.slip = 0
         wheel.fx = 0
@@ -749,6 +782,7 @@ export function createVehicle(world, body, corners, paveAt = null) {
       // lags the spring and pumps energy into pitch.
       const rate = clamp(closing, -DAMPER_RATE, DAMPER_RATE)
       wheel.length = clamp(raw, REST - limit, REST + droop)
+      drawWheel(wheel, limit, dt)
       wheel.sunk = Math.max(0, REST - limit - raw)
       const compression = REST - Math.min(raw, REST + droop)
       let susp = PRELOAD + SPRING * compression
@@ -1165,16 +1199,22 @@ export function createVehicle(world, body, corners, paveAt = null) {
     reset,
     knock,
     shedWheels,
+    rememberStep,
     wheelSuspensionLength: (i) => wheels[i].length,
     wheelRotation: (i) => wheels[i].rotation,
+    // The same for drawing. alpha: how far it is from the last step but one to the last, 0 to 1.
+    drawnLength: (i, alpha = 1) => wheels[i].drawnWas + (wheels[i].drawn - wheels[i].drawnWas) * alpha,
+    drawnRotation: (i, alpha = 1) => wheels[i].rotationWas + (wheels[i].rotation - wheels[i].rotationWas) * alpha,
+    drawnSteer: (alpha = 1) => steerWas + (steerAngle - steerWas) * alpha,
     wheelIsInContact: (i) => wheels[i].grounded,
     wheelSlip: (i) => wheels[i].slip,
     // What squeezes the tire (tireSquash.js): its load and the ground's push along and across it, as shares of the
     // resting load, and how deep (m) a hard hit has pressed it into the ground. The force that holds a standing truck
     // flips from step to step, above all in the pits, so it is left out or the rubber would tremble.
     wheelStrain(i) {
-      const { grounded: down, susp, fx, fy, sunk } = wheels[i]
-      return down ? { load: susp / STATIC, along: still ? 0 : fx / STATIC, across: still ? 0 : fy / STATIC, sunk } : SLACK
+      const { grounded: down, susp, fx, fy, sunk, length, drawn } = wheels[i]
+      const share = down ? clamp(1 - (length - drawn) / DRAWN_CLEAR, 0, 1) / STATIC : 0
+      return share ? { load: susp * share, along: still ? 0 : fx * share, across: still ? 0 : fy * share, sunk } : SLACK
     },
     get grounded() {
       return grounded

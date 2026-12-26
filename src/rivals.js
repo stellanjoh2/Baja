@@ -126,7 +126,10 @@ export function createRivals(world, scene, template) {
       }
     },
     beforeStep() {
-      for (const r of list) capture(r, r.prevPos, r.prevQuat)
+      for (const r of list) {
+        capture(r, r.prevPos, r.prevQuat)
+        r.vehicle.rememberStep()
+      }
     },
     // phase: 'racing' drives; anything else holds them on the brakes.
     drive(dt, phase, player) {
@@ -182,7 +185,7 @@ export function createRivals(world, scene, template) {
         r.rig.cargo.update(dt, r.body)
         r.rig.antenna.update(dt, r.body)
         r.rig.tires.update(dt, r.vehicle)
-        poseWheels(r.rig, r.vehicle, r.vehicle.steerAngle, null)
+        poseWheels(r.rig, r.vehicle, r.vehicle.drawnSteer(alpha), alpha, null)
         const v = r.body.linvel()
         r.velocity.set(v.x, v.y, v.z)
         r.heading.set(0, 0, 1).applyQuaternion(r.model.quaternion)

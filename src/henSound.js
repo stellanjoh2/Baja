@@ -1,51 +1,66 @@
-// Hen sounds. Plays recorded files when loaded, otherwise falls back to small synthesised ones.
-// Create after a user tap (browser audio rule).
-//   const sounds = new HenSounds();
-//   sounds.load({ cluck: ['sfx/cluck1.mp3', 'sfx/cluck2.mp3'], startled: ['sfx/startled1.mp3'], flap: ['sfx/flap1.mp3'] });
+import { assetUrl } from './assetUrl.js'
+import { HEN_SOUNDS } from './henSoundMap.js'
+import { outputFor } from './slowmoAudio.js'
+
+// The hens' recorded clucks, squawks and wingbeats, all in public/sounds/hens.opus, packed by scripts/hen_sounds.py,
+// which is also where to swap a take. Recordings only: until they have loaded, the hens are silent.
+const URL = '/sounds/hens.opus'
+// The takes are equally loud in the file. This is how loud each kind plays.
+const LEVELS = { cluck: 0.6, startled: 1, flap: 0.7 }
+// Sounds at once, at most: a whole flock up, and up again for the next truck.
+const MOST = 20
+
 export class HenSounds {
-  constructor(ctx = new (window.AudioContext || window.webkitAudioContext)(), volume = 0.9) {
-    this.ctx = ctx; this.out = ctx.createGain(); this.out.gain.value = volume; 
-    const limit = ctx.createDynamicsCompressor(); limit.threshold.value = -10; limit.ratio.value = 12;
-    this.out.connect(limit).connect(ctx.destination);
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}   // iPhone: play even in silent mode
-    this.resume();
-    this.busy = 0; this.buffers = {};
+  // Create after a tap or key: browsers allow no sound before that.
+  constructor(volume = 0.9) {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)()
+    this.ctx = ctx
+    this.out = ctx.createGain()
+    this.out.gain.value = volume
+    const limit = ctx.createDynamicsCompressor()
+    limit.threshold.value = -10
+    limit.ratio.value = 12
+    // The volume settings and slow motion.
+    this.out.connect(limit).connect(outputFor(ctx, 'world'))
+    this.busy = 0
+    this.last = {}
+    this.buffer = null
+    this.resume()
+    this.load()
   }
-  /** Call from a tap handler. Phones start and re-suspend audio until the user touches the page. */
-  resume() { if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); }
-  /** @param {Record<string,string[]>} files  urls per type: cluck, startled, flap */
-  async load(files) {
-    await Promise.all(Object.entries(files).flatMap(([type, urls]) => urls.map(async (url) => {
-      try {
-        const r = await fetch(url);
-        if (!r.ok) throw new Error(r.status);
-        (this.buffers[type] ??= []).push(await this.ctx.decodeAudioData(await r.arrayBuffer()));
-      } catch (e) { console.warn('HenSounds: could not load', url, e); }
-    })));
+
+  // Phones suspend sound again until the page is touched.
+  resume() {
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {})
   }
-  _sample(list, loudness) {
-    const c = this.ctx, s = c.createBufferSource(), g = c.createGain();
-    s.buffer = list[Math.random() * list.length | 0];
-    s.playbackRate.value = 0.88 + Math.random() * 0.3;      // every hen sounds a little different
-    g.gain.value = loudness;
-    s.connect(g).connect(this.out); s.start(c.currentTime + Math.random() * 0.04);
-    this.busy++; s.onended = () => this.busy--;
+
+  async load() {
+    try {
+      const file = await fetch(assetUrl(URL))
+      if (!file.ok) throw new Error(file.status)
+      this.buffer = await this.ctx.decodeAudioData(await file.arrayBuffer())
+    } catch (error) {
+      console.warn('The hen sounds did not load', error)
+    }
   }
-  _tone(at, dur, f0, f1, vol) {
-    const c = this.ctx, o = c.createOscillator(), b = c.createBiquadFilter(), g = c.createGain();
-    o.type = 'sawtooth'; o.frequency.setValueAtTime(f0, at); o.frequency.exponentialRampToValueAtTime(f1, at + dur);
-    b.type = 'bandpass'; b.frequency.value = 1300; b.Q.value = 2.5;
-    g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(Math.max(0.001, vol * 1.8), at + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-    o.connect(b).connect(g).connect(this.out); o.start(at); o.stop(at + dur + 0.02);
-    this.busy++; o.onended = () => this.busy--;
-  }
-  /** loudness 0..1, usually from distance */
+
+  // type: cluck, startled or flap. loudness: 0 to 1, from the distance.
   play(type, loudness = 1) {
-    if (loudness < 0.03 || this.busy > 14) return;
-    if (this.buffers[type]?.length) return this._sample(this.buffers[type], loudness);
-    const t = this.ctx.currentTime + Math.random() * 0.03, p = 0.85 + Math.random() * 0.35;
-    if (type === 'cluck') { const n = 1 + (Math.random() * 3 | 0); for (let i = 0; i < n; i++) this._tone(t + i * 0.17, 0.08, 520 * p, 330 * p, 0.35 * loudness); }
-    else if (type === 'startled') { this._tone(t, 0.07, 600 * p, 700 * p, 0.6 * loudness); this._tone(t + 0.1, 0.32, 720 * p, 1150 * p, loudness); }
-    else if (type === 'flap') for (let i = 0; i < 4; i++) this._tone(t + i * 0.08, 0.04, 150 * p, 90, 0.4 * loudness);
+    if (!this.buffer || loudness < 0.03 || this.busy >= MOST) return
+    // Never the same take twice in a row.
+    const takes = HEN_SOUNDS[type]
+    let i = (Math.random() * takes.length) | 0
+    if (i === this.last[type]) i = (i + 1) % takes.length
+    this.last[type] = i
+    const source = this.ctx.createBufferSource()
+    const level = this.ctx.createGain()
+    source.buffer = this.buffer
+    // Every hen sounds a little different.
+    source.playbackRate.value = 0.88 + Math.random() * 0.3
+    level.gain.value = LEVELS[type] * loudness
+    source.connect(level).connect(this.out)
+    source.start(this.ctx.currentTime + Math.random() * 0.04, ...takes[i])
+    this.busy++
+    source.onended = () => this.busy--
   }
 }

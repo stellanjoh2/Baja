@@ -138,6 +138,7 @@ export function rigTruck(model) {
   mergeStaticParts(chassis, joints)
   addShadowMeshes(chassis, joints)
   mergeMovingParts(chassis, joints)
+  dropLeftovers(chassis, joints)
   rig.sweep = createSweep(model)
   return rig
 }
@@ -245,6 +246,18 @@ function mergeMovingParts(chassis, bones) {
     chassis.add(mesh)
     for (const o of objects) o.layers.disableAll()
   }
+}
+
+// The merged meshes above draw every part, so of the parts themselves only the bones are still of use. three.js would
+// walk the other 124 of each truck several times a frame. Code that kept one can still read where it sat on the truck.
+function dropLeftovers(chassis, bones) {
+  const used = new Set()
+  const keep = (o) => { for (; o && !used.has(o); o = o.parent) used.add(o) }
+  bones.forEach(keep)
+  chassis.traverse((o) => { if (o.isMesh && o.layers.mask) keep(o) })
+  const spare = []
+  chassis.traverse((o) => { if (!used.has(o)) spare.push(o) })
+  for (const o of spare) o.removeFromParent()
 }
 
 // One part in chassis space, following the nearest bone above it. Positions only, unless shaded.
@@ -582,16 +595,17 @@ function createLamps(model) {
 }
 
 // Suspension, steering and spin on the visual wheels. Writes 0..1 travel per corner into `travels`.
+// alpha: how far it is between the last two physics steps, 0 to 1.
 // spins: each wheel's angle (radians) in place of what it has really rolled.
-export function poseWheels(rig, vehicle, steer, travels, spins = null) {
+export function poseWheels(rig, vehicle, steer, alpha, travels, spins = null) {
   CORNERS.forEach((corner, i) => {
     const spec = rig.wheels[corner]
-    const length = vehicle.wheelSuspensionLength(i) ?? SUSPENSION.restLength
+    const length = vehicle.drawnLength(i, alpha)
     const delta = clamp(SUSPENSION.restLength - length, -SUSPENSION.maxDroop, SUSPENSION.maxSqueeze)
     spec.hub.position.copy(spec.rest)
     spec.hub.position.y += delta - rig.tires.drop(i)
     spec.hub.rotation.set(0, spec.front ? steer : 0, 0)
-    const spin = spins?.[i] ?? vehicle.wheelRotation(i) ?? 0
+    const spin = spins?.[i] ?? vehicle.drawnRotation(i, alpha)
     spec.wheel.rotation.set(0, 0, 0)
     spec.wheel.rotation[spec.axle] = spin
 

@@ -6,7 +6,7 @@ import { pointAtS, terrainHeight } from './track.js'
 // Made by scripts/butterflies_slim.py: one shape, a 1 s flap, and an orange and a blue 64 px texture.
 const MODEL_URL = '/models/butterflies.glb'
 const FPS = 30
-const FLAP_SPEED = 4
+const FLAP_SPEED = 6
 // Far larger than life, so they read from a truck at speed.
 const WINGSPAN = 1.2
 const NOSE_UP = 0.25

@@ -27,6 +27,7 @@ const MODELS = [
   '/models/game_ready_free_inflatable_rings.glb',
   '/models/heli_pilot.glb',
   '/models/helicopter.glb',
+  '/models/hen.glb',
   '/models/hot_air_balloon_low_poly.glb',
   '/models/jetski_red_low_poly_cel_shaded.glb',
   '/models/lighthouse.glb',

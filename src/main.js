@@ -57,12 +57,15 @@ import { createSky } from './game/sky.js'
 import { createTrucks } from './game/trucks.js'
 import { createTruckVisuals } from './game/truckVisuals.js'
 import { warmPipelines } from './game/warmup.js'
+import { skipSoftBodyUpkeep } from './physicsUpkeep.js'
+import { createStillScenery } from './stillScenery.js'
 
 async function main() {
   preloadAssets(showProgress)
   showLoading('Starting physics')
   await RAPIER.init()
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+  skipSoftBodyUpkeep(world)
 
   const { renderer, fitRenderer, lost } = await createRenderer()
   const scene = new THREE.Scene()
@@ -158,14 +161,17 @@ async function main() {
   if (import.meta.env.DEV) Object.assign(globalThis.__baja, { car, rivals, skidmarks, puddles, puddleSplash, sinking, sinkCam, fish, life, dramaCam, victoryCam, nitroWave })
   const spectate = createSpectate({ race, rivals, life, chase, dramaCam })
   if (import.meta.env.DEV) globalThis.__baja.spectate = spectate
-  const talk = createRivalTalk({ race, car, rivals, life, heli: props.heli })
+  const talk = createRivalTalk({ race, car, rivals, life, heli: props.heli, hens: props.hens, beachBalls: props.beachBalls })
   if (import.meta.env.DEV) globalThis.__baja.talk = talk
   const flow = createRaceFlow({ race, car, rivals, props, juice, intro, crashCam, sim, life, dramaCam, victoryCam, spectate })
 
   const driveLog = import.meta.env.DEV && RECORD_RACES ? createDriveLog({ race, car, rivals, life, game }) : null
 
+  let still = null
   const placer = import.meta.env.DEV
     ? createPlacer(scene, camera, renderer.domElement, (on) => {
+      if (on) still?.thaw()
+      else still?.freeze()
       game.placeMode = on
       setPaused(on, true)
       if (on) {
@@ -205,7 +211,7 @@ async function main() {
     },
   })
   // Effects need the world to run, and the panel opens on photo mode, which freezes it.
-  tuner.addTab('VFX', createVfxPage({ car, life, grade, juice, sinkCam, chase }), () => game.photo.exit())
+  tuner.addTab('VFX', createVfxPage({ car, life, grade, juice, sinkCam, chase, hens: props.hens, beachBalls: props.beachBalls }), () => game.photo.exit())
   tuner.addTab('PHOTOMODE', game.photo.page, () => {
     // It freezes the world, which a race against a friend can't do.
     if (!game.online) game.photo.enter()
@@ -256,6 +262,7 @@ async function main() {
           props.startBarriers.rememberStep()
           props.cones.rememberStep()
           props.looseCacti.rememberStep()
+          props.beachBalls.rememberStep()
           props.fences.rememberStep()
         }
         game.online?.beginStep(now - (accumulator - 1 / 60) * 1000)
@@ -280,6 +287,7 @@ async function main() {
     props.startBarriers.sync(propAlpha)
     props.cones.sync(propAlpha)
     props.looseCacti.sync(propAlpha)
+    props.beachBalls.sync(propAlpha)
     props.fences.sync(propAlpha)
     // F3 holds the race but not the scenery, so its animation can be watched up close.
     const hudFree = document.body.classList.contains('hud-free')
@@ -414,6 +422,9 @@ async function main() {
     if (fallBackToWebGL(renderer)) return
     throw new Error('Your device ran out of graphics power while loading. Close other tabs and apps, then reload.')
   }
+  // After the whole scene has been drawn once, in view or not.
+  still = createStillScenery(scene)
+  if (import.meta.env.DEV) globalThis.__baja.still = still
   releasePreload()
   hideLoading()
   juice.loadBeds()

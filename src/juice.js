@@ -9,6 +9,9 @@ import { createSplinters } from './splinters.js'
 import { createTireVoice, sliding } from './tireSound.js'
 import { createSunkMotor } from './sunkSound.js'
 import { createWoodThuds } from './woodSound.js'
+import { createImpactPicker, hitSounds } from './impactSound.js'
+import { BEACH_SOUNDS } from './beachSoundMap.js'
+import { toTheRight } from './track/math.js'
 import { SPRAY } from './pit/crewMoves.js'
 import { createWheelGuns } from './wheelGunSound.js'
 import { createChargeWave } from './chargeSound.js'
@@ -62,16 +65,34 @@ const SPLASH_DUCK = 0.4
 const SPLASH_DUCK_MUSIC = 0.44
 const SPLASH_DUCK_TIME = 0.9
 const BUMP_URLS = ['/sounds/car-bump-1.opus', '/sounds/car-bump-2.opus']
-// A 1.9 s loop with SCRAPE_PAD seconds of itself again at each end, so the seam never meets the file's edge.
-const SCRAPE_URL = '/sounds/wall-scrape.opus'
+const IMPACT_URL = '/sounds/impacts.opus'
+// The beach ball's bloops and the yachts' horns, packed by scripts/beach_sounds.py.
+const BEACH_URL = '/sounds/beach.opus'
+const BALL_LEVEL = 2
+// One boot of the ball can be several hits in a row. Within this long (s) only one this many times harder is heard.
+const BALL_AGAIN = 0.12
+const BALL_HARDER = 1.4
+const HORN_LEVEL = 3.9
+// Every engine and the song drop to these shares under a horn, for this long (s): until its long note lets go.
+const HORN_DUCK = 0.5
+const HORN_DUCK_MUSIC = 0.45
+const HORN_DUCK_TIME = 2.5
+// A 3.8 s loop with SCRAPE_PAD seconds of itself again at each end, so the seam never meets the file's edge.
+// Made by scripts/impact_sounds.py.
+const SCRAPE_URL = '/sounds/metal-grind.opus'
 const SCRAPE_PAD = 0.1
 // A full grind at speed, 3 dB over the recording, a little above the engine. Lighter and slower scrapes go down from there.
 const SCRAPE_LEVEL = 10 ** (3 / 20)
 // m/s along the wall: silent below the first (as the sparks in sparks.js), full from the second.
 const SCRAPE_SLOW = 7
 const SCRAPE_FAST = 25
-// Closing speed (m/s) of two trucks where the same scrape, played as a burst, is at its hardest.
+// m/s into a wall where the touch is heard as a hit, as in contacts.js.
+const WALL_KNOCK = 1.5
+// How fast the player's truck meets something (m/s) where the engine makes the most room for the crash: down to
+// this share, for this long (s).
 const CRASH_FULL = 12
+const CRASH_DUCK = 0.5
+const CRASH_DUCK_TIME = 0.3
 // Physics steps and frames don't line up, so a scrape is held this long (s) after its last step.
 const SCRAPE_HOLD = 0.08
 const ENGINE_URL = '/sounds/engine-run.opus'
@@ -289,6 +310,11 @@ export function createJuice(scene) {
   const splashSample = { raw: null, buffer: null, decoding: null }
   const bumpSamples = BUMP_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
   const engineSample = { raw: null, buffer: null, decoding: null }
+  const impactSample = { raw: null, buffer: null, decoding: null }
+  const impacts = createImpactPicker()
+  const beachSample = { raw: null, buffer: null, decoding: null }
+  const lastBall = { take: 0, at: -1, speed: 0 }
+  let hornUntil = 0
   const scrapeSample = { raw: null, buffer: null, decoding: null }
   const scrapeVoice = { source: null, gain: null, level: 0, pace: 0, hold: 0 }
   const revSamples = REV_URLS.map(() => ({ raw: null, buffer: null, decoding: null }))
@@ -301,6 +327,8 @@ export function createJuice(scene) {
     [SPLASH_URL, splashSample],
     ...BUMP_URLS.map((url, i) => [url, bumpSamples[i]]),
     [ENGINE_URL, engineSample],
+    [IMPACT_URL, impactSample],
+    [BEACH_URL, beachSample],
     [SCRAPE_URL, scrapeSample],
     [POP_URL, popSample],
     ...REV_URLS.map((url, i) => [url, revSamples[i]]),
@@ -811,7 +839,8 @@ export function createJuice(scene) {
       .finally(() => { sample.decoding = null })
   }
 
-  function playSample(buffer, level, rate, curve = null) {
+  // spot: play only this part of the buffer, [start, length] in seconds.
+  function playSample(buffer, level, rate, curve = null, spot = []) {
     const now = ctx.currentTime
     const source = ctx.createBufferSource()
     source.buffer = buffer
@@ -826,7 +855,7 @@ export function createJuice(scene) {
       shaper.connect(gain)
     } else source.connect(gain)
     gain.connect(nodes.buses.sfx)
-    source.start(now)
+    source.start(now, ...spot)
     bursts.push(gain)
     source.onended = () => {
       try { source.disconnect(); shaper?.disconnect(); gain.disconnect() } catch (err) {}
@@ -889,39 +918,26 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
-  // One truck hitting another: the barriers' scrape, cut to a short burst on top of bump().
-  // strength: closing speed in m/s. Harder is louder and longer.
-  function crash(strength, x, z, involvesPlayer) {
-    if (!nodes || muted || !ctx || !scrapeSample.buffer || strength < 1) return
+  // A truck's body hitting another truck or something hard: metal (impactSound.js), on top of bump().
+  // strength: how fast they met, m/s. wall: stone, rock or a barrier. slide: how fast two trucks passed each other, m/s.
+  function crash(strength, x, z, involvesPlayer, { wall = false, slide = 0 } = {}) {
+    if (!nodes || muted || !ctx || !impactSample.buffer || strength < 1) return
     try {
       const d = Math.hypot(x - listener.x, z - listener.z)
       const fade = clamp((BUMP_HEAR - d) / (BUMP_HEAR - BUMP_NEAR), 0, 1)
-      const hear = involvesPlayer ? playerHear : fade * fade
+      const hear = involvesPlayer ? playerHear : fade * fade * playerHear
       if (hear < 0.01) return
-      const hard = clamp((strength - 1) / (CRASH_FULL - 1), 0, 1)
       const now = ctx.currentTime
-      const hold = 0.06 + 0.3 * hard
-      const tail = 0.05 + 0.11 * hard
-      const source = ctx.createBufferSource()
-      source.buffer = scrapeSample.buffer
-      source.loop = true
-      source.loopStart = SCRAPE_PAD
-      source.loopEnd = scrapeSample.buffer.duration - SCRAPE_PAD
-      source.playbackRate.value = (0.88 + 0.2 * hard) * rand(0.95, 1.05)
-      const gain = ctx.createGain()
-      gain.gain.setValueAtTime(0, now)
-      gain.gain.linearRampToValueAtTime(SCRAPE_LEVEL * (0.3 + 0.7 * hard) * hear, now + 0.008)
-      gain.gain.setTargetAtTime(0, now + hold, tail)
-      source.connect(gain)
-      gain.connect(nodes.buses.sfx)
-      // From a random spot in the take, so no two hits are the same.
-      source.start(now, rand(source.loopStart, source.loopEnd))
-      source.stop(now + hold + tail * 6)
-      bursts.push(gain)
-      source.onended = () => {
-        try { source.disconnect(); gain.disconnect() } catch (err) {}
-        const index = bursts.indexOf(gain)
-        if (index >= 0) bursts.splice(index, 1)
+      const hard = clamp((strength - 1) / (CRASH_FULL - 1), 0, 1)
+      if (involvesPlayer) {
+        const under = 1 - (1 - CRASH_DUCK) * hard
+        landDuck.level = now < landDuck.until ? Math.min(landDuck.level, under) : under
+        landDuck.until = Math.max(landDuck.until, now + CRASH_DUCK_TIME)
+      }
+      if (wall && impacts.heard(strength, x, z, now)) return
+      for (const { kind, level } of hitSounds(strength, { wall, slide })) {
+        // Harder hits play a little lower, so they sound heavier.
+        playSample(impactSample.buffer, level * hear, rand(0.95, 1.07) - 0.08 * hard, null, impacts.take(kind))
       }
     } catch (err) {}
   }
@@ -936,7 +952,7 @@ export function createJuice(scene) {
       const fade = clamp((BUMP_HEAR - d) / (BUMP_HEAR - BUMP_NEAR), 0, 1)
       const hear = involvesPlayer ? playerHear : fade * fade
       if (hear < 0.01) return
-      const pan = involvesPlayer || d < 1 ? 0 : ((dx * listener.fz - dz * listener.fx) / d) * 0.6
+      const pan = involvesPlayer || d < 1 ? 0 : toTheRight(dx, dz, listener.fx, listener.fz) * 0.6
       nodes.wood.hit(broke, speed, hear, pan, involvesPlayer)
     } catch (err) {}
   }
@@ -944,9 +960,11 @@ export function createJuice(scene) {
   // One physics step of one truck rubbing something: sparks, or dust and splinters off
   // wood, and the scrape heard from here. One voice does for all trucks and follows the loudest.
   // Wood and cones (softProps.js) and trucks rubbing each other make no scrape sound here; trucks get theirs on impact, from crash().
+  // The first touch of anything hard is a knock of its own.
   function scrape(step, touch) {
     ;(touch.wood ? splinters : sparks).scrape(step, touch)
     if (touch.rub != null || touch.soft) return
+    if (touch.first && touch.into >= WALL_KNOCK) crash(touch.into, touch.x, touch.z, false, { wall: true })
     const at = touch.vx * touch.nx + touch.vz * touch.nz
     const along = Math.hypot(touch.vx - at * touch.nx, touch.vz - at * touch.nz)
     const pace = clamp((along - SCRAPE_SLOW) / (SCRAPE_FAST - SCRAPE_SLOW), 0, 1)
@@ -983,7 +1001,7 @@ export function createJuice(scene) {
     if (on) scrapeVoice.source.playbackRate.setTargetAtTime(0.88 + 0.2 * scrapeVoice.pace, now, 0.1)
   }
 
-  // One overrun pop. tip is -1 / 1 for a single pipe, 0 when both light.
+  // One overrun pop. tip is -1 / 1 for a single pipe, the truck's right / left, 0 when both light.
   function crackle(x, z, strength, tip = 0) {
     if (!nodes || muted || !ctx || strength <= 0 || !popSample.buffer) return
     try {
@@ -991,12 +1009,12 @@ export function createJuice(scene) {
       const dz = z - listener.z
       const d = Math.hypot(dx, dz)
       let heard = 1
-      let panAmt = tip * 0.32
+      let panAmt = tip * -0.32
       if (d > 3.5) {
         if (d >= CRACKLE_HEAR) return
         const fade = clamp((CRACKLE_HEAR - d) / (CRACKLE_HEAR - CRACKLE_NEAR), 0, 1)
         heard = fade * fade
-        const side = (dx * listener.fz - dz * listener.fx) / d
+        const side = toTheRight(dx, dz, listener.fx, listener.fz)
         panAmt = clamp(side * 0.72, -0.75, 0.75)
       }
       const now = ctx.currentTime
@@ -1250,7 +1268,7 @@ export function createJuice(scene) {
     startCrowdFilter?.frequency.setTargetAtTime(open, now, 0.3)
     const heading = sample.heading
     if (startCrowdPan && heading && d > 0.5) {
-      const side = (dx * heading.z - dz * heading.x) / d
+      const side = toTheRight(dx, dz, heading.x, heading.z)
       startCrowdPan.pan.setTargetAtTime(clamp(side, -1, 1), now, 0.12)
     }
   }
@@ -1379,6 +1397,8 @@ export function createJuice(scene) {
       decodeSample(landSample)
       decodeSample(splashSample)
       bumpSamples.forEach(decodeSample)
+      decodeSample(impactSample)
+      decodeSample(beachSample)
       decodeSample(engineSample)
       decodeSample(popSample)
       decodeSample(rewardSample)
@@ -1574,6 +1594,39 @@ export function createJuice(scene) {
     } catch (err) {}
   }
 
+  // The beach ball hit by a truck, or bouncing off something. speed: how fast the two met, m/s.
+  function ballHit(speed, x, z) {
+    if (!nodes || muted || !ctx || !beachSample.buffer) return
+    try {
+      const now = ctx.currentTime
+      if (now - lastBall.at < BALL_AGAIN && speed < lastBall.speed * BALL_HARDER) return
+      const hard = clamp((speed - 2) / 18, 0, 1)
+      const level = BALL_LEVEL * hearAt(x, z, false) * (0.2 + 0.8 * hard)
+      if (level < 0.02) return
+      const takes = BEACH_SOUNDS.ball
+      let i = (Math.random() * takes.length) | 0
+      if (i === lastBall.take) i = (i + 1) % takes.length
+      Object.assign(lastBall, { take: i, at: now, speed })
+      // A soft bounce is a small, high bloop, a hard boot a big one.
+      playSample(beachSample.buffer, level, rand(0.94, 1.08) * (1.2 - 0.25 * hard), null, takes[i])
+    } catch (err) {}
+  }
+
+  // A yacht at x, z blows its horn. which: 0 by the lighthouse, 1 by the bridge.
+  function horn(which, x, z) {
+    if (!nodes || muted || !ctx || !beachSample.buffer) return
+    try {
+      const { gain } = playSample(beachSample.buffer, HORN_LEVEL * playerHear, 1, null, BEACH_SOUNDS.horn[which])
+      const dx = x - listener.x
+      const dz = z - listener.z
+      const side = ctx.createStereoPanner()
+      side.pan.value = toTheRight(dx, dz, listener.fx, listener.fz) * 0.4
+      gain.disconnect()
+      gain.connect(side).connect(nodes.buses.sfx)
+      hornUntil = ctx.currentTime + HORN_DUCK_TIME
+    } catch (err) {}
+  }
+
   // The pits: 'stop' as the truck comes to rest, 'go' as it drives off. 'ignite': the engine catches fire.
   // 'spray': the extinguisher, for as long as it runs. 'pump': nitro on its way into the tank, higher as it fills.
   // long: how many seconds it is pumped.
@@ -1701,7 +1754,7 @@ export function createJuice(scene) {
     const d = Math.hypot(dx, dz)
     let pan = 0
     if (d > 0.8) {
-      const side = (dx * fz - dz * fx) / d
+      const side = toTheRight(dx, dz, fx, fz)
       pan = clamp(side * 0.7, -0.7, 0.7)
     }
     if (d >= ENGINE_HEAR) return { hear: 0, pan }
@@ -1864,6 +1917,7 @@ export function createJuice(scene) {
     if (shifting) level *= SHIFT_LEVEL
     if (gasBoost) level *= 0.32
     if (voice === playerEngine && now < landDuck.until) level *= landDuck.level
+    if (now < hornUntil) level *= HORN_DUCK
     if (muted) level = 0
     voice.source?.playbackRate.setTargetAtTime(rate, now, shifting ? 0.025 : 0.04)
     voice.filter?.frequency.setTargetAtTime(cutoff, now, rising ? 0.06 : 0.16)
@@ -1982,6 +2036,8 @@ export function createJuice(scene) {
       decodeSample(popSample)
       decodeSample(rewardSample)
       bumpSamples.forEach(decodeSample)
+      decodeSample(impactSample)
+      decodeSample(beachSample)
       listener.x = ear?.x ?? listener.x
       listener.z = ear?.z ?? listener.z
       const facing = sample.earHeading ?? sample.heading
@@ -1992,9 +2048,10 @@ export function createJuice(scene) {
       updateStartCrowd(sample, now)
       if (musicGain) {
         const event = now < splashUntil ? SPLASH_DUCK_MUSIC : inPit ? PIT_DUCK_MUSIC : 1
-        const duck = Math.min(event, sample.talking ? TALK_DUCK_MUSIC : 1)
+        const horned = now < hornUntil
+        const duck = Math.min(event, sample.talking ? TALK_DUCK_MUSIC : 1, horned ? HORN_DUCK_MUSIC : 1)
         const music = muted || !musicOn ? 0 : MUSIC_LEVEL * (sample.paused ? 0.55 : 1) * duck
-        musicGain.gain.setTargetAtTime(music, now, now < splashUntil ? 0.04 : 0.25)
+        musicGain.gain.setTargetAtTime(music, now, now < splashUntil ? 0.04 : horned ? 0.12 : 0.25)
       }
       nodes.master.gain.setTargetAtTime(muted ? 0 : 0.2, now, 0.02)
     } catch (err) {}
@@ -2068,6 +2125,8 @@ export function createJuice(scene) {
     driveSunk,
     explode,
     tireBounce,
+    ballHit,
+    horn,
     pit,
     wheelGun,
     fire,
@@ -2082,6 +2141,22 @@ export function createJuice(scene) {
     update(dt, sample) {
       updateAudio(dt, sample)
       updateDust(dt, sample)
+    },
+    // A small puff of the same dust, for feet: the hens' take-offs and landings. at is on the ground, size 1 is knee high.
+    scuff(at, size, count) {
+      const paved = onPavement(at.x, at.y + 0.3, at.z)
+      if (!paved) groundColorAt(at.x, at.z, washColor)
+      // As thick as the tires' own, or dust the color of the ground doesn't show on it.
+      for (let k = 0; k < count * 3; k++) {
+        const a = Math.random() * Math.PI * 2
+        const kick = rand(0.4, 1.5) * size
+        spawn(
+          paved ? SLAM_SMOKE : washColor,
+          at.x + Math.cos(a) * 0.1 * size, at.y + rand(0.05, 0.2), at.z + Math.sin(a) * 0.1 * size,
+          Math.cos(a) * kick, rand(0.6, 2.2), Math.sin(a) * kick,
+          rand(1, 2), rand(0.18, 0.3) * size, rand(0.6, 1) * size, rand(0.8, 1) * (paved ? 0.3 : 1),
+        )
+      }
     },
     // Rotor wash. Downwash hits the dirt and throws a low sheet outward.
     // Call before update(), which moves every mote.

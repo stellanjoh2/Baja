@@ -48,3 +48,9 @@ export function placeYaw(mesh, x, z, yaw, y, lateral) {
   mesh.position.set(x + rx * lateral, y, z + rz * lateral)
   mesh.rotation.y = yaw
 }
+
+// Which side something is on, for a listener facing (fx, fz): 1 straight to the right, -1 to the left, as a stereo
+// panner has it. dx, dz: from the listener to it. Facing +z, +x is on the LEFT.
+export function toTheRight(dx, dz, fx, fz) {
+  return (dz * fx - dx * fz) / (Math.hypot(dx, dz) * Math.hypot(fx, fz) || 1)
+}

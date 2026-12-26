@@ -64,7 +64,7 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   const playerRacer = car.racer
   const playerView = car.view
   const playerProgress = car.progress
-  const { fences, crowd, cones, looseCacti } = props
+  const { fences, crowd, cones, looseCacti, beachBalls } = props
   const { landCam, kick: kickCam } = chase
   const { detectBumps, noteFenceBreak, noteScrape, noteCrash } = contacts
   const barrierGlide = createBarrierGlide()
@@ -72,11 +72,12 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
   const driftNitro = createDriftNitro()
   // A fence broken or a knock on a barrier in this step: a crash to the powerslide, even without a jolt.
   let knocked = false
-  const powerslide = createPowerslide((good) => {
+  const powerslide = createPowerslide((good, slide) => {
     if (!good) return
     rewardNitro(car, REWARD.powerslide)
     // For what the rivals say (rivalTalk.js).
     car.slides = (car.slides ?? 0) + 1
+    car.slideTime = slide.time
     game.hud.endSlide(true)
     game.hud.callout('POWERSLIDE!', 1, true)
   }, () => game.hud.callout('POWERSLIDE FAILED', 1, false, true), () => game.hud.endSlide(false))
@@ -165,7 +166,8 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     if (!reason) return
     car.resetNote = reason
     car.resetNoteUntil = performance.now() + 2200
-    game.hud.flash()
+    // Out of the water the glass is already covered, and clears by itself (cameras/sink.js).
+    if (reason !== 'Sunk' && reason !== 'Splashdown') game.hud.flash()
   }
 
   function simulate(dt) {
@@ -357,6 +359,10 @@ export function createSimulation({ world, race, car, rivals, truckBodies, props,
     looseCacti.hit(truckBodies, (who, speed, x, z) => {
       juice.bump(speed * 0.4, x, z, who === 0)
       if (who === 0) kickCam(clamp(speed / 60, 0.1, 0.5), Math.random() < 0.5 ? -1 : 1)
+    })
+    beachBalls.step(dt, truckBodies, (who, speed) => {
+      // Only a nudge to the camera: it is all air.
+      if (who === 0 && speed > 4) kickCam(clamp(speed / 90, 0.08, 0.35), Math.random() < 0.5 ? -1 : 1)
     })
     if (!game.online) {
       cones.takeKnocks()

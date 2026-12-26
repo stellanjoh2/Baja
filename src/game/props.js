@@ -4,9 +4,11 @@ import { createAmbientDust } from '../ambientDust.js'
 import { createBalloons } from '../balloons.js'
 import { addStartBarriers } from '../barriers.js'
 import { createBeach } from '../beach.js'
+import { createBeachBalls } from '../beachBall.js'
 import { createBeachfront } from '../beachfront.js'
 import { createBillboards } from '../billboards.js'
 import { createButterflies } from '../butterflies.js'
+import { createChurchHens } from '../churchHens.js'
 import { addCones } from '../cones.js'
 import { createCrowd } from '../crowd.js'
 import { createDocks } from '../dock.js'
@@ -40,6 +42,7 @@ import { createVistas } from '../vistas.js'
 import { createYacht } from '../yacht.js'
 import { createCruiseShip } from '../cruiseShip.js'
 import { showLoading } from './loading.js'
+import { depthAt, seaAt } from './sinking.js'
 import { clamp } from '../track/math.js'
 import { game, REPLAY_CAMS } from './state.js'
 import { introHeli } from '../cameras/introFlight.js'
@@ -61,6 +64,19 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   showLoading('Planting')
   const looseCacti = createLooseCacti(world, RAPIER, scene)
   createFlora(scene, crowd.spots, { world, RAPIER }, looseCacti)
+  const beachBalls = createBeachBalls({
+    world,
+    scene,
+    crowd,
+    cacti: looseCacti,
+    seaAt,
+    onBounce: juice.ballHit,
+    onSplash: (speed, x, z) => {
+      water.impact.hitBody(x, z, speed, depthAt(x, z), camera.position)
+      juice.splash(speed, { x, z })
+    },
+  })
+  if (import.meta.env.DEV) globalThis.__baja.beachBalls = beachBalls
   showLoading('Loading props')
   const heli = await createHelicopter(scene, skyAt)
   if (import.meta.env.DEV) Object.assign(globalThis.__baja, { heli, looseCacti, crowd, water })
@@ -69,6 +85,8 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   const balloons = await createBalloons(scene)
   const seagulls = await createSeagulls(scene)
   const butterflies = await createButterflies(scene)
+  const hens = await createChurchHens(scene, juice.scuff)
+  if (import.meta.env.DEV) globalThis.__baja.hens = hens
   const ambientDust = createAmbientDust(scene, flareDir)
   createLighthouse(scene)
   await createBeach(scene)
@@ -97,6 +115,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     heli.resume()
     drone.resume()
     seagulls.resume()
+    hens.resume()
   }
   window.addEventListener('pointerdown', armAudio)
   window.addEventListener('keydown', armAudio)
@@ -109,6 +128,7 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
   }
 
   const grassTrucks = []
+  const henTrucks = []
   let introTime = null
   // Camera position and right vector, for the heli's distance, pan and Doppler.
   const heliListen = { x: 0, y: 0, z: 0, rx: 1, rz: 0 }
@@ -129,6 +149,9 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     surf.update(ambientDt, camera, driver)
     jetskis.update(ambientDt, driver, camera.position)
     butterflies.update(ambientDt)
+    henTrucks.length = 0
+    henTrucks.push(car, ...rivals.list, ...beachBalls.asTrucks)
+    hens.update(ambientDt, camera, henTrucks)
     ambientDust.update(ambientDt, camera)
     seagulls.show(!introBlend?.closeOn)
     seagulls.update(ambientDt, {
@@ -202,5 +225,5 @@ export async function buildProps({ world, scene, camera, sky, juice, refreshLook
     })
   }
 
-  return { startBarriers, fences, cones, looseCacti, crowd, heli, drone, plane, balloons, lensFlare: sky.made.lensFlare, updateShore, updateAir, updateDrone }
+  return { startBarriers, fences, cones, looseCacti, beachBalls, crowd, heli, drone, plane, balloons, hens, lensFlare: sky.made.lensFlare, updateShore, updateAir, updateDrone }
 }

@@ -92,7 +92,7 @@ async function drive(name) {
       if (i === 0 && name === 'hard stop' && t > 3) r.brakeLean = Math.min(r.brakeLean, along)
       r.shake += Math.abs(flat - last[i]) / seconds / 4
       last[i] = flat
-      const rise = SUSPENSION.restLength - vehicle.wheelSuspensionLength(i)
+      const rise = SUSPENSION.restLength - vehicle.drawnLength(i)
       const steer = i < 2 ? vehicle.steerAngle : 0
       if (f % 2 === 0) {
         r.round = Math.min(r.round, gap(NAMES[i], rise, steer, null).least)

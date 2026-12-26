@@ -59,7 +59,7 @@ const wrap = (s) => ((s % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH
 
 // onCinema(name, truck): 'pit', 'out' as each starts, for the camera.
 export function createTruckLife({ world, scene, race, car, rivals, truckBodies, props, juice, fire, chase, sinking, onCinema }) {
-  const { crowd, cones, looseCacti, fences, startBarriers } = props
+  const { crowd, cones, looseCacti, beachBalls, fences, startBarriers } = props
   const wheel = wheelPart(rivals.list[0].rig)
   const crew = createCrew(crowd.crew, scene, wheel)
   addSpareTires(scene, wheel)
@@ -232,6 +232,7 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
     crowd.blast(at)
     cones.blast(at, truck.body)
     looseCacti.blast(at, truck.body)
+    beachBalls.blast(at)
     fences.blast(at)
     startBarriers.blast(at)
     // Before its own come off: these are other trucks'.
@@ -278,6 +279,7 @@ export function createTruckLife({ world, scene, race, car, rivals, truckBodies, 
     crowd.blast(at)
     cones.blast(at, truck.body)
     looseCacti.blast(at, truck.body)
+    beachBalls.blast(at)
     fences.blast(at)
     startBarriers.blast(at)
   }

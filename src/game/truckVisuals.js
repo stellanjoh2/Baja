@@ -10,6 +10,7 @@ import { game } from './state.js'
 import { addExhaustLight, addSweepLight, beginExhaustLights } from '../exhaustLights.js'
 import { settings } from '../settings.js'
 import { takeEarned } from '../nitroEarned.js'
+import { createYachtHorns } from '../yachtHorn.js'
 
 export function createTruckVisuals({ car, race, rivals, racers, driverHeads, camera, juice, props, skidmarks, puddleSplash, nitroWave }) {
   const { model, truck, body, vehicle, nitro, velocity, forward } = car
@@ -20,6 +21,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     head, model: racers[i].model, velocity: i ? rivals.list[i - 1].velocity : velocity,
   }))
   const hearDir = new THREE.Vector3()
+  const passYachts = createYachtHorns(juice.horn)
   const tmpA = new THREE.Vector3()
   // Physics runs at a fixed 60 Hz but the display may not, so visuals blend the
   // last two physics states instead of showing whichever step happened to land.
@@ -51,19 +53,20 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
     model.position.lerpVectors(prevPos, currPos, alpha)
     model.quaternion.slerpQuaternions(prevQuat, currQuat, alpha)
     velocity.lerpVectors(prevVel, currVel, alpha)
-    poseWheels(truck, vehicle, steerVisual, null, car.sunkSpins)
+    poseWheels(truck, vehicle, steerVisual, alpha, null, car.sunkSpins)
   }
 
   // Called before every physics step, so there is something to blend from.
   function rememberStep() {
     captureState(prevPos, prevQuat, prevVel)
+    vehicle.rememberStep()
   }
 
   function update(dt, simDt, ambientDt, alpha) {
     truck.cargo.update(game.paused ? 0 : simDt, body)
     truck.antenna.update(game.paused ? 0 : simDt, body)
     truck.tires.update(game.paused ? 0 : simDt, vehicle)
-    syncVisuals(car.sunkSteer ?? car.steerAngle, alpha)
+    syncVisuals(car.sunkSteer ?? vehicle.drawnSteer(alpha), alpha)
     rivals.sync(alpha, simDt, juice)
     for (const seat of seats) {
       const racer = racers.find((r) => r.model === seat.model)
@@ -144,6 +147,7 @@ export function createTruckVisuals({ car, race, rivals, racers, driverHeads, cam
       listen: { x: camera.position.x, z: camera.position.z, fx: hearDir.x, fz: hearDir.z },
     }
     juice.update(game.paused ? dt : simDt, sample)
+    if (race.phase === 'racing' && !game.paused) passYachts(seen)
     updateRumble(dt, padInUse(), !game.paused && !game.autoRace && race.phase === 'racing', sample)
     car.landingImpact = 0
     if (watched) {

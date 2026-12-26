@@ -110,7 +110,7 @@ Work by others used in this game.
 - **Author:** [SoundDesignForYou](https://freesound.org/people/SoundDesignForYou/), on Freesound
 - **License:** [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 - **File:** `public/sounds/wall-scrape.opus`
-- **Changes:** a 1.9 s stretch cut out, evened in level, made louder and looped
+- **Changes:** a 1.9 s stretch cut out, evened in level, made louder and looped. The game plays it as the bright layer of `metal-grind.opus`, below.
 
 ## Water splash sound
 
@@ -323,10 +323,10 @@ Work by others used in this game.
 
 ## Rival voices
 
-- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_v4`: 154 lines on the free plan, 2026-12-24 and 25, and the 40 newest (`*_exploded_*`, `*_shock_*`, `*_ready_1`, `buzz_welcome_1`, `buzz_two_laps_1`, `buzz_final_lap_1`, `buzz_last_stretch_1`) on the Starter plan, 2026-12-25 and 26
-- **Files:** the 194 lines in `public/sounds/voices/`
+- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_v4`: 152 lines on the free plan, 2026-12-24 and 25, and the 101 newest (`vega_drift_1`, `vega_nico_*`, `rook_crowd_3_nico`, `*_chicken_1`, `rook_moss_4_*`, `vega_moss_4_*`, `vega_rook_4_*`, `vega_passes_you_5`, `*_exploded_*`, `*_shock_*`, `*_ready_1`, `buzz_welcome_1`, `buzz_two_laps_1`, `buzz_final_lap_1`, `buzz_last_stretch_1`, `buzz_water_2`) on the Starter plan, 2026-12-25 and 26
+- **Files:** the 253 lines in `public/sounds/voices/`
 - **Voices:** Vega, Rook and Moss are designed for the game. Buzz is "Jacob L." and Nico is "VALF" (Anime Protagonist), both from the ElevenLabs library.
-- **License:** the 154 lines from the free plan are for non-commercial use only, by [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for the free plan (read 2026-12-24). Before the game earns money, ask ElevenLabs whether a paid plan covers these recordings or make them again on one.
+- **License:** the 152 lines from the free plan are for non-commercial use only, by [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for the free plan (read 2026-12-24). Before the game earns money, ask ElevenLabs whether a paid plan covers these recordings or make them again on one.
 - **Changes:** cut into one file per line, trimmed, and packed as AAC. The full recordings are in `originals/voices/`.
 
 ## Interface sounds
@@ -336,10 +336,31 @@ Work by others used in this game.
 - **License:** [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for paid plans. Check them before release.
 - **Changes:** trimmed, leveled, a few repitched, and packed into one file by `scripts/ui_sounds.py`. All takes are in `originals/sounds/ui/`.
 
+## Truck impact sounds
+
+- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_text_to_sound_v3`, 2026-12-26. Check that the account was on a paid plan that day.
+- **Files:** `public/sounds/impacts.opus`, 20 hits, and `public/sounds/metal-grind.opus`, mixed with the wall scrape sound above
+- **License:** [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for paid plans. Check them before release.
+- **Changes:** trimmed, leveled, brightened, breaking glass layered over the big crashes, and packed by `scripts/impact_sounds.py`. All takes are in `originals/sounds/impacts/`.
+
+## Hen sounds
+
+- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_text_to_sound_v3`, on the Starter plan, 2026-12-26
+- **File:** `public/sounds/hens.opus`, 20 sounds
+- **License:** [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for paid plans. Check them before release.
+- **Changes:** trimmed, leveled and packed into one file by `scripts/hen_sounds.py`. All takes are in `originals/sounds/hens/`.
+
+## Beach ball and yacht horn sounds
+
+- **Made with:** [ElevenLabs](https://elevenlabs.io), model `eleven_text_to_sound_v3`, 2026-12-26. Check that the account was on a paid plan that day.
+- **File:** `public/sounds/beach.opus`, 4 ball hits and 2 horns
+- **License:** [ElevenLabs' terms](https://elevenlabs.io/terms-of-use) for paid plans. Check them before release.
+- **Changes:** pitched down, two takes layered for each ball hit, trimmed, leveled and packed by `scripts/beach_sounds.py`. All takes are in `originals/sounds/ball/` and `originals/sounds/horn/`.
+
 ## Driver pictures
 
-- **Files:** `vega.webp`, `rook.webp`, `moss.webp`, `buzz.webp` and `nico.webp` in `public/textures/UI/`
-- **Made with:** an image generator, by the project's owner, 2026-12-24. Which one is not recorded yet.
+- **Files:** `vega.webp`, `rook.webp`, `moss.webp`, `buzz.webp` and `nico.webp` in `public/textures/UI/`, and an `-excited` and a `-mad` one of each
+- **Made with:** an image generator, by the project's owner, 2026-12-24. The excited and mad ones 2026-12-26. Which one is not recorded yet.
 - **License:** check the generator's terms before release
 - **Changes:** cropped square, resized to 600 px and packed as WebP. The originals are in `originals/textures/drivers/`.
 
@@ -359,3 +380,10 @@ Work by others used in this game.
 - **License:** check Meshy's terms for the plan it was made on before release
 - **Changes:** thinned from 12,800 to 388 triangles, shins lengthened, head made separate and colors baked to 256 px by
   `scripts/heli_pilot_blender.py`. The original is in `originals/3d models/`.
+
+## Hen model
+
+- **Made with:** [Meshy](https://www.meshy.ai) on the user's Pro plan, 2026-12-26: "Henrietta" (wings folded) and "Cheerful Hen" (wings open)
+- **File:** `public/models/hen.glb`
+- **License:** [Meshy's terms](https://www.meshy.ai/terms-of-use) for paid plans. Check them before release.
+- **Changes:** thinned from 845,000 and 724,000 triangles to about 580 each, one shared texture, new skeleton and animations, all by `scripts/hen_blender.py`. The downloads are in `originals/hen/meshy/`.

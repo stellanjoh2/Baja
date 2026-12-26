@@ -20,6 +20,13 @@ const _box = new THREE.Box3()
 // Culled by its box, which fits a flat patch of ground far closer than a sphere does.
 // sway: meters its vertices may move in the shader, per unit of `gain`. turn: how many tests it waits to be warmed.
 class InstanceGroup extends THREE.InstancedMesh {
+  isInstanceGroup = true
+
+  // It has had its first draws, so it may be skipped along with its surroundings (stillScenery.js).
+  get warmed() {
+    return this.tests >= this.turn + WARM_TESTS
+  }
+
   intersectsFrustum(frustum) {
     if (this.tests < this.turn + WARM_TESTS && ++this.tests > this.turn) return true
     _box.copy(this.boundingBox)

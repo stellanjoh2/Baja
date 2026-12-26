@@ -84,6 +84,8 @@ dependency order: each may import only from files above it.
 | `cameras/drama.js` | the pit stop shots, and the gimbal swing round the exploded truck | 173 |
 | `cameras/victory.js` | after the finish: slow-motion photo finish, then cuts between the truck, the helicopter and the island (`SHOTS`) | 291 |
 | `skidmarks.js` | the marks tires leave while braking or drifting, black on asphalt and brown on dirt: one draw, faded by the shader. `scripts/skidmarks.test.mjs` checks they stay on the ground | 333 |
+| `churchHens.js`, `hens.js`, `henSound.js` | three flocks of hens on the road round the church: where they are, how they peck, panic and fly off in feathers, and their sounds. Model from `scripts/hen_blender.py`, which thins the two Meshy hens (wings folded, wings open) and puts them on one skeleton; `scripts/hens.test.mjs` checks no truck ever touches one | 604 |
+| `beachBall.js` | the three giant beach balls on the yacht beach (s 208 to 250; places and colors in `BALLS`): trucks boot them about, they bounce off the world and each other, bowl over people and cacti (`strike()` in `crowd.js` and `looseCacti.js`), scare the hens and come back out of the sea. They never push a truck. `hits` counts the player's hits for the drivers' talk. `scripts/beach-ball.test.mjs` | 377 |
 | `curiousFish.js` | the fish that gather round the truck in the sinking scene; models from `scripts/fish_blender.py` | 311 |
 | `cameras/fps.js` | driver view, head bob, gaze on the truck ahead | 178 |
 | `cameras/replay.js` | auto-race cuts, helicopter, drone and crowd shots | 190 |
@@ -113,6 +115,8 @@ who holds a truck. Nothing else decides about health. Tests: `scripts/damage.tes
 | `vfxPanel.js` | the VFX tab of the dev panel (P): a button per effect. New effects get one here | 115 |
 | `groundSound.js` | procedural tire sound on sand, gravel and grass, by the ground under each wheel. Listen at `/sounds.html` | 324 |
 | `uiSound.js`, `uiSoundMap.js` | every interface sound, from one file packed by `scripts/ui_sounds.py` | 116 |
+| `impactSound.js`, `impactSoundMap.js` | which metal hits a crash makes and how loud, from one file packed by `scripts/impact_sounds.py`. Hear them with the two HIT SOUND buttons in the VFX tab | 75 |
+| `yachtHorn.js`, `beachSoundMap.js` | the two yachts blow their horns as the player comes past, once each a lap (`scripts/yacht-horn.test.mjs`). Horns and beach ball bloops are one file packed by `scripts/beach_sounds.py`, played by `horn()` and `ballHit()` in `juice.js`; hear them with BALL HIT SOUND and YACHT HORN in the VFX tab | 48 |
 | `gimbalSound.js` | the gimbal motor, lens motor and focus beeps of the camera under the helicopter's nose, in the intro. Listen at `/sounds.html` | 86 |
 | `motorPreview.js` | dev only: the camera motors on `/sounds.html` | 40 |
 | `sunkSound.js` | procedural drowned engine and tire wash, while the pedals are used in the sinking scene | 91 |
@@ -127,6 +131,9 @@ who holds a truck. Nothing else decides about health. Tests: `scripts/damage.tes
 | `looseWheels.js` | the four wheels of a truck that blew up: they pop off, bounce, squash, roll and fall over. `scripts/wheels.test.mjs` | 285 |
 | `tireSquash.js` | the drawn rubber of a driving truck's tires: flat on landings, leaning under braking. `scripts/tire-squash.test.mjs` | 102 |
 | `blastLight.js` | the light an explosion throws on everything lit, carried by the sky light in `seaLight.js` | 60 |
+| `scripts/truck-parts.test.mjs` | builds trucks from the real model and checks that `truck.js` leaves no object on them that nobody uses | 49 |
+| `stillScenery.js` | scenery that never moves, frozen and skipped a whole stretch of the map at a time. A new prop that stands still goes in `STILL`; one that code moves must stay out (`__baja.still.moved()` lists mistakes) | 159 |
+| `physicsUpkeep.js` | switches off a walk through every body that Rapier does after each step for soft bodies, which the game has none of | 12 |
 | `skyMap.js` | the sky picture in a lighter format, and a half-size copy for the light | 77 |
 
 ## Keep in mind when editing

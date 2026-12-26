@@ -24,6 +24,9 @@ const WET_DEPTH = 0.6
 const WADE_DEPTH = 1
 // Seconds a splash is shown before the truck is put back.
 const SPLASH_SECONDS = 1.5
+// Over the last of them water rises over the glass, and stands over all of it this long before the truck is moved.
+const COVER = 0.34
+const COVERED = 0.05
 // Past the reset line the truck may go on while it is this many seconds from water, and for this long.
 const HEADED_SECONDS = 2.6
 const HEADED_REACH = 48
@@ -259,6 +262,8 @@ export function createSinking({ body, canSink, viewSide = () => 1, pace = () => 
     // Seconds since the last big air left the cab, as seen on the screen. Negative before.
     get aired() { return state === 'sink' ? screen - AIR_OUT : -1 },
     get wet() { return state !== 'dry' },
+    // How far the water has risen over the glass before a splash ends in the reset, 0 to 1.
+    get covering() { return state === 'splash' ? clamp((time - splashSeconds + COVER + COVERED) / COVER, 0, 1) : 0 },
     get sinking() { return state === 'sink' },
   }
 }

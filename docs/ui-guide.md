@@ -166,7 +166,8 @@ other racing games have taught them to.
   line, rivals as coloured dots, the player as a yellow arrow.
 - **Over the minimap, who is talking:** the rival's or Buzz's picture with their name (`driverCard.js`, 250 px, also during film shots) while they
   speak in a race without friends. It races in from the left with the same move as the callouts. One at a time. On touch it
-  stops beside the map. Pictures are `public/textures/UI/*.webp`, 600 px.
+  stops beside the map. Pictures are `public/textures/UI/*.webp`, 600 px, three a driver: neutral, excited
+  and mad, picked by the line (`game/voiceMoods.js`).
 - **Bottom right, health and nitro.** The speedometer over them is off by default (Settings, HUD): no kart racer needs it.
   With it on, the callouts move up to make room (`--speed-room`).
 - **Bottom middle:** the small status line, only for messages to the player (a reset), in dev builds too. The start options beside the menu (`src/devMenu.js`) are dev only too.

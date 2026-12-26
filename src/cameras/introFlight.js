@@ -84,10 +84,10 @@ const CUT_REACH = flown(CUT_AT)
 const reach = (t) => clamp(t < CUT_AT ? flown(t) : CUT_REACH + (flown(t) - CUT_REACH) * ONWARD_PACE, 0, LENGTH)
 
 // `part` changes where the picture cuts. `watch` is what his camera is turned to, or null when it follows the player;
-// with it, he hangs level but for `bank` instead of leaning as he flies. `onLens`: seconds since the cut to it.
+// with it, he leans by `bank` and drops his nose by `nose` instead of leaning as he flies. `onLens`: seconds since the cut to it.
 // `lean`: how much of his bank is the held one to the right (helicopter.js), 0 to 1, instead of the turn's own.
 // `close`: how loud he is held for it, 0 to 1, or 0 for his usual.
-const heli = { x: 0, y: 0, z: 0, yaw: 0, speed: 0, bank: 0, part: 0, watch: null, onLens: 0, close: 0, lean: 0 }
+const heli = { x: 0, y: 0, z: 0, yaw: 0, speed: 0, bank: 0, nose: 0, part: 0, watch: null, onLens: 0, close: 0, lean: 0 }
 const p = new THREE.Vector3()
 const way = new THREE.Vector3()
 const aim = new THREE.Vector3()
