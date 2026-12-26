@@ -217,9 +217,10 @@ export function createHeliAudio() {
       cutSteps = 2
       cutAt = clock
     },
-    // The motors of the camera under his nose: seconds into the intro's shots of it, or null outside them.
-    camera(t) {
-      nodes?.gimbal.at(t)
+    // The motors of the camera under his nose: seconds into the shots of it, or null outside them. `cues`: the menu's,
+    // or else the intro's.
+    camera(t, cues) {
+      nodes?.gimbal.at(t, cues)
     },
     // dt in real seconds. l: listener { x, y, z, rx, rz } with rx, rz its right vector. boost: times his usual level.
     update(dt, x, y, z, l, silent, boost = 1) {

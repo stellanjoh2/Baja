@@ -6,7 +6,7 @@
 import * as THREE from 'three/webgpu'
 import { clamp } from '../track/math.js'
 import { FLIGHT, LENS_CUT } from '../race.js'
-import { closeShot, hover, lensShot, softness, WAKE_FOR, WATCH_FOR } from './introLens.js'
+import { bladeWind, closeShot, hover, lensShot, softness, WAKE_FOR, WATCH_FOR } from './introLens.js'
 import { smooth01 } from './spring.js'
 
 // His line, over the grid and away. The camera needs a little of it before START.
@@ -145,6 +145,12 @@ export function introChase(t, grid) {
   if (part === CLOSE || part === LOOK) return closeShot(t - CUT_AT)
   if (part === LENS) return lensShot(t - CUT_AT)
   return chase(part === ONWARD ? t - LENS_CUT : t, grid)
+}
+
+// Shakes the camera, once it is in place, in the shots beside him and through his lens.
+export function introWind(camera, t) {
+  const part = partAt(t)
+  if (part === CLOSE || part === LOOK || part === LENS) bladeWind(camera, t - CUT_AT)
 }
 
 function chase(t, grid) {

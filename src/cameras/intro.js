@@ -5,7 +5,7 @@ import { MAP_INTRO } from '../race.js'
 import { terrainHeight } from '../track.js'
 import { game } from '../game/state.js'
 import { clamp } from '../track/math.js'
-import { closeOn, gridInGlass, introChase, introSoftness, throughLens } from './introFlight.js'
+import { closeOn, gridInGlass, introChase, introSoftness, introWind, throughLens } from './introFlight.js'
 import { smooth01 } from './spring.js'
 
 // The countdown's length, and how far into it the glide has arrived: just before GO.
@@ -128,6 +128,7 @@ export function createIntro({ race, car, rivals, camera }) {
     camera.lookAt(look)
     camera.rotateX(at.tilt)
     camera.fov = at.fov
+    introWind(camera, introBlend.u * MAP_INTRO)
     camera.updateProjectionMatrix()
   }
 

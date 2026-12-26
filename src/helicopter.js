@@ -10,6 +10,7 @@ import { MISSION_TOPS } from './missionSite.js'
 import { gridOver, shineUnderGrid } from './gridInLens.js'
 import { createHeliCamera } from './heliCamera.js'
 import { createHeliPilot } from './heliPilot.js'
+import { MENU_CUES } from './cameras/menuWatch.js'
 import { createHeliAudio } from './heliSound.js'
 import { mergeProp } from './mergeProp.js'
 import { nearStartArch, onPavement, pointAtS, roadDistance, terrainHeight, TRACK_LENGTH, WATER_LEVEL } from './track.js'
@@ -333,6 +334,8 @@ export async function createHelicopter(scene, skyAt) {
   const motion = { ready: false, x: 0, z: 0, vx: 0, vz: 0, ax: 0, az: 0, fresh: false }
   // Posed by the start menu's camera instead of flying.
   let staged = false
+  // Seconds into that shot.
+  let stagedFor = 0
   let armedCine = false
   // The heading he flew in to the grid on, or null if there was no run in.
   let approachYaw = null
@@ -1124,12 +1127,15 @@ export async function createHelicopter(scene, skyAt) {
         audio.update(dt, l.x + (root.position.x - l.x) * far, l.y + (root.position.y - l.y) * far, l.z + (root.position.z - l.z) * far,
           l, sample.paused || sample.silent, close ? CLOSE_BOOST * close : 1)
       }
-      audio.camera(posed && !staged && !sample.paused && !sample.silent ? sample.approach.onLens : null)
+      if (sample.paused || sample.silent) audio.camera(null)
+      else if (staged) audio.camera(stagedFor, MENU_CUES)
+      else audio.camera(posed ? sample.approach.onLens : null)
     },
     // Hold him in a pose for the menu's shot of him, every frame: nose along `yaw`, leaning `bank` and `nose`
-    // (down) in radians, his camera on `watch`. unstage() puts him back on his round of the lap.
-    stage(x, y, z, yaw, bank, nose, watch) {
+    // (down) in radians, his camera on `watch`, `t` seconds into the shot. unstage() puts him back on his round of the lap.
+    stage(x, y, z, yaw, bank, nose, watch, t) {
       staged = true
+      stagedFor = t
       root.position.set(x, y, z)
       heading.a = yaw
       roll.a = bank

@@ -7,7 +7,8 @@ import * as THREE from 'three/webgpu'
 import { LENS_CUT } from '../race.js'
 import { clamp } from '../track/math.js'
 import { gridPose } from '../track.js'
-import { smooth01 } from './spring.js'
+import { settings } from '../settings.js'
+import { motionShare, smooth01 } from './spring.js'
 
 // How long each of the first two shots is, and both. The rest of LENS_CUT is the view through the lens.
 export const WAKE_FOR = 1.8
@@ -66,7 +67,7 @@ const LOOK_TO = [2.1, -1.75, 0, 0, 0, 0.02, 33, -0.05]
 // the replay helicopter's zoom (replay.js). It stops, holds there, and then cuts to the view through the glass.
 // From and to, in seconds of the shot, which ends at LOOK_FOR.
 const PUSH_TO = [1.1, -0.91, 0, 0, 0, 0, 31, 0]
-const PUSH = [1.88, 2.06]
+const PUSH = [1.48, 1.66]
 // When it centres on his camera, from and to, in seconds of the shot.
 const CENTRED = [0.7, 1.18]
 // The view through the lens: where it starts to the side of the grid (radians), how far it swings past, and the zoom.
@@ -78,11 +79,12 @@ const TIGHT = 38
 const SWING_IN = [0, 0.34]
 const ZOOM = [0.3, 0.62]
 const FOCUS = [0.68, 0.74]
-// It hunts for focus: how soft the picture is at which share of that view, as shares of SOFT. It is lost in the zoom,
-// found, passed, and locked on the last beep.
-const HUNT = [[0, 0.8], [0.14, 0.1], [0.28, 0.1], [0.46, 1], [0.6, 0.12], [0.67, 0.5], [0.74, 0]]
-// The most blur, as the grade measures it (grade.js defocus).
-const SOFT = 2.4
+// That view starts this far out of focus, as the grade measures it (grade.js defocus), and eases out to sharp on the
+// last beep.
+const SOFT = 1.2
+
+// How far the wind from his blades shakes the picture, as a share of its height.
+const WIND = 0.006
 
 // How much louder the motors run in the first two shots, to be heard over his rotor.
 const CLOSE_LEVEL = 2.7
@@ -205,11 +207,18 @@ export function glassView() {
 export function softness(t) {
   const u = (t - WATCH_FOR) / LENS_FOR
   if (u < 0 || u >= 1) return 0
-  let i = 0
-  while (i < HUNT.length - 2 && u > HUNT[i + 1][0]) i++
-  const [from, a] = HUNT[i]
-  const [to, b] = HUNT[i + 1]
-  return SOFT * mix(a, b, ease(from, to, u))
+  return SOFT * (1 - clamp(u / FOCUS[1], 0, 1)) ** 2
+}
+
+// The wind from his blades shakes the camera a little in all three shots, coming and going in gusts. Turns `camera`, once
+// it is in place, by a share of the picture's height, so it looks the same however far each shot is zoomed in.
+export function bladeWind(camera, t) {
+  const gust = 0.75 + 0.25 * Math.sin(t * 2.3 + 0.6) * Math.sin(t * 1.1 + 1)
+  const size = THREE.MathUtils.degToRad(camera.fov) * WIND * gust * (settings.shake / 100) * motionShare()
+  const wave = (rate, from) => Math.sin(t * rate + from)
+  camera.rotateY((wave(19, 0.7) * 0.5 + wave(31, 2.1) * 0.3 + wave(47, 0.2) * 0.2) * size)
+  camera.rotateX((wave(23, 1.8) * 0.5 + wave(37, 0.4) * 0.3 + wave(53, 1.3) * 0.2) * size)
+  camera.rotateZ((wave(17, 2.6) * 0.6 + wave(41, 0.9) * 0.4) * size * 0.5)
 }
 
 export function lensShot(t) {

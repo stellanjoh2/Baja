@@ -32,6 +32,10 @@ const COLD = [0.8, 0.97, 1.2]
 
 const target = new THREE.RenderTarget(SIZE, SIZE, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture() })
 target.texture.name = 'GridInLens'
+// What the glass holds outside the shot: one pixel of the same kind, never seen, so the picture can leave the graphics
+// memory (about 55 MB with its smooth edges). Without it the lens would go on reading a texture that is gone.
+const blank = new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false })
+const held = texture(blank.texture)
 const shown = uniform(0)
 // The mirrored direction at the rim, as the tangent of half the angle.
 const rim = uniform(0.53)
@@ -48,7 +52,7 @@ export function gridOver(seen) {
   const at = vec2(dot(reflectVector, right), dot(reflectVector, up)).div(dot(reflectVector, axis).add(1).max(0.05)).div(rim)
   const out = at.length()
   const spot = at.mul(mix(float(BULGE), 1, out.mul(out).min(1.5)))
-  const picture = texture(target.texture, vec2(spot.x, spot.y.negate()).mul(0.5).add(0.5).clamp(0.002, 0.998)).rgb
+  const picture = held.sample(vec2(spot.x, spot.y.negate()).mul(0.5).add(0.5).clamp(0.002, 0.998)).rgb
   const graded = picture.mul(EXPOSURE).sub(MID).mul(CONTRAST).add(MID).max(0).mul(vec3(...COLD))
   const glass = graded.mul(mix(1, RIM_DARK, smoothstep(0.5, 1.08, out))).add(vec3(...SHEEN).mul(smoothstep(-0.9, 1, at.y)))
   return mix(seen, glass, smoothstep(1.05, 1.35, out).oneMinus().mul(shown))
@@ -81,6 +85,13 @@ export function createGridInLens({ renderer, scene, sun, heli }) {
       heli.root.visible = visible
       sun.shadow.autoUpdate = autoUpdate
     }
+    held.value = target.texture
+  }
+
+  // Out of the graphics memory. The next draw() makes it again, and the shaders stay.
+  function release() {
+    held.value = blank.texture
+    target.dispose()
   }
 
   return {
@@ -88,10 +99,14 @@ export function createGridInLens({ renderer, scene, sun, heli }) {
     // the shot, does for all of it.
     update(on, camera) {
       if (on && !shown.value) draw()
+      else if (!on && shown.value) release()
       if (on) rim.value = INSIDE * Math.tan((DOME + Math.atan(GLASS_RADIUS / camera.position.distanceTo(heli.gimbal.lens))) / 2)
       shown.value = on ? 1 : 0
     },
     // Builds what the picture needs behind the loading screen.
-    warm: draw,
+    warm() {
+      draw()
+      release()
+    },
   }
 }
